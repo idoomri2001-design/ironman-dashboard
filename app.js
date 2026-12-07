@@ -1,0 +1,801 @@
+{
+// ---------- helpers ----------
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const SPORTS = ['swim', 'bike', 'run', 'strength', 'rings', 'mobility'];
+const STATUS = ['planned', 'done', 'skipped', 'moved'];
+const FLAGS = ['green', 'yellow', 'red'];
+const SPORT_NAME = { swim: 'Swim', bike: 'Bike', run: 'Run', strength: 'Strength', rings: 'Rings', mobility: 'Mobility' };
+const sc = s => SPORTS.includes(s) ? `var(--${s})` : 'var(--mute)';
+const pd = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const today = () => ymd(new Date());
+const fd = (s, o = { weekday: 'short', day: 'numeric', month: 'short' }) => { const d = pd(s); return d ? d.toLocaleDateString('en-GB', o) : '—'; };
+const isNum = v => typeof v === 'number' && isFinite(v);
+const ND = '<span class="nd">No data</span>';
+// All durations show as H:MM (4:45), never as decimal hours.
+const hm = m => { if (!isNum(m)) return null; const t = Math.round(m); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const hh = h => isNum(h) ? hm(h * 60) : null;
+const hrs = m => hm(m);
+const mss = s => isNum(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : null;
+const QUAL = /interval|tempo|threshold|vo2|ftp|css|test|sweet ?spot|race pace|hill|fartlek|quality|brick|max/i;
+const isQ = s => s.quality === true || (s.quality !== false && QUAL.test(`${s.title || ''}`));
+const arr = v => Array.isArray(v) ? v : [];
+// slot_minutes keys are slot names (long_run, swim1, midweek_ride, strength_each…): map them to a sport.
+const slotSport = k => /swim/i.test(k) ? 'swim' : /ride|bike/i.test(k) ? 'bike' : /run/i.test(k) ? 'run' : /strength/i.test(k) ? 'strength' : /ring/i.test(k) ? 'rings' : /mobil/i.test(k) ? 'mobility' : null;
+const slotName = k => String(k).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+
+// ---------- state ----------
+let D = null, SRC = 'loading', NOTE = '', DB = null, META = null, SES = {}, DAY = {}, HIST = [], UPD = [];
+const API = window.IRONMAN_API || ''; // set in config.js on the standalone site; empty inside Claude
+let weekSel = null, planOpen = null, range = '12w';
+const ROs = [];
+
+function assemble() {
+  const flat = o => Object.keys(o).sort().flatMap(k => arr(o[k]));
+  D = { ...META, sessions: flat(SES), daily: flat(DAY) };
+  norm();
+}
+function norm() {
+  D.sessions = arr(D.sessions).filter(s => s && pd(s.date)).sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
+  D.daily = arr(D.daily).filter(x => x && pd(x.date)).sort((a, b) => a.date.localeCompare(b.date));
+  D.weeks = arr(D.weeks).filter(w => w && isNum(w.week)).sort((a, b) => a.week - b.week);
+  D.phases = arr(D.phases).filter(Boolean);
+}
+function useSample(msg) { D = makeSample(); norm(); SRC = 'sample'; NOTE = msg; render(); }
+
+// ---------- derived ----------
+function weekRange(n) {
+  const w = D.weeks.find(x => x.week === n);
+  if (w && pd(w.start)) return [w.start, w.end || ymd(addD(pd(w.start), 6))];
+  const s = pd(D.plan?.start_date); if (!s) return [null, null];
+  return [ymd(addD(s, (n - 1) * 7)), ymd(addD(s, n * 7 - 1))];
+}
+function curWeekNo() {
+  const t = today();
+  const w = D.weeks.find(x => x.start && x.end && x.start <= t && t <= x.end);
+  if (w) return w.week;
+  if (isNum(D.current?.week)) return D.current.week;
+  const s = pd(D.plan?.start_date); return s ? Math.max(1, Math.floor((pd(t) - s) / 864e5 / 7) + 1) : 1;
+}
+const phaseById = id => D.phases.find(p => p.id === id) || null;
+const phaseIdx = id => Math.max(0, D.phases.findIndex(p => p.id === id));
+const PH_COL = ['#64748b', '#93a4ba', '#c8d3e0', '#f1f5f9', '#cbd5e1', '#94a3b8'];
+const phCol = id => PH_COL[phaseIdx(id) % PH_COL.length];
+const sesIn = (a, b) => D.sessions.filter(s => s.date >= a && s.date <= b);
+const doneMin = s => s.status === 'done' ? (isNum(s.actual?.min) ? s.actual.min : (isNum(s.planned_min) ? s.planned_min : 0)) : 0;
+const lastDaily = () => { const t = today(); for (let i = D.daily.length - 1; i >= 0; i--) if (D.daily[i].date <= t) return D.daily[i]; return null; };
+
+// ---------- header ----------
+function header() {
+  $('#tName').textContent = D.plan?.name || 'Training';
+  const n = curWeekNo(), w = D.weeks.find(x => x.week === n);
+  const ph = phaseById(w?.phase ?? D.current?.phase);
+  const rec = w ? w.recovery_week : D.current?.recovery_week;
+  $('#tWeek').dataset.dd = 'wk:' + n;
+  $('#tWeek').textContent = `Week ${n}${D.weeks.length ? ' of ' + D.weeks.length : ''}${ph ? ' · ' + ph.name : ''}${rec ? ' · Recovery' : ''}`;
+  const tgt = D.plan?.race?.date ? pd(D.plan.race.date) : null;
+  const days = tgt ? Math.ceil((tgt - pd(today())) / 864e5) : null;
+  $('#tCd').textContent = days != null && days >= 0 ? `${days} days to ${D.plan.race.name || 'race'}` : '';
+}
+
+// ---------- session card ----------
+function sesCard(s, full = true) {
+  const a = s.actual || null, q = isQ(s);
+  const bits = a ? [['Time', hm(a.min), 'min'], ['Distance', isNum(a.km) ? `${a.km} km` : null, 'km'], [paceLbl(s.sport), smFmt(s.sport, 'pace', paceOf(s)), 'pace'], ['Avg HR', isNum(a.avg_hr) ? `${a.avg_hr} bpm` : null, 'avg_hr'], ['Power', isNum(a.avg_power) ? `${a.avg_power} W` : null, 'avg_power'], ['Load', isNum(a.load) ? a.load : null, 'load']].filter(x => x[1] != null) : [];
+  return `<article class="ses${q ? ' isq' : ''}"${ddA('s:' + sesId(s))}>
+    <div class="h"><span class="chip" style="--c0:${sc(s.sport)}"><span class="dot"></span>${esc(SPORT_NAME[s.sport] || s.sport || 'Session')}</span>
+      <span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span>${q ? '<span class="pill q">Quality</span>' : ''}
+      <span class="time">${s.start ? esc(s.start) + (s.end ? '–' + esc(s.end) : '') : ''}${isNum(s.planned_min) ? ' · ' + hm(s.planned_min) : ''}</span></div>
+    <div class="ti">${esc(s.title || 'Untitled session')}</div>
+    ${full && s.description ? `<div class="desc">${esc(s.description)}</div>` : ''}
+    ${bits.length ? `<div class="act">${bits.map(([k, v, m]) => `<span class="lk"${ddA(`sm:${s.sport}:${m}`)}>${esc(k)} <b>${esc(v)}</b></span>`).join('')}</div>` : (s.status === 'done' ? '<div class="act"><span class="nd">No activity data synced</span></div>' : '')}
+  </article>`;
+}
+
+// ---------- screens ----------
+function delta(v, base, unit, goodUp) {
+  if (!isNum(v) || !isNum(base)) return '<span class="d eq">No baseline</span>';
+  const d = Math.round((v - base) * 10) / 10;
+  const cls = d === 0 ? 'eq' : (d > 0) === goodUp ? 'up' : 'dn';
+  return `<span class="d ${cls}">${d > 0 ? '+' : ''}${d}${unit} vs ${esc(Math.round(base * 10) / 10)}${unit}</span>`;
+}
+function tile(k, v, unit, sub, dd) {
+  return `<div class="card"${dd ? ddA(dd) : ''}><div class="k">${k}</div><div class="v">${v == null ? ND : esc(v) + (unit ? `<small>${unit}</small>` : '')}</div><div>${sub || ''}</div></div>`;
+}
+function scrToday() {
+  const t = today(), dy = D.daily.find(x => x.date === t) || null, ld = dy || lastDaily();
+  const m = dy || {};
+  const fl = FLAGS.includes(m.readiness_flag) ? m.readiness_flag : 'none';
+  const ftxt = { green: 'Green: ready to train', yellow: 'Yellow: train with care', red: 'Red: prioritise recovery', none: 'No readiness data' }[fl];
+  const sess = D.sessions.filter(s => s.date === t);
+  const next = D.sessions.find(s => s.date > t && s.status === 'planned');
+  const b = D.baselines || {};
+  return `<h1>${esc(fd(t, { weekday: 'long', day: 'numeric', month: 'long' }))}</h1>
+  ${!dy ? `<div class="banner">No Garmin data for today yet.${ld ? ` Last synced day: ${esc(fd(ld.date))}.` : ''}</div>` : ''}
+  <section class="flag ${fl}"${ddA('m:training_readiness')}>
+    <div><div class="t">${ftxt}</div>${m.training_status ? `<div style="font-weight:600;margin-top:6px">Training status: ${esc(m.training_status)}</div>` : ''}</div>
+    <div class="n">${isNum(m.training_readiness) ? esc(m.training_readiness) : '—'}<small>Readiness</small></div>
+    ${m.note ? `<p>${esc(m.note)}</p>` : ''}
+  </section>
+  <div class="grid g4">
+    ${tile('Sleep', isNum(m.sleep_score) ? m.sleep_score : null, '/100', `<span class="d">${isNum(m.sleep_hours) ? esc(hh(m.sleep_hours)) + ' sleep' : 'Hours: no data'}${m.bedtime || m.wake_time ? ` · ${esc(m.bedtime || '?')}–${esc(m.wake_time || '?')}` : ''}</span>`, 'm:sleep_score')}
+    ${tile('HRV overnight', isNum(m.hrv_overnight_ms) ? m.hrv_overnight_ms : null, 'ms', delta(m.hrv_overnight_ms, m.hrv_7d_ms, 'ms', true).replace(' vs ', ' vs 7d ') + (m.hrv_status ? `<div class="d eq">${esc(m.hrv_status)}</div>` : ''), 'm:hrv_overnight_ms')}
+    ${tile('Resting HR', isNum(m.rhr_bpm) ? m.rhr_bpm : null, 'bpm', delta(m.rhr_bpm, b.rhr_28d, '', false).replace(' vs ', ' vs 28d '), 'm:rhr_bpm')}
+    ${tile('Body battery', isNum(m.body_battery_charged) ? '+' + m.body_battery_charged : null, '', `<span class="d eq lk"${ddA('m:acute_load')}>Acute load ${isNum(m.acute_load) ? esc(m.acute_load) : 'no data'}</span>`, 'm:body_battery_charged')}
+  </div>
+  <h2>Today's training</h2>
+  ${sess.length ? sess.map(s => sesCard(s)).join('') : `<div class="empty">Rest day. No sessions planned.${next ? `<br>Next: ${esc(fd(next.date))} · ${esc(next.title || '')}` : ''}</div>`}`;
+}
+
+function scrWeek() {
+  const cur = curWeekNo(), maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : cur;
+  const n = weekSel ?? cur;
+  const [a, b] = weekRange(n), w = D.weeks.find(x => x.week === n), ph = phaseById(w?.phase);
+  const ss = a ? sesIn(a, b) : [];
+  const per = {}; for (const s of ss) { const k = s.sport || 'other'; per[k] ??= { p: 0, d: 0 }; per[k].p += isNum(s.planned_min) ? s.planned_min : 0; per[k].d += doneMin(s); }
+  const totP = ss.reduce((x, s) => x + (isNum(s.planned_min) ? s.planned_min : 0), 0), totD = ss.reduce((x, s) => x + doneMin(s), 0);
+  const tgt = isNum(w?.target_hours) ? w.target_hours * 60 : null;
+  const t = today(), days = [];
+  for (let i = 0; i < 7 && a; i++) days.push(ymd(addD(pd(a), i)));
+  return `<div class="wnav"><button data-wk="${n - 1}" ${n <= 1 ? 'disabled' : ''} aria-label="Previous week">‹</button>
+    <div class="mid"><b>Week ${n}</b><span class="sub">${a ? esc(fd(a, { day: 'numeric', month: 'short' })) + ' – ' + esc(fd(b, { day: 'numeric', month: 'short' })) : ''}${ph ? ' · ' + esc(ph.name) : ''}${w?.recovery_week ? ' · <span class="rec">Recovery week</span>' : ''}</span></div>
+    <button data-wk="${n + 1}" ${n >= maxW ? 'disabled' : ''} aria-label="Next week">›</button></div>
+  ${n !== cur ? `<p style="text-align:center;margin:0 0 8px"><button class="btn ghost" data-wk="${cur}">Back to this week</button></p>` : ''}
+  ${(() => { const ref = tgt || totP || 0, pct = ref ? Math.round(totD / ref * 100) : null; return `<div class="card" style="margin:10px 0"${ddA('wk:' + n)}>
+    <div class="k">Done this week</div>
+    <div class="v">${esc(hrs(totD))}${pct != null ? `<small>· ${pct}% of ${tgt ? 'target' : 'planned'}</small>` : ''}</div>
+    <div class="d eq" style="margin-top:2px">of ${esc(hrs(totP))} planned${tgt ? ` · target ${esc(hrs(tgt))}` : ''}</div>
+    ${ref ? `<div class="meter" style="margin-top:10px"><i style="width:${Math.min(100, totD / ref * 100)}%;background:var(--done)"></i></div>` : ''}
+  </div>`; })()}
+  <div class="card"><div class="k" style="margin-bottom:4px">Time by sport · done / planned (each bar fills to its own plan)</div>
+    ${Object.keys(per).sort((x, y) => SPORTS.indexOf(x) - SPORTS.indexOf(y)).map(k => `<div class="srow lk"${ddA('sp:' + k)}><span class="chip" style="--c0:${sc(k)}"><span class="dot"></span>${esc(SPORT_NAME[k] || k)}</span>
+      <div class="track"><i class="pl" style="width:100%;background:${sc(k)}"></i><i style="width:${per[k].p ? Math.min(100, per[k].d / per[k].p * 100) : (per[k].d ? 100 : 0)}%;background:${sc(k)}"></i></div>
+      <span class="n"><b>${hm(per[k].d)}</b> / ${hm(per[k].p)}${per[k].p && per[k].d >= per[k].p ? ' <span class="ok">✓</span>' : ''}</span></div>`).join('') || '<div class="nd">No sessions this week</div>'}
+  </div>
+  <h2>Days</h2>
+  ${days.map(dd => { const ds = ss.filter(s => s.date === dd), d = pd(dd); return `<div class="day${dd === t ? ' today' : ''}"><div class="dl lk"${ddA('day:' + dd)}>${d.getDate()}<small>${d.toLocaleDateString('en-GB', { weekday: 'short' })}</small></div>
+    <div>${ds.length ? ds.map(s => `<div class="mini lk"${ddA('s:' + sesId(s))}><span class="dot" style="background:${sc(s.sport)}"></span><span class="tt">${esc(s.title || SPORT_NAME[s.sport] || 'Session')}${isQ(s) ? ' <span class="pill q">Quality</span>' : ''}</span><span class="mm">${hm(s.status === 'done' && isNum(s.actual?.min) ? s.actual.min : s.planned_min) ?? ''}</span><span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span></div>`).join('') : '<span class="nd">Rest</span>'}</div></div>`; }).join('')}`;
+}
+
+function scrPlan() {
+  const cur = curWeekNo(), W = D.weeks;
+  if (!W.length) return `<h1>Full plan</h1><div class="empty">The coach has not sent the week plan yet.</div>`;
+  const total = W.length, mxH = Math.max(1, ...W.map(w => isNum(w.target_hours) ? w.target_hours : 0));
+  const ph = D.phases.length ? D.phases : [];
+  return `<h1>${esc(D.plan?.name || 'Full plan')}</h1>
+  <p class="sub">${esc(fd(D.plan?.start_date, { day: 'numeric', month: 'short', year: 'numeric' }))} → ${esc(fd(D.plan?.horizon_end, { day: 'numeric', month: 'short', year: 'numeric' }))}${D.plan?.race ? ` · Race: ${esc(D.plan.race.name || '')} ${esc(fd(D.plan.race.date, { day: 'numeric', month: 'short', year: 'numeric' }))}` : ''}</p>
+  <div class="phases">${ph.map(p => { const n = (p.week_to - p.week_from + 1) || 1; return `<div style="flex:${n};background:${phCol(p.id)}" title="${esc(p.name)}"${ddA('ph:' + p.id)}><b>${esc(p.name)}</b>W${esc(p.week_from)}–${esc(p.week_to)}</div>`; }).join('')}</div>
+  <div class="bars" aria-label="Target hours per week">${W.map(w => `<i class="${w.recovery_week ? 'rc' : ''}${w.week === cur ? ' cur' : ''}" style="height:${(isNum(w.target_hours) ? w.target_hours : 0) / mxH * 100}%;background:${phCol(w.phase)}" title="Week ${w.week}: ${isNum(w.target_hours) ? hh(w.target_hours) : 'no target'}"${ddA('wk:' + w.week)}></i>`).join('')}</div>
+  <div class="lg"><span>Bar height = target hours</span><span>Striped = recovery week</span><span>Outlined = this week</span></div>
+  ${ph.map(p => `<h2>${esc(p.name)} <span class="sub">${esc(fd(p.start, { day: 'numeric', month: 'short' }))} – ${esc(fd(p.end, { day: 'numeric', month: 'short' }))}</span></h2>
+    ${W.filter(w => w.phase === p.id).map(w => weekRow(w, cur, mxH)).join('')}`).join('')}
+  ${W.filter(w => !ph.some(p => p.id === w.phase)).map(w => weekRow(w, cur, mxH)).join('')}`;
+}
+function weekRow(w, cur, mxH) {
+  const open = planOpen === w.week;
+  let x = '';
+  if (open) {
+    const [a, b] = weekRange(w.week), ss = a ? sesIn(a, b) : [];
+    const sm = w.slot_minutes || {};
+    x = `<div class="wkx">${Object.keys(sm).length ? `<div class="lg" style="margin-bottom:10px">${Object.keys(sm).map(k => `<span><i style="background:${sc(SPORTS.includes(k) ? k : slotSport(k))}"></i>${esc(SPORT_NAME[k] || slotName(k))} ${hm(sm[k]) ?? '—'}</span>`).join('')}</div>` : ''}
+      ${ss.length ? ss.map(s => `<div class="mini lk"${ddA('s:' + sesId(s))}><span class="dot" style="background:${sc(s.sport)}"></span><span class="mm">${esc(fd(s.date, { weekday: 'short' }))}</span><span class="tt">${esc(s.title || '')}${isQ(s) ? ' <span class="pill q">Quality</span>' : ''}</span><span class="mm">${hm(s.planned_min) ?? ''}</span><span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span></div>`).join('') : '<span class="nd">Sessions not planned yet. The coach plans them closer to the week.</span>'}
+      <p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-goweek="${w.week}">Open in week view</button><button class="btn ghost"${ddA('wk:' + w.week)}>Week details ›</button></p></div>`;
+  }
+  return `<button class="wk${w.week === cur ? ' cur' : ''}" data-pw="${w.week}" aria-expanded="${open}"><span class="wn">W${esc(w.week)}</span>
+    <span><span class="wd">${esc(fd(w.start, { day: 'numeric', month: 'short' }))}${w.recovery_week ? ' · <span class="rec">Recovery</span>' : ''}</span><div class="hb" style="width:${(isNum(w.target_hours) ? w.target_hours : 0) / mxH * 100}%;background:${phCol(w.phase)}"></div></span>
+    <span class="hh">${isNum(w.target_hours) ? esc(hh(w.target_hours)) : '—'}</span></button>${x}`;
+}
+
+// ---------- charts ----------
+function niceTicks(lo, hi, n = 4) {
+  const span = hi - lo || 1, step0 = span / n, mag = 10 ** Math.floor(Math.log10(step0)), st = [1, 2, 2.5, 5, 10].map(x => x * mag).find(x => x >= step0);
+  const out = []; for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(+v.toFixed(6)); return out;
+}
+function lineSvg(W, H, xs, series, opt = {}) {
+  const L = 34, R = 8, T = 8, B = 22, iw = W - L - R, ih = H - T - B;
+  const all = series.flatMap(s => (s.vals || []).concat(s.flat != null ? [s.flat] : [])).filter(isNum);
+  if (!all.length || xs.length < 1) return `<text x="${W / 2}" y="${H / 2}" fill="var(--faint)" text-anchor="middle" font-size="13">No data in this range</text>`;
+  let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi - lo) * .12 || 2; lo -= pad; hi += pad; if (opt.zero) lo = 0;
+  const X = i => L + (xs.length === 1 ? iw / 2 : i / (xs.length - 1) * iw), Y = v => T + ih - (v - lo) / (hi - lo) * ih;
+  let g = niceTicks(lo, hi).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--faint)" font-size="11" text-anchor="end">${esc(opt.fmt ? opt.fmt(v) : v)}</text>`).join('');
+  const nl = W < 520 ? 3 : 5;
+  for (let k = 0; k < nl; k++) { const i = Math.round(k / (nl - 1) * (xs.length - 1)); g += `<text x="${X(i)}" y="${H - 4}" fill="var(--faint)" font-size="11" text-anchor="${k === 0 ? 'start' : k === nl - 1 ? 'end' : 'middle'}">${esc(fd(xs[i], { day: 'numeric', month: 'short' }))}</text>`; }
+  for (const s of series) {
+    if (!s.vals && !isNum(s.flat)) continue; // e.g. a baseline the coach has not set
+    if (s.flat != null && isNum(s.flat)) { g += `<line x1="${L}" x2="${W - R}" y1="${Y(s.flat)}" y2="${Y(s.flat)}" stroke="${s.color}" stroke-dasharray="4 4" stroke-width="1.5"/>`; continue; }
+    if (s.bars) { const bw = Math.max(1, iw / xs.length * .7); s.vals.forEach((v, i) => { if (isNum(v)) g += `<rect x="${X(i) - bw / 2}" y="${Y(v)}" width="${bw}" height="${Math.max(0, T + ih - Y(v))}" rx="1.5" fill="${s.color}" opacity=".75"/>`; }); continue; }
+    let d = '', on = false; s.vals.forEach((v, i) => { if (isNum(v)) { d += `${on ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`; on = true; } else on = false; });
+    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w || 2}" stroke-linejoin="round" stroke-linecap="round" opacity="${s.op || 1}"/>`;
+    if (s.dots && xs.length <= 120) s.vals.forEach((v, i) => { if (isNum(v)) g += `<circle cx="${X(i)}" cy="${Y(v)}" r="2.2" fill="${s.color}"/>`; });
+  }
+  // Where each point is, so a tap on the chart can show its values.
+  const vf = s => s.f || (opt.fmt ? opt.fmt : v => `${r1(v)}`);
+  HIT = { T, B: T + ih, x: xs.map((_, i) => X(i)), rows: xs.map((d, i) => ({
+    t: opt.titles?.[i] ?? fd(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
+    dd: opt.dd ? opt.dd[i] : 'day:' + d,
+    v: series.map(s => { const v = s.flat != null ? s.flat : s.vals?.[i]; return isNum(v) ? { c: s.color, l: s.l || '', v: vf(s)(v), y: s.flat != null ? null : Y(v) } : null; }).filter(Boolean) })) };
+  return g;
+}
+function stackSvg(W, H, labels, stacks, marker, opt = {}) {
+  const L = 34, R = 8, T = 8, B = 22, iw = W - L - R, ih = H - T - B;
+  const tot = labels.map((_, i) => stacks.reduce((a, s) => a + (s.vals[i] || 0), 0));
+  const hi = Math.max(1, ...tot, ...marker.filter(isNum)) * 1.08;
+  if (!labels.length) return `<text x="${W / 2}" y="${H / 2}" fill="var(--faint)" text-anchor="middle" font-size="13">No data in this range</text>`;
+  const bw = iw / labels.length, Y = v => T + ih - v / hi * ih;
+  let g = niceTicks(0, hi).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--faint)" font-size="11" text-anchor="end">${hh(v)}</text>`).join('');
+  labels.forEach((lb, i) => {
+    let y0 = T + ih; const x = L + i * bw + bw * .15, w = Math.max(1, bw * .7);
+    for (const s of stacks) { const v = s.vals[i] || 0; if (!v) continue; const h = v / hi * ih; y0 -= h; g += `<rect x="${x}" y="${y0}" width="${w}" height="${h}" fill="${s.color}"/>`; }
+    if (isNum(marker[i])) g += `<line x1="${x - 2}" x2="${x + w + 2}" y1="${Y(marker[i])}" y2="${Y(marker[i])}" stroke="var(--ink)" stroke-width="2"/>`;
+    const every = Math.ceil(labels.length / (W < 520 ? 4 : 8));
+    if (i % every === 0) g += `<text x="${x + w / 2}" y="${H - 4}" fill="var(--faint)" font-size="11" text-anchor="middle">${esc(lb)}</text>`;
+  });
+  HIT = { T, B: T + ih, x: labels.map((_, i) => L + i * bw + bw / 2), rows: labels.map((lb, i) => ({
+    t: opt.titles?.[i] ?? lb, dd: opt.dd?.[i] ?? null,
+    v: [...(stacks.length > 1 ? [{ c: 'var(--ink)', l: 'Total', v: hh(tot[i]), y: Y(tot[i]) }] : []),
+      ...stacks.filter(s => s.vals[i]).map(s => ({ c: s.color, l: s.l || 'Time', v: hh(s.vals[i]), y: stacks.length > 1 ? null : Y(s.vals[i]) })),
+      ...(isNum(marker[i]) ? [{ c: 'var(--faint)', l: 'Target', v: hh(marker[i]), y: null }] : [])] })) };
+  return g;
+}
+// ---------- chart tooltips (tap or drag, like a watch app) ----------
+let HIT = null;
+function tipAt(el, ev) {
+  const h = el._hit; if (!h || !h.x.length || ev.target.closest?.('.tip')) return;
+  const px = ev.clientX - el.getBoundingClientRect().left;
+  let i = 0, bd = Infinity; h.x.forEach((x, j) => { const d = Math.abs(x - px); if (d < bd) { bd = d; i = j; } });
+  if (el._ti === i && el.querySelector('.ov')) return;
+  el._ti = i;
+  const row = h.rows[i], x = h.x[i], W = el.clientWidth;
+  let ov = el.querySelector('.ov'); if (!ov) { ov = document.createElement('div'); ov.className = 'ov'; el.appendChild(ov); }
+  ov.innerHTML = `<i class="xl" style="left:${x}px;top:${h.T}px;height:${h.B - h.T}px"></i>${row.v.filter(p => p.y != null).map(p => `<i class="pt" style="left:${x}px;top:${p.y}px;background:${p.c}"></i>`).join('')}
+    <div class="tip" style="${x > W / 2 ? `right:${W - x + 10}px` : `left:${x + 10}px`}"><b>${esc(row.t)}</b>${row.v.length ? row.v.map(p => `<div class="r"><i style="background:${p.c}"></i><span>${esc(p.l)}</span><b>${esc(p.v ?? '—')}</b></div>`).join('') : '<div class="nd">No data</div>'}${row.dd ? `<button class="tb"${ddA(row.dd)}>Details ›</button>` : ''}</div>`;
+}
+const tipHide = el => { el.querySelector('.ov')?.remove(); el._ti = null; };
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.fig')) document.querySelectorAll('.fig .ov').forEach(o => tipHide(o.parentNode)); });
+const charts = [];
+function chartBox(id, title, latest, legend, dd) {
+  return `<section class="card ch"${dd ? ddA(dd) : ''}><div class="hd"><b>${title}</b><span class="lv">${latest ?? ND}</span></div><div class="fig" id="${id}"><svg></svg></div>${legend ? `<div class="lg">${legend}</div>` : ''}</section>`;
+}
+const lgi = (c, t, dash) => `<span><i style="background:${dash ? `repeating-linear-gradient(90deg,${c} 0 4px,transparent 4px 7px)` : c}"></i>${t}</span>`;
+
+function scrTrends() {
+  const t = today(), days = { '4w': 28, '12w': 84, '1y': 365 }[range];
+  const first = [D.daily[0]?.date, D.sessions[0]?.date, D.plan?.start_date].filter(Boolean).sort()[0] || t;
+  let from = days ? ymd(addD(pd(t), -days + 1)) : t;
+  if (first > from || !days) from = first < t ? first : t;
+  const xs = []; for (let d = pd(from); ymd(d) <= t; d = addD(d, 1)) xs.push(ymd(d));
+  const by = Object.fromEntries(D.daily.map(x => [x.date, x]));
+  const col = k => xs.map(d => by[d] && isNum(by[d][k]) ? by[d][k] : null);
+  const lastOf = k => { for (let i = xs.length - 1; i >= 0; i--) if (by[xs[i]] && isNum(by[xs[i]][k])) return by[xs[i]][k]; return null; };
+  const b = D.baselines || {};
+  charts.length = 0;
+  const u = s => v => `${r1(v)} ${s}`;
+  charts.push(['cHrv', (W, H) => lineSvg(W, H, xs, [{ l: 'Overnight', f: u('ms'), vals: col('hrv_overnight_ms'), color: '#7dd3fc', w: 1.2, op: .7, dots: true }, { l: '7-day avg', f: u('ms'), vals: col('hrv_7d_ms'), color: 'var(--accent)', w: 2.5 }, { l: 'Baseline', f: u('ms'), flat: b.hrv_baseline, color: 'var(--yellow)' }])]);
+  charts.push(['cRhr', (W, H) => lineSvg(W, H, xs, [{ l: 'Resting HR', f: u('bpm'), vals: col('rhr_bpm'), color: 'var(--run)', dots: true }, { l: '28d baseline', f: u('bpm'), flat: b.rhr_28d, color: 'var(--yellow)' }])]);
+  charts.push(['cSlh', (W, H) => lineSvg(W, H, xs, [{ l: 'Sleep', f: hh, vals: col('sleep_hours'), color: '#818cf8', bars: true }, { l: 'Goal', f: hh, flat: 8, color: 'var(--faint)' }], { zero: true, fmt: hh })]);
+  charts.push(['cSls', (W, H) => lineSvg(W, H, xs, [{ l: 'Sleep score', vals: col('sleep_score'), color: '#818cf8', dots: true }])]);
+  charts.push(['cLoad', (W, H) => lineSvg(W, H, xs, [{ l: 'Acute load', vals: col('acute_load'), color: 'var(--bike)', w: 2.5 }])]);
+  // weekly volume, including calendar weeks from before the plan
+  const wks = volWeeks(from, t);
+  const labels = wks.map(wkLabel);
+  const stacks = SPORTS.map(sp => ({ color: sc(sp), sp, l: SPORT_NAME[sp], vals: wks.map(w => wkMin(w, sp) / 60) }));
+  const marker = wks.map(w => isNum(w.target_hours) ? w.target_hours : null);
+  charts.push(['cVol', (W, H) => stackSvg(W, H, labels, stacks, marker, wkOpt(wks))]);
+  const lastW = wks.length ? stacks.reduce((a, s) => a + s.vals[s.vals.length - 1], 0) : null;
+  const hv = lastOf('hrv_overnight_ms'), h7 = lastOf('hrv_7d_ms'), rh = lastOf('rhr_bpm'), sh = lastOf('sleep_hours'), ss = lastOf('sleep_score'), al = lastOf('acute_load');
+  return `<h1>Trends</h1>
+  <div class="seg" role="group" aria-label="Range">${['4w', '12w', '1y', 'all'].map(r => `<button data-range="${r}" aria-pressed="${range === r}">${r === 'all' ? 'All' : r}</button>`).join('')}</div>
+  ${chartBox('cHrv', 'HRV', h7 != null ? `${esc(h7)} ms <span class="sub">7d avg</span>` : (hv != null ? esc(hv) + ' ms' : null), lgi('#7dd3fc', 'Overnight') + lgi('var(--accent)', '7-day average') + lgi('var(--yellow)', 'Baseline', 1), 'm:hrv_overnight_ms')}
+  ${chartBox('cRhr', 'Resting HR', rh != null ? esc(rh) + ' bpm' : null, lgi('var(--run)', 'Resting HR') + lgi('var(--yellow)', '28-day baseline', 1), 'm:rhr_bpm')}
+  ${chartBox('cSlh', 'Sleep', sh != null ? esc(hh(sh)) : null, lgi('#818cf8', 'Hours') + lgi('var(--faint)', '8:00', 1) + (isNum(b.sleep_hours_7d) ? `<span>7-day avg ${esc(hh(b.sleep_hours_7d))}</span>` : ''), 'm:sleep_hours')}
+  ${chartBox('cSls', 'Sleep score', ss != null ? esc(ss) : null, '', 'm:sleep_score')}
+  ${chartBox('cVol', 'Weekly volume by sport', lastW != null ? hh(lastW) + ' <span class="sub">this week</span>' : null, SPORTS.map(s => lgi(sc(s), SPORT_NAME[s])).join('') + '<span>White tick = target hours</span>', 'vol')}
+  ${chartBox('cLoad', 'Acute load', al != null ? esc(al) : null, '', 'm:acute_load')}`;
+}
+
+function scrTests() {
+  const z = D.zones || {};
+  const zcard = (sp, o) => `<div class="card"${ddA('z:' + sp)}><span class="chip" style="--c0:${sc(sp)}"><span class="dot"></span>${SPORT_NAME[sp]} ›</span>
+    ${o && typeof o === 'object' && Object.keys(o).length ? Object.entries(o).map(zrow).join('') : `<div style="margin-top:10px">${ND}</div>`}</div>`;
+  const T = arr(D.tests).filter(Boolean);
+  const types = [...new Set(['CSS', 'FTP', 'LTHR', ...T.map(x => x.test).filter(Boolean)])];
+  const cur = curWeekNo();
+  return `<h1>Tests & zones</h1>
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))">${zcard('swim', z.swim)}${zcard('bike', z.bike)}${zcard('run', z.run)}</div>
+  ${types.map(ty => { const rows = T.filter(x => x.test === ty).sort((a, b) => (a.week ?? 0) - (b.week ?? 0)); return `<h2>${esc(ty)}</h2>
+    ${rows.length ? `<table><thead><tr><th>Week</th><th>Status</th><th>Result</th></tr></thead><tbody>${rows.map(x => `<tr${ddA('test:' + ty)}><td style="white-space:nowrap">W${esc(x.week ?? '?')}</td><td>${x.done ? `<span class="pill s-done">Done ${esc(fd(x.done, { day: 'numeric', month: 'short' }))}</span>` : `<span class="pill ${isNum(x.week) && x.week < cur ? 's-skipped' : 's-planned'}">${isNum(x.week) && x.week < cur ? 'Not done' : 'Planned'}</span>`}</td><td>${x.result ? esc(x.result) : ND}</td></tr>`).join('')}</tbody></table>` : `<div class="empty">No ${esc(ty)} tests scheduled.</div>`}`; }).join('')}`;
+}
+
+function scrLog() {
+  const L = arr(D.coach_log).filter(x => x && (x.change || x.date)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const upd = D.updated ? new Date(D.updated) : null;
+  return `<h1>Coach log</h1>
+  ${L.length ? `<ol class="log">${L.map(x => `<li><time>${esc(fd(x.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</time><p>${esc(x.change || '')}</p></li>`).join('')}</ol>` : '<div class="empty">No plan changes logged yet.</div>'}
+  <h2>Data</h2>
+  <div class="card">
+    <div class="k">Source</div><div>${SRC === 'db' ? 'Coach data store' : SRC === 'api' ? 'Google Sheet' : SRC === 'cache' ? 'Saved copy on this phone (offline)' : SRC === 'sample' ? 'Sample data (nothing from the coach yet)' : 'Loading'}</div>
+    <div class="k" style="margin-top:8px">Coach last updated</div><div>${upd && !isNaN(upd) ? esc(upd.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })) : ND}</div>
+    ${HIST.length ? `<div class="k" style="margin-top:8px">Previous versions</div><div class="sub">${HIST.slice(0, 8).map(h => esc(new Date(h.saved_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })) + ` · ${esc(h.sessions)} sessions, ${esc(h.daily)} days`).join('<br>')}</div>` : ''}
+    ${API ? `${UPD.length ? `<div class="k" style="margin-top:8px">Recent updates</div><div class="sub">${UPD.slice(0, 8).map(u => esc(new Date(u.received_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })) + ` · ${esc(u.mode)} · ${esc(u.sessions)} sessions, ${esc(u.daily)} days`).join('<br>')}</div>` : ''}
+    <p style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="btn ghost" id="reload">Refresh now</button><button class="btn ghost" id="logout">Sign out</button></p>` : `<details><summary>Import coach_data.json</summary>
+      <p class="sub">Paste the full coach_data.json. It is checked first, then replaces the stored data. The previous version is kept.</p>
+      <textarea id="imp" spellcheck="false" placeholder='{ "updated": "2026-12-07T06:00:00Z", "plan": { ... }, ... }'></textarea>
+      <p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="impGo">Check and save</button><button class="btn ghost" id="impCheck">Check only</button></p>
+      <div class="msg" id="impMsg" role="status"></div>
+    </details>`}
+    <details><summary>Copy current data as JSON</summary><p><button class="btn ghost" id="cpy">Copy to clipboard</button> <span class="msg" id="cpyMsg"></span></p></details>
+  </div>`;
+}
+
+// ---------- validation & save ----------
+function validate(d) {
+  const E = [], W = [], isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s), okD = s => s == null || isDate(s);
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return { E: ['The top level must be a JSON object.'], W };
+  if (typeof d.updated !== 'string' || isNaN(Date.parse(d.updated))) E.push('updated: must be an ISO datetime.');
+  if (!d.plan || typeof d.plan !== 'object') E.push('plan: required object.');
+  else { if (!okD(d.plan.start_date)) E.push('plan.start_date: YYYY-MM-DD or null.'); if (!okD(d.plan.horizon_end)) E.push('plan.horizon_end: YYYY-MM-DD or null.'); if (d.plan.race != null && (typeof d.plan.race !== 'object' || !okD(d.plan.race.date))) E.push('plan.race: null or {name, date}.'); }
+  for (const k of ['phases', 'weeks', 'sessions', 'daily', 'tests', 'coach_log']) if (d[k] != null && !Array.isArray(d[k])) E.push(`${k}: must be an array.`);
+  arr(d.sessions).forEach((s, i) => {
+    if (!s || typeof s !== 'object') return E.push(`sessions[${i}]: not an object.`);
+    if (!isDate(s.date)) E.push(`sessions[${i}].date: YYYY-MM-DD required.`);
+    if (s.sport != null && !SPORTS.includes(s.sport)) E.push(`sessions[${i}].sport: "${s.sport}" is not one of ${SPORTS.join('|')}.`);
+    if (s.status != null && !STATUS.includes(s.status)) E.push(`sessions[${i}].status: "${s.status}" is not one of ${STATUS.join('|')}.`);
+    if (s.planned_min != null && !isNum(s.planned_min)) E.push(`sessions[${i}].planned_min: number or null.`);
+    if (s.actual != null && typeof s.actual !== 'object') E.push(`sessions[${i}].actual: object or null.`);
+  });
+  arr(d.daily).forEach((x, i) => {
+    if (!x || typeof x !== 'object') return E.push(`daily[${i}]: not an object.`);
+    if (!isDate(x.date)) E.push(`daily[${i}].date: YYYY-MM-DD required.`);
+    if (x.readiness_flag != null && !FLAGS.includes(x.readiness_flag)) E.push(`daily[${i}].readiness_flag: green|yellow|red or null.`);
+    for (const k of ['sleep_score', 'sleep_hours', 'rhr_bpm', 'hrv_overnight_ms', 'hrv_7d_ms', 'training_readiness', 'body_battery_charged', 'acute_load']) if (x[k] != null && !isNum(x[k])) E.push(`daily[${i}].${k}: number or null.`);
+  });
+  arr(d.weeks).forEach((w, i) => { if (!w || !isNum(w.week)) E.push(`weeks[${i}].week: number required.`); else if (!okD(w.start) || !okD(w.end)) E.push(`weeks[${i}]: start/end must be YYYY-MM-DD.`); });
+  arr(d.phases).forEach((p, i) => { if (!p || p.id == null) E.push(`phases[${i}].id: required.`); });
+  if (!d.current) W.push('current is missing: the week is worked out from the dates.');
+  if (!arr(d.weeks).length) W.push('weeks is empty: the Plan screen will be empty.');
+  const dup = new Set(), seen = new Set(); arr(d.daily).forEach(x => { if (x?.date) { if (seen.has(x.date)) dup.add(x.date); seen.add(x.date); } });
+  if (dup.size) W.push(`daily has duplicate dates: ${[...dup].slice(0, 5).join(', ')}.`);
+  return { E: E.length > 40 ? E.slice(0, 40).concat(`…and ${E.length - 40} more.`) : E, W };
+}
+const byMonth = a => { const m = {}; for (const x of arr(a)) { const k = String(x.date).slice(0, 7); (m[k] ??= []).push(x); } return m; };
+async function save(obj) {
+  if (!DB) throw new Error('The data store is not available in this view.');
+  const meta = { ...obj }; delete meta.sessions; delete meta.daily;
+  for (const [col, src, have] of [['sessions', byMonth(obj.sessions), SES], ['daily', byMonth(obj.daily), DAY]]) {
+    for (const k of Object.keys(src)) if (JSON.stringify(src[k]) !== JSON.stringify(have[k] || null)) await DB.doc(`${col}/${k}`).set({ items: src[k], updated: obj.updated });
+    for (const k of Object.keys(have)) if (!src[k]) await DB.doc(`${col}/${k}`).delete();
+  }
+  // Keep the version being replaced.
+  if (META) { const id = new Date().toISOString().replace(/[^0-9TZ]/g, ''); await DB.doc(`history/${id}`).set({ saved_at: new Date().toISOString(), updated: META.updated ?? null, sessions: Object.values(SES).flat().length, daily: Object.values(DAY).flat().length, meta: META }); }
+  await DB.doc('coach/meta').set(meta);
+  const old = HIST.slice(29); for (const h of old) await DB.doc(`history/${h.id}`).delete();
+}
+
+// ---------- drill-down ----------
+// Every number on the screens opens a sheet with its history and detail. Keys:
+// m:<daily field> · day:<date> · s:<session id> · sm:<sport>:<metric> · sp:<sport> · wk:<n> · vol · ph:<id> · z:<sport> · test:<type> · race
+const MET = {
+  training_readiness: { l: 'Training readiness', up: true, c: 'var(--green)' },
+  sleep_score: { l: 'Sleep score', u: '/100', up: true, c: '#818cf8' },
+  sleep_hours: { l: 'Sleep time', f: hh, up: true, base: 'sleep_hours_7d', bl: '7-day avg (coach)', c: '#818cf8', zero: true },
+  hrv_overnight_ms: { l: 'HRV overnight', u: 'ms', up: true, base: 'hrv_baseline', bl: 'Baseline', c: '#7dd3fc' },
+  hrv_7d_ms: { l: 'HRV 7-day avg', u: 'ms', up: true, base: 'hrv_baseline', bl: 'Baseline', c: 'var(--accent)' },
+  rhr_bpm: { l: 'Resting HR', u: 'bpm', up: false, base: 'rhr_28d', bl: '28-day baseline', c: 'var(--run)' },
+  body_battery_charged: { l: 'Body battery charged', up: true, c: 'var(--mobility)' },
+  acute_load: { l: 'Acute load', up: null, c: 'var(--bike)' },
+};
+const mFmt = (k, v) => !isNum(v) ? null : MET[k]?.f ? MET[k].f(v) : `${r1(v)}${MET[k]?.u ? ' ' + MET[k].u : ''}`;
+const SMET = { min: 'Time', km: 'Distance', pace: 'Pace', avg_hr: 'Avg HR', avg_power: 'Avg power', load: 'Load' };
+const r1 = v => isNum(v) ? Math.round(v * 10) / 10 : null;
+const avg = a => { const v = a.filter(isNum); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+const sesId = s => [s.date, s.start || '', s.sport || '', s.title || ''].join('|');
+const findSes = id => D.sessions.find(s => sesId(s) === id) || null;
+// Pace is worked out from the synced time and distance: s/km (run), s/100 m (swim), km/h (bike).
+function paceOf(s) {
+  const a = s.actual || {}; if (!isNum(a.min) || !isNum(a.km) || a.km <= 0 || a.min <= 0) return null;
+  return s.sport === 'run' ? a.min * 60 / a.km : s.sport === 'swim' ? a.min * 60 / (a.km * 10) : s.sport === 'bike' ? a.km / (a.min / 60) : null;
+}
+const paceLbl = sp => sp === 'bike' ? 'Speed' : 'Pace';
+const smVal = (s, k) => k === 'pace' ? paceOf(s) : (isNum(s.actual?.[k]) ? s.actual[k] : null);
+const smFmt = (sp, k, v) => !isNum(v) ? null : k === 'pace' ? (sp === 'bike' ? `${r1(v)} km/h` : `${mss(v)} /${sp === 'swim' ? '100m' : 'km'}`) : k === 'min' ? hm(v) : k === 'km' ? `${r1(v)} km` : k === 'avg_hr' ? `${Math.round(v)} bpm` : k === 'avg_power' ? `${Math.round(v)} W` : `${r1(v)}`;
+const smLbl = (sp, k) => k === 'pace' ? paceLbl(sp) : SMET[k] || k;
+const higherBetter = (sp, k) => k === 'pace' ? sp === 'bike' : k === 'avg_hr' ? null : true;
+const TEST_SPORT = { CSS: 'swim', FTP: 'bike', LTHR: 'run' };
+const zlbl = k => k === 'css_s_per_100' ? 'CSS pace' : k.replace(/_/g, ' ').replace(/\bw\b/, '(W)').replace(/\bbpm\b/, '(bpm)').replace(/\bftp\b/i, 'FTP').replace(/\bz(\d)\b/i, 'Z$1').replace(/\bhr\b/i, 'HR').replace(/\blthr\b/i, 'LTHR').replace(/^./, c => c.toUpperCase());
+const zfmt = v => Array.isArray(v) ? v.map(x => esc(x)).join('–') : (v && typeof v === 'object' ? esc(JSON.stringify(v)) : esc(v));
+function zrow([k, v]) {
+  if (v == null) return `<div style="margin-top:10px"><div class="k">${esc(zlbl(k))}</div><div>${ND}</div></div>`;
+  if (typeof v === 'string' && v.length > 24) return `<p class="sub" style="margin:12px 0 0">${esc(zlbl(k))}: ${esc(v)}</p>`;
+  if (typeof v === 'object' && !Array.isArray(v)) return `<div style="margin-top:10px"><div class="k">${esc(zlbl(k))}</div>${Object.entries(v).map(([a, b]) => `<div class="mini"><span class="tt">${esc(zlbl(a))}</span><span class="mm">${zfmt(b)}</span></div>`).join('')}</div>`;
+  return `<div style="margin-top:10px"><div class="k">${esc(zlbl(k))}</div><div class="v" style="font-size:26px">${k === 'css_s_per_100' && isNum(v) ? esc(mss(v)) + '<small>/100m</small>' : zfmt(v)}</div></div>`;
+}
+// Weeks for volume charts: plan weeks, plus calendar weeks (Sunday start) before the plan.
+function volWeeks(from, t) {
+  const wks = D.weeks.filter(w => w.end >= from && w.start <= t).map(w => ({ ...w }));
+  const p0 = D.weeks[0]?.start || D.plan?.start_date || t;
+  if (from < p0) {
+    const pre = []; let s = pd(from); s = addD(s, -s.getDay());
+    for (; ymd(s) < p0 && ymd(s) <= t; s = addD(s, 7)) { const e = ymd(addD(s, 6)); pre.push({ start: ymd(s), end: e < p0 ? e : ymd(addD(pd(p0), -1)), pre: true }); }
+    wks.unshift(...pre);
+  }
+  return wks;
+}
+const wkLabel = w => w.pre ? fd(w.start, { day: 'numeric', month: 'short' }) : 'W' + w.week;
+const wkMin = (w, sp) => sesIn(w.start, w.end).filter(s => !sp || s.sport === sp).reduce((a, s) => a + doneMin(s), 0);
+const wkOpt = wks => ({ titles: wks.map(w => w.pre ? 'Week of ' + fd(w.start, { day: 'numeric', month: 'short', year: 'numeric' }) : `Week ${w.week} · ${fd(w.start, { day: 'numeric', month: 'short' })}`), dd: wks.map(w => w.pre ? null : 'wk:' + w.week) });
+const weekOf = date => D.weeks.find(w => w.start && w.end && w.start <= date && date <= w.end)?.week ?? null;
+
+// sheet state: a stack of keys, mirrored in browser history so the phone's back gesture closes a level.
+let DDS = [];
+const ddCharts = [], ddROs = [];
+const ddA = key => ` data-dd="${esc(key)}" role="button" tabindex="0"`;
+function ddOpen(key) { DDS.push(key); try { history.pushState({ dd: DDS.length }, ''); } catch {} ddDraw(); }
+function ddClose() { const n = DDS.length; if (!n) return; DDS = []; ddDraw(); try { history.go(-n); } catch {} }
+function ddBack() { if (DDS.length <= 1) return ddClose(); DDS.pop(); ddDraw(); try { history.back(); } catch {} }
+window.addEventListener('popstate', () => { const n = history.state?.dd || 0; if (n < DDS.length) { DDS.length = n; ddDraw(); } });
+function mount(list, ros, root) {
+  for (const [id, fn] of list) {
+    const el = root.querySelector('#' + id); if (!el) continue;
+    const svg = el.querySelector('svg');
+    const draw = () => { const W = el.clientWidth, H = el.clientHeight; if (!W) return; svg.setAttribute('viewBox', `0 0 ${W} ${H}`); HIT = null; svg.innerHTML = fn(W, H); el._hit = HIT; tipHide(el); };
+    const ro = new ResizeObserver(draw); ro.observe(el); ros.push(ro);
+    el.onpointerdown = el.onpointermove = ev => { if (ev.pointerType !== 'mouse' && ev.type === 'pointermove' && !el.querySelector('.ov')) return; tipAt(el, ev); };
+    el.onpointerleave = ev => { if (ev.pointerType === 'mouse') tipHide(el); };
+  }
+}
+function ddDraw(keep) {
+  ddROs.forEach(r => r.disconnect()); ddROs.length = 0; ddCharts.length = 0;
+  const el = $('#dd'); if (!el) return;
+  if (!DDS.length || !D) { el.hidden = true; el.innerHTML = ''; document.body.style.overflow = ''; return; }
+  const top = keep ? el.querySelector('.pn')?.scrollTop || 0 : 0;
+  let html; try { html = ddBody(DDS[DDS.length - 1]); } catch (e) { console.error(e); html = `<div class="empty">This detail could not be drawn.<br><span class="sub">${esc(e.message)}</span></div>`; }
+  el.innerHTML = `<div class="pn" role="dialog" aria-modal="true" aria-label="Detail"><div class="bar">${DDS.length > 1 ? '<button class="ib" data-ddback aria-label="Back">‹</button>' : '<span class="ib0"></span>'}<span class="grab"></span><button class="ib" data-ddclose aria-label="Close">✕</button></div>${html}</div>`;
+  el.hidden = false; document.body.style.overflow = 'hidden';
+  el.querySelector('.pn').scrollTop = top;
+  mount(ddCharts, ddROs, el);
+  if (!keep) el.querySelector('.ib')?.focus({ preventScroll: true });
+}
+function ddBody(key) {
+  const i = key.indexOf(':'), t = i < 0 ? key : key.slice(0, i), a = i < 0 ? '' : key.slice(i + 1);
+  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace }[t];
+  return F ? F(a) : '<div class="empty">Nothing to show.</div>';
+}
+const ddc = (fn, h = 180) => { const id = 'ddc' + ddCharts.length; ddCharts.push([id, fn]); return `<div class="fig" id="${id}" style="height:${h}px"><svg></svg></div>`; };
+const ddH = (title, sub, color) => `<h2 class="ddt">${color ? `<span class="dot" style="background:${color}"></span>` : ''}${title}</h2>${sub ? `<p class="sub ddsub">${sub}</p>` : ''}`;
+const st = (k, v, dd, sub) => `<div class="st"${dd ? ddA(dd) : ''}><div class="k">${esc(k)}</div><div class="v2">${v == null ? ND : esc(v)}</div>${sub ? `<div class="d">${sub}</div>` : ''}</div>`;
+const sts = cells => `<div class="sts">${cells.join('')}</div>`;
+const h3 = t => `<h3>${t}</h3>`;
+const dlt = (v, ref, fmt, goodUp) => { if (!isNum(v) || !isNum(ref)) return ''; const d = v - ref; if (Math.abs(d) < 1e-9) return '<span class="eq">same</span>'; const cls = goodUp == null ? 'eq' : (d > 0) === goodUp ? 'up' : 'dn'; return `<span class="${cls}">${d > 0 ? '+' : '−'}${esc(fmt(Math.abs(d)))}</span>`; };
+const sesRow = (s, right) => `<div class="mini lk"${ddA('s:' + sesId(s))}><span class="dot" style="background:${sc(s.sport)}"></span><span class="mm">${esc(fd(s.date, { day: 'numeric', month: 'short', year: '2-digit' }))}</span><span class="tt">${esc(s.title || SPORT_NAME[s.sport] || 'Session')}${isQ(s) ? ' <span class="pill q">Quality</span>' : ''}</span>${right != null ? `<span class="mm">${esc(right)}</span>` : `<span class="mm">${hm(s.status === 'done' && isNum(s.actual?.min) ? s.actual.min : s.planned_min) ?? ''}</span><span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span>`}</div>`;
+const dayXs = (a, b) => { const xs = []; for (let d = pd(a); ymd(d) <= b; d = addD(d, 1)) xs.push(ymd(d)); return xs; };
+
+function ddMetric(k) {
+  const M = MET[k] || { l: zlbl(k) }, f = v => mFmt(k, v);
+  const rows = D.daily.filter(x => isNum(x[k]));
+  if (!rows.length) return ddH(esc(M.l)) + `<div class="empty">No data yet for ${esc(M.l.toLowerCase())}.</div>`;
+  const last = rows[rows.length - 1], end = last.date;
+  const win = n => rows.filter(x => x.date > ymd(addD(pd(end), -n))).map(x => x[k]);
+  const a7 = avg(win(7)), a28 = avg(win(28)), w90 = win(90);
+  const base = M.base ? D.baselines?.[M.base] : null;
+  const xs = dayXs([ymd(addD(pd(end), -89)), rows[0].date].sort()[1], end);
+  const by = Object.fromEntries(rows.map(x => [x.date, x[k]]));
+  const vals = xs.map(d => isNum(by[d]) ? by[d] : null), roll = xs.map((_, i) => avg(vals.slice(Math.max(0, i - 6), i + 1)));
+  const fmtAxis = M.f ? M.f : v => r1(v);
+  const ser = [{ l: M.l, f, vals, color: M.c || 'var(--accent)', dots: true, w: 1.2, op: .7 }, { l: '7-day avg', f, vals: roll, color: 'var(--accent)', w: 2.5 }];
+  if (isNum(base)) ser.push({ l: M.bl, f, flat: base, color: 'var(--yellow)' });
+  let flags = '';
+  if (k === 'training_readiness') {
+    const c = { green: 0, yellow: 0, red: 0 }; D.daily.filter(x => x.date > ymd(addD(pd(end), -28))).forEach(x => { if (c[x.readiness_flag] != null) c[x.readiness_flag]++; });
+    flags = h3('Readiness flags · last 28 days') + sts(FLAGS.map(fl => st(fl[0].toUpperCase() + fl.slice(1), `${c[fl]} days`)));
+  }
+  const recent = rows.slice(-14).reverse();
+  return ddH(esc(M.l), `Latest: ${esc(fd(last.date, { weekday: 'short', day: 'numeric', month: 'short' }))}`, M.c)
+    + sts([st('Latest', f(last[k]), 'day:' + last.date, dlt(last[k], a28, f, M.up) ? dlt(last[k], a28, f, M.up) + ' vs 28d avg' : ''),
+      st('7-day avg', f(a7), null, dlt(a7, a28, f, M.up) ? dlt(a7, a28, f, M.up) + ' vs 28d' : ''), st('28-day avg', f(a28)),
+      st('90-day range', w90.length ? `${f(Math.min(...w90))} – ${f(Math.max(...w90))}` : null),
+      ...(M.base ? [st(M.bl, f(base), null, isNum(base) ? dlt(last[k], base, f, M.up) + ' latest vs this' : 'Not set by the coach yet')] : []),
+      st('Days with data', `${rows.length}`, null, `since ${esc(fd(rows[0].date, { day: 'numeric', month: 'short', year: '2-digit' }))}`)])
+    + h3('Last 90 days') + ddc((W, H) => lineSvg(W, H, xs, ser, { fmt: fmtAxis, zero: M.zero }))
+    + `<div class="lg">${lgi(M.c || 'var(--accent)', 'Daily')}${lgi('var(--accent)', '7-day rolling avg')}${isNum(base) ? lgi('var(--yellow)', M.bl, 1) : ''}</div>`
+    + flags
+    + h3('Day by day') + `<table><thead><tr><th>Date</th><th>${esc(M.l)}</th><th>vs 28d avg</th></tr></thead><tbody>${recent.map(x => `<tr${ddA('day:' + x.date)}><td>${esc(fd(x.date))}</td><td><b>${esc(f(x[k]))}</b></td><td>${dlt(x[k], a28, f, M.up) || '—'}</td></tr>`).join('')}</tbody></table>`;
+}
+
+function ddDay(date) {
+  const x = D.daily.find(d => d.date === date) || null, ss = D.sessions.filter(s => s.date === date);
+  const prev = ymd(addD(pd(date), -1)), next = ymd(addD(pd(date), 1));
+  const nav = `<div class="ddnav"><button class="btn ghost"${ddA('day:' + prev)}>‹ ${esc(fd(prev, { day: 'numeric', month: 'short' }))}</button>${next <= today() ? `<button class="btn ghost"${ddA('day:' + next)}>${esc(fd(next, { day: 'numeric', month: 'short' }))} ›</button>` : ''}</div>`;
+  let body;
+  if (!x) body = `<div class="empty">No Garmin data for this day.</div>`;
+  else {
+    const fl = FLAGS.includes(x.readiness_flag) ? x.readiness_flag : null;
+    const extra = Object.entries(x).filter(([k, v]) => !MET[k] && !['date', 'readiness_flag', 'note'].includes(k) && v != null && typeof v !== 'object');
+    body = (fl ? `<p><span class="pill" style="color:var(--${fl})">${fl[0].toUpperCase() + fl.slice(1)} readiness</span></p>` : '')
+      + sts(Object.keys(MET).map(k => st(MET[k].l, mFmt(k, x[k]), isNum(x[k]) ? 'm:' + k : null)))
+      + (extra.length ? sts(extra.map(([k, v]) => st(zlbl(k), String(v)))) : '')
+      + (x.note ? `<p class="sub">${esc(x.note)}</p>` : '');
+  }
+  return ddH(esc(fd(date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })), weekOf(date) ? `Week ${weekOf(date)}` : '') + nav + body
+    + h3('Sessions') + (ss.length ? ss.map(s => sesRow(s)).join('') : '<div class="nd">No sessions this day.</div>');
+}
+
+function ddSes(id) {
+  const s = findSes(id); if (!s) return '<div class="empty">This session is no longer in the data.</div>';
+  const a = s.actual || {}, sp = s.sport;
+  const keys = ['min', 'km', 'pace', 'avg_hr', 'avg_power', 'load'].filter(k => isNum(smVal(s, k)));
+  const prev = D.sessions.filter(o => o.sport === sp && o.status === 'done' && o !== s && (o.date + (o.start || '')) < (s.date + (s.start || '')) && o.actual).slice(-8);
+  const cmp = keys.filter(k => k !== 'load').map(k => { const pv = avg(prev.map(o => smVal(o, k))); return [k, pv]; });
+  const wn = weekOf(s.date), dy = D.daily.find(d => d.date === s.date);
+  const pl = isNum(s.planned_min) && isNum(a.min) ? Math.round(a.min / s.planned_min * 100) : null;
+  return ddH(esc(s.title || SPORT_NAME[sp] || 'Session'), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${s.start ? ' · ' + esc(s.start) + (s.end ? '–' + esc(s.end) : '') : ''}`, sc(sp))
+    + `<p style="display:flex;gap:6px;flex-wrap:wrap"><span class="chip lk"${ddA('sp:' + sp)} style="--c0:${sc(sp)}"><span class="dot"></span>${esc(SPORT_NAME[sp] || sp || 'Session')} ›</span><span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span>${isQ(s) ? '<span class="pill q">Quality</span>' : ''}${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>`
+    + (isNum(s.planned_min) || isNum(a.min) ? sts([st('Planned', hm(s.planned_min)), st('Done', hm(a.min), null, pl != null ? `<span class="${pl >= 90 ? 'up' : 'eq'}">${pl}% of plan</span>` : '')]) : '')
+    + (keys.length ? h3('Activity · tap for history') + sts(keys.map(k => st(smLbl(sp, k), smFmt(sp, k, smVal(s, k)), 'sm:' + sp + ':' + k))) : (s.status === 'done' ? '<div class="nd">No activity data synced.</div>' : ''))
+    + (s.description ? h3('Coach description') + `<div class="desc ddesc">${esc(s.description)}</div>` : '')
+    + (prev.length && cmp.length ? h3(prev.length === 1 ? `Compared with your previous ${esc((SPORT_NAME[sp] || sp).toLowerCase())} session` : `Compared with your last ${prev.length} ${esc((SPORT_NAME[sp] || sp).toLowerCase())} sessions`) + sts(cmp.map(([k, pv]) => st(smLbl(sp, k) + ' avg', smFmt(sp, k, pv), null, dlt(smVal(s, k), pv, v => smFmt(sp, k, v) ?? '', higherBetter(sp, k)) ? dlt(smVal(s, k), pv, v => smFmt(sp, k, v) ?? '', higherBetter(sp, k)) + ' this one' : ''))) : '')
+    + (dy ? h3('That morning') + sts(['training_readiness', 'sleep_hours', 'hrv_overnight_ms', 'rhr_bpm'].map(k => st(MET[k].l, mFmt(k, dy[k]), 'day:' + s.date))) : '')
+    + (prev.length ? h3('Previous sessions') + prev.slice().reverse().map(o => sesRow(o)).join('') : '');
+}
+
+function ddSesMetric(arg) {
+  const [sp, k] = arg.split(':');
+  const ss = D.sessions.filter(s => s.sport === sp && s.status === 'done' && isNum(smVal(s, k)));
+  const L = smLbl(sp, k), f = v => smFmt(sp, k, v);
+  if (!ss.length) return ddH(`${esc(SPORT_NAME[sp] || sp)} · ${esc(L)}`, '', sc(sp)) + `<div class="empty">No ${esc(L.toLowerCase())} data for this sport yet.</div>`;
+  const vals = ss.map(s => smVal(s, k)), t = today();
+  const in4 = ss.filter(s => s.date > ymd(addD(pd(t), -28))).map(s => smVal(s, k));
+  const hb = higherBetter(sp, k);
+  const best = hb == null ? null : ss.reduce((b, s) => b == null || (hb ? smVal(s, k) > smVal(b, k) : smVal(s, k) < smVal(b, k)) ? s : b, null);
+  const last = ss.slice(-60), xs = last.map(s => s.date), lv = last.map(s => smVal(s, k));
+  const roll = lv.map((_, i) => avg(lv.slice(Math.max(0, i - 4), i + 1)));
+  const axis = k === 'pace' ? (sp === 'bike' ? r1 : mss) : k === 'min' ? hm : r1;
+  return ddH(`${esc(SPORT_NAME[sp] || sp)} · ${esc(L)}`, `${ss.length} sessions with data`, sc(sp))
+    + sts([st('Latest', f(vals[vals.length - 1]), 's:' + sesId(ss[ss.length - 1]), esc(fd(ss[ss.length - 1].date, { day: 'numeric', month: 'short' }))),
+      st('Avg · last 4 weeks', f(avg(in4)), null, in4.length ? `${in4.length} sessions` : 'no sessions'), st('Avg · all', f(avg(vals))),
+      best ? st(hb ? 'Best' : 'Fastest', f(smVal(best, k)), 's:' + sesId(best), esc(fd(best.date, { day: 'numeric', month: 'short', year: '2-digit' }))) : st('Range', `${f(Math.min(...vals))} – ${f(Math.max(...vals))}`)])
+    + h3(`Per session · last ${last.length}`) + ddc((W, H) => lineSvg(W, H, xs, [{ l: L, f, vals: lv, color: sc(sp), dots: true, w: 1.2, op: .75 }, { l: '5-session avg', f, vals: roll, color: 'var(--accent)', w: 2.5 }], { fmt: axis, zero: k === 'min' || k === 'km', dd: last.map(s => 's:' + sesId(s)), titles: last.map(s => fd(s.date, { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit' }) + ' · ' + (s.title || '')) }))
+    + `<div class="lg">${lgi(sc(sp), 'Each session')}${lgi('var(--accent)', '5-session avg')}${k === 'pace' && sp !== 'bike' ? '<span>Lower = faster</span>' : ''}</div>`
+    + h3('Sessions') + ss.slice(-20).reverse().map(s => sesRow(s, f(smVal(s, k)))).join('');
+}
+
+function ddSport(sp) {
+  const all = D.sessions.filter(s => s.sport === sp), done = all.filter(s => s.status === 'done'), t = today();
+  if (!all.length) return ddH(esc(SPORT_NAME[sp] || sp), '', sc(sp)) + '<div class="empty">No sessions for this sport yet.</div>';
+  const since = ymd(addD(pd(t), -83)), d12 = done.filter(s => s.date >= since);
+  const sum = (a, k) => a.reduce((x, s) => x + (isNum(s.actual?.[k]) ? s.actual[k] : 0), 0);
+  const wks = volWeeks(ymd(addD(pd(t), -26 * 7)), t), lab = wks.map(wkLabel), vals = wks.map(w => wkMin(w, sp) / 60);
+  const keys = ['pace', 'avg_hr', 'avg_power', 'km', 'min'].filter(k => done.some(s => isNum(smVal(s, k))));
+  const longest = done.filter(s => isNum(s.actual?.min)).sort((a, b) => b.actual.min - a.actual.min)[0];
+  const farthest = done.filter(s => isNum(s.actual?.km)).sort((a, b) => b.actual.km - a.actual.km)[0];
+  const skipped = all.filter(s => s.status === 'skipped').length;
+  return ddH(esc(SPORT_NAME[sp] || sp), `${done.length} sessions done since ${esc(fd(done[0]?.date || all[0].date, { day: 'numeric', month: 'short', year: 'numeric' }))}`, sc(sp))
+    + sts([st('Last 12 weeks', hm(d12.reduce((a, s) => a + doneMin(s), 0)), null, `${d12.length} sessions`), st('Per week · 12w', hm(d12.reduce((a, s) => a + doneMin(s), 0) / 12)),
+      st('Distance · 12w', sum(d12, 'km') ? `${r1(sum(d12, 'km'))} km` : null), st('All time', hm(done.reduce((a, s) => a + doneMin(s), 0)), null, sum(done, 'km') ? `${esc(r1(sum(done, 'km')))} km` : ''),
+      ...(longest ? [st('Longest', hm(longest.actual.min), 's:' + sesId(longest), esc(fd(longest.date, { day: 'numeric', month: 'short', year: '2-digit' })))] : []),
+      ...(farthest ? [st('Farthest', `${r1(farthest.actual.km)} km`, 's:' + sesId(farthest), esc(fd(farthest.date, { day: 'numeric', month: 'short', year: '2-digit' })))] : []),
+      ...(skipped ? [st('Skipped', `${skipped}`)] : [])])
+    + h3('Weekly time · last 26 weeks') + ddc((W, H) => stackSvg(W, H, lab, [{ color: sc(sp), l: SPORT_NAME[sp] || sp, vals }], wks.map(() => null), wkOpt(wks)))
+    + (keys.length ? h3('Metrics · tap for history') + sts(keys.map(k => { const v = done.filter(s => isNum(smVal(s, k))); return st(smLbl(sp, k), smFmt(sp, k, avg(v.slice(-5).map(s => smVal(s, k)))), 'sm:' + sp + ':' + k, 'avg of last 5'); })) : '')
+    + (['swim', 'bike', 'run'].includes(sp) ? `<p><button class="btn ghost"${ddA('z:' + sp)}>${esc(SPORT_NAME[sp])} zones and tests ›</button></p>` : '')
+    + h3('Recent sessions') + all.filter(s => s.date <= t).slice(-15).reverse().map(s => sesRow(s)).join('')
+    + (all.some(s => s.date > t) ? h3('Coming up') + all.filter(s => s.date > t).slice(0, 6).map(s => sesRow(s)).join('') : '');
+}
+
+function ddWeek(nS) {
+  const n = +nS, [a, b] = weekRange(n), w = D.weeks.find(x => x.week === n), ph = phaseById(w?.phase);
+  if (!a) return '<div class="empty">This week is not in the plan.</div>';
+  const ss = sesIn(a, b), tgt = isNum(w?.target_hours) ? w.target_hours * 60 : null;
+  const totP = ss.reduce((x, s) => x + (isNum(s.planned_min) ? s.planned_min : 0), 0), totD = ss.reduce((x, s) => x + doneMin(s), 0);
+  const per = {}; for (const s of ss) { const k = s.sport || 'other'; per[k] ??= { p: 0, d: 0 }; per[k].p += isNum(s.planned_min) ? s.planned_min : 0; per[k].d += doneMin(s); }
+  const cnt = q => ss.filter(s => (s.status || 'planned') === q).length;
+  const [pa, pb] = weekRange(n - 1), prevD = pa ? sesIn(pa, pb).reduce((x, s) => x + doneMin(s), 0) : null;
+  const dd = D.daily.filter(x => x.date >= a && x.date <= b), da = k => avg(dd.map(x => x[k]));
+  const past = D.weeks.filter(x => x.start <= today()), lab = past.map(x => 'W' + x.week);
+  const stacks = SPORTS.map(sp => ({ color: sc(sp), l: SPORT_NAME[sp], vals: past.map(x => wkMin(x, sp) / 60) })), mk = past.map(x => isNum(x.target_hours) ? x.target_hours : null);
+  const maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : n;
+  return ddH(`Week ${n}`, `${esc(fd(a, { day: 'numeric', month: 'short' }))} – ${esc(fd(b, { day: 'numeric', month: 'short', year: 'numeric' }))}${ph ? ' · ' + esc(ph.name) : ''}${w?.recovery_week ? ' · Recovery week' : ''}`)
+    + `<div class="ddnav">${n > 1 ? `<button class="btn ghost"${ddA('wk:' + (n - 1))}>‹ Week ${n - 1}</button>` : ''}${n < maxW ? `<button class="btn ghost"${ddA('wk:' + (n + 1))}>Week ${n + 1} ›</button>` : ''}${ph ? `<button class="btn ghost"${ddA('ph:' + ph.id)}>${esc(ph.name)} ›</button>` : ''}</div>`
+    + sts([st('Done', hm(totD), null, tgt ? `${Math.round(totD / tgt * 100)}% of target` : totP ? `${Math.round(totD / totP * 100)}% of planned` : ''), st('Planned', hm(totP)), st('Target', tgt ? hm(tgt) : null),
+      st('vs previous week', prevD != null ? dlt(totD, prevD, hm, true).replace(/<[^>]+>/g, '') || 'same' : null),
+      st('Sessions', `${cnt('done')} done`, null, `${cnt('planned')} planned · ${cnt('skipped')} skipped${cnt('moved') ? ` · ${cnt('moved')} moved` : ''}`), st('Quality sessions', `${ss.filter(isQ).length}`)])
+    + h3('By sport · tap for history') + (Object.keys(per).sort((x, y) => SPORTS.indexOf(x) - SPORTS.indexOf(y)).map(k => `<div class="srow lk"${ddA('sp:' + k)}><span class="chip" style="--c0:${sc(k)}"><span class="dot"></span>${esc(SPORT_NAME[k] || k)}</span>
+      <div class="track"><i class="pl" style="width:100%;background:${sc(k)}"></i><i style="width:${per[k].p ? Math.min(100, per[k].d / per[k].p * 100) : (per[k].d ? 100 : 0)}%;background:${sc(k)}"></i></div>
+      <span class="n"><b>${hm(per[k].d)}</b> / ${hm(per[k].p)}</span></div>`).join('') || '<div class="nd">No sessions this week.</div>')
+    + h3('Recovery this week') + (dd.length ? sts(['sleep_hours', 'sleep_score', 'hrv_overnight_ms', 'rhr_bpm', 'training_readiness'].map(k => st(MET[k].l + ' avg', mFmt(k, da(k)), isNum(da(k)) ? 'm:' + k : null))) : '<div class="nd">No Garmin data for this week.</div>')
+    + (past.length ? h3('Done vs target · every plan week so far') + ddc((W, H) => stackSvg(W, H, lab, stacks, mk, wkOpt(past)), 170) + '<div class="lg"><span>White tick = target hours</span></div>' : '')
+    + h3('Sessions') + (ss.length ? ss.map(s => sesRow(s)).join('') : '<div class="nd">No sessions planned yet.</div>');
+}
+
+function ddVol() {
+  const t = today(), first = [D.sessions[0]?.date, D.plan?.start_date].filter(Boolean).sort()[0] || t;
+  const wks = volWeeks(first, t), tot = wks.map(w => wkMin(w));
+  const lastN = n => avg(tot.slice(-n)), peak = tot.length ? Math.max(...tot) : null, pi = tot.indexOf(peak);
+  const recent = wks.slice(-52);
+  return ddH('Weekly volume', `Every week since ${esc(fd(first, { day: 'numeric', month: 'short', year: 'numeric' }))}`)
+    + sts([st('This week', hm(tot[tot.length - 1])), st('Avg · 4 weeks', hm(lastN(4))), st('Avg · 12 weeks', hm(lastN(12))), st('Peak week', hm(peak), wks[pi] && !wks[pi].pre ? 'wk:' + wks[pi].week : null, wks[pi] ? esc(wkLabel(wks[pi])) : ''), st('Weeks trained', `${tot.filter(v => v > 0).length}`, null, `of ${tot.length}`)])
+    + h3('Last 52 weeks') + ddc((W, H) => stackSvg(W, H, recent.map(wkLabel), SPORTS.map(sp => ({ color: sc(sp), l: SPORT_NAME[sp], vals: recent.map(w => wkMin(w, sp) / 60) })), recent.map(w => isNum(w.target_hours) ? w.target_hours : null), wkOpt(recent)), 200)
+    + `<div class="lg">${SPORTS.map(s => `<span class="lk"${ddA('sp:' + s)}>${lgi(sc(s), SPORT_NAME[s] + ' ›').replace(/^<span>|<\/span>$/g, '')}</span>`).join('')}</div>`
+    + h3('Week by week') + `<table><thead><tr><th>Week</th><th>Done</th><th>Target</th><th>By sport</th></tr></thead><tbody>${wks.slice().reverse().map((w, i) => { const m = tot[tot.length - 1 - i]; return `<tr${w.pre ? '' : ddA('wk:' + w.week)}><td style="white-space:nowrap">${esc(wkLabel(w))}${w.pre ? '' : ` <span class="sub">${esc(fd(w.start, { day: 'numeric', month: 'short' }))}</span>`}</td><td><b>${esc(hm(m))}</b></td><td>${isNum(w.target_hours) ? esc(hh(w.target_hours)) : '—'}</td><td>${SPORTS.map(sp => { const v = wkMin(w, sp); return v ? `<span class="dot" style="display:inline-block;background:${sc(sp)}" title="${esc(SPORT_NAME[sp])} ${esc(hm(v))}"></span> ` : ''; }).join('')}</td></tr>`; }).join('')}</tbody></table>`;
+}
+
+function ddPhase(id) {
+  const p = phaseById(id); if (!p) return '<div class="empty">This phase is not in the plan.</div>';
+  const W = D.weeks.filter(w => w.phase === id), t = today();
+  const tgt = W.reduce((a, w) => a + (isNum(w.target_hours) ? w.target_hours : 0), 0) * 60;
+  const pastW = W.filter(w => w.start <= t), tgtSoFar = pastW.reduce((a, w) => a + (isNum(w.target_hours) ? w.target_hours : 0), 0) * 60;
+  const doneSoFar = pastW.reduce((a, w) => a + wkMin(w), 0);
+  const extra = Object.entries(p).filter(([k, v]) => !['id', 'name', 'week_from', 'week_to', 'start', 'end'].includes(k) && v != null);
+  const mx = Math.max(1, ...W.map(w => isNum(w.target_hours) ? w.target_hours : 0));
+  return ddH(esc(p.name), `Weeks ${esc(p.week_from)}–${esc(p.week_to)} · ${esc(fd(p.start, { day: 'numeric', month: 'short', year: 'numeric' }))} – ${esc(fd(p.end, { day: 'numeric', month: 'short', year: 'numeric' }))}`, phCol(id))
+    + sts([st('Weeks', `${W.length}`, null, `${pastW.length} started`), st('Target hours', hm(tgt)), st('Target so far', pastW.length ? hm(tgtSoFar) : null), st('Done so far', pastW.length ? hm(doneSoFar) : null, null, tgtSoFar ? `${Math.round(doneSoFar / tgtSoFar * 100)}% of target` : ''), st('Recovery weeks', `${W.filter(w => w.recovery_week).length}`)])
+    + extra.map(([k, v]) => `<p class="sub"><b>${esc(zlbl(k))}:</b> ${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</p>`).join('')
+    + h3('Weeks') + W.map(w => `<div class="mini lk"${ddA('wk:' + w.week)}><span class="mm" style="width:40px">W${esc(w.week)}</span><span class="tt"><span class="hb2" style="width:${(isNum(w.target_hours) ? w.target_hours : 0) / mx * 100}%;background:${phCol(id)}"></span></span><span class="mm">${w.start <= t ? esc(hm(wkMin(w))) + ' / ' : ''}${isNum(w.target_hours) ? esc(hh(w.target_hours)) : '—'}</span>${w.recovery_week ? '<span class="pill eq">Recovery</span>' : ''}</div>`).join('');
+}
+
+function ddZone(sp) {
+  const z = D.zones?.[sp];
+  const types = Object.keys(TEST_SPORT).filter(k => TEST_SPORT[k] === sp);
+  const T = arr(D.tests).filter(x => x && (types.includes(x.test) || x.sport === sp)).sort((a, b) => (a.week ?? 0) - (b.week ?? 0));
+  const k = sp === 'bike' ? 'avg_power' : sp === 'run' ? 'avg_hr' : 'pace';
+  return ddH(`${esc(SPORT_NAME[sp])} zones`, '', sc(sp))
+    + `<div class="card">${z && typeof z === 'object' && Object.keys(z).length ? Object.entries(z).map(zrow).join('') : ND}</div>`
+    + h3('Tests') + (T.length ? T.map(x => `<div class="mini lk"${ddA('test:' + x.test)}><span class="mm">W${esc(x.week ?? '?')}</span><span class="tt">${esc(x.test)}${x.result ? ' · ' + esc(x.result) : ''}</span>${x.done ? `<span class="pill s-done">Done ${esc(fd(x.done, { day: 'numeric', month: 'short' }))}</span>` : '<span class="pill s-planned">Planned</span>'}</div>`).join('') : '<div class="nd">No tests for this sport.</div>')
+    + `<p><button class="btn ghost"${ddA('sm:' + sp + ':' + k)}>${esc(SPORT_NAME[sp])} ${esc(smLbl(sp, k).toLowerCase())} history ›</button> <button class="btn ghost"${ddA('sp:' + sp)}>All ${esc(SPORT_NAME[sp].toLowerCase())} ›</button></p>`;
+}
+
+function ddTest(type) {
+  const T = arr(D.tests).filter(x => x && x.test === type).sort((a, b) => (a.week ?? 0) - (b.week ?? 0)), cur = curWeekNo(), sp = TEST_SPORT[type];
+  return ddH(`${esc(type)} tests`, sp ? `Sets the ${esc(SPORT_NAME[sp].toLowerCase())} zones` : '', sp ? sc(sp) : null)
+    + sts([st('Done', `${T.filter(x => x.done).length}`, null, `of ${T.length}`), st('Next', (() => { const nx = T.find(x => !x.done && isNum(x.week) && x.week >= cur); return nx ? `Week ${nx.week}` : null; })())])
+    + T.map(x => { const [a] = isNum(x.week) ? weekRange(x.week) : [null]; const extra = Object.entries(x).filter(([k, v]) => !['test', 'week', 'done', 'result'].includes(k) && v != null);
+      return `<div class="card" style="margin-bottom:8px"${isNum(x.week) ? ddA('wk:' + x.week) : ''}><div class="k">Week ${esc(x.week ?? '?')}${a ? ' · from ' + esc(fd(a, { day: 'numeric', month: 'short' })) : ''}</div>
+        <div style="margin-top:4px">${x.done ? `<span class="pill s-done">Done ${esc(fd(x.done, { day: 'numeric', month: 'short', year: 'numeric' }))}</span>` : `<span class="pill ${isNum(x.week) && x.week < cur ? 's-skipped' : 's-planned'}">${isNum(x.week) && x.week < cur ? 'Not done' : 'Planned'}</span>`}</div>
+        <div style="margin-top:6px">${x.result ? esc(x.result) : ND}</div>${extra.map(([k, v]) => `<div class="sub">${esc(zlbl(k))}: ${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</div>`).join('')}</div>`; }).join('')
+    + (sp ? `<p><button class="btn ghost"${ddA('z:' + sp)}>${esc(SPORT_NAME[sp])} zones ›</button></p>` : '');
+}
+
+function ddRace() {
+  const r = D.plan?.race, t = today(), st0 = D.plan?.start_date, end = D.plan?.horizon_end;
+  const days = r?.date ? Math.ceil((pd(r.date) - pd(t)) / 864e5) : null;
+  const el = st0 && end ? Math.max(0, Math.min(100, Math.round((pd(t) - pd(st0)) / (pd(end) - pd(st0)) * 100))) : null;
+  const tgt = D.weeks.reduce((a, w) => a + (isNum(w.target_hours) ? w.target_hours : 0), 0) * 60;
+  const past = D.weeks.filter(w => w.start <= t), done = past.reduce((a, w) => a + wkMin(w), 0), tgtP = past.reduce((a, w) => a + (isNum(w.target_hours) ? w.target_hours : 0), 0) * 60;
+  return ddH(esc(r?.name || D.plan?.name || 'The plan'), r?.date ? esc(fd(r.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) : 'Race not set by the coach yet')
+    + sts([st('Days to race', days != null ? `${days}` : null), st('Weeks to race', days != null ? `${Math.ceil(days / 7)}` : null), st('Plan week', `${curWeekNo()}`, 'wk:' + curWeekNo(), D.weeks.length ? `of ${D.weeks.length}` : ''), st('Plan elapsed', el != null ? `${el}%` : null),
+      st('Hours planned · whole plan', tgt ? hm(tgt) : null), st('Done so far', past.length ? hm(done) : null, null, tgtP ? `${Math.round(done / tgtP * 100)}% of target to date` : '')])
+    + (el != null ? `<div class="meter" style="margin:6px 0 4px"><i style="width:${el}%;background:var(--accent)"></i></div><div class="lg"><span>${esc(fd(st0, { day: 'numeric', month: 'short', year: 'numeric' }))}</span><span style="margin-inline-start:auto">${esc(fd(end, { day: 'numeric', month: 'short', year: 'numeric' }))}</span></div>` : '')
+    + h3('Phases') + (D.phases.map(p => `<div class="mini lk"${ddA('ph:' + p.id)}><span class="dot" style="background:${phCol(p.id)}"></span><span class="tt">${esc(p.name)}</span><span class="mm">W${esc(p.week_from)}–${esc(p.week_to)}</span><span class="mm">${esc(fd(p.start, { day: 'numeric', month: 'short' }))}</span></div>`).join('') || '<div class="nd">No phases yet.</div>');
+}
+
+// ---------- render & routing ----------
+const ROUTES = { today: scrToday, week: scrWeek, plan: scrPlan, trends: scrTrends, tests: scrTests, log: scrLog };
+function route() { const h = location.hash.slice(1); return ROUTES[h] ? h : 'today'; }
+function render() {
+  if (!D) return;
+  ROs.forEach(r => r.disconnect()); ROs.length = 0; charts.length = 0;
+  header();
+  const r = route();
+  document.querySelectorAll('nav.tabs a').forEach(a => a.getAttribute('href') === '#' + r ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  const keep = { v: $('#imp')?.value, open: [...document.querySelectorAll('details')].map(d => d.open), msg: $('#impMsg')?.textContent, mc: $('#impMsg')?.className };
+  let html;
+  try { html = ROUTES[r](); } catch (e) { console.error(e); html = `<div class="empty">This screen could not be drawn from the current data.<br><span class="sub">${esc(e.message)}</span></div>`; }
+  $('#app').innerHTML = (NOTE ? `<div class="banner">${esc(NOTE)}</div>` : '') + html;
+  if (r === 'log' && keep.open.length) { document.querySelectorAll('details').forEach((d, i) => d.open = !!keep.open[i]); if ($('#imp') && keep.v) $('#imp').value = keep.v; if ($('#impMsg') && keep.msg) { $('#impMsg').textContent = keep.msg; $('#impMsg').className = keep.mc; } }
+  mount(charts, ROs, $('#app'));
+  if (DDS.length) ddDraw(true); // new data: refresh the open detail in place
+}
+let pendingWeek = null;
+window.addEventListener('hashchange', () => { weekSel = pendingWeek; pendingWeek = null; render(); window.scrollTo(0, 0); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && DDS.length) return ddClose();
+  const dd = e.target.closest?.('[data-dd]');
+  if (dd && (e.key === 'Enter' || e.key === ' ') && e.target === dd) { e.preventDefault(); ddOpen(dd.dataset.dd); }
+});
+document.addEventListener('click', async e => {
+  if (e.target.id === 'dd') return ddClose();
+  // A tap on the chart itself shows its popup; only the popup's Details button opens a sheet.
+  if (e.target.closest('.fig') && !e.target.closest('.fig [data-dd]')) return;
+  if (e.target.closest('[data-ddclose]')) return ddClose();
+  if (e.target.closest('[data-ddback]')) return ddBack();
+  const dd = e.target.closest('[data-dd]'), bt = e.target.closest('button');
+  if (dd && !(bt && bt !== dd && dd.contains(bt))) return ddOpen(dd.dataset.dd);
+  const t = bt; if (!t) return;
+  if (t.dataset.wk) { weekSel = +t.dataset.wk; render(); }
+  else if (t.dataset.pw) { const n = +t.dataset.pw; planOpen = planOpen === n ? null : n; render(); }
+  else if (t.dataset.goweek) { pendingWeek = +t.dataset.goweek; location.hash = 'week'; }
+  else if (t.dataset.range) { range = t.dataset.range; render(); }
+  else if (t.id === 'impGo' || t.id === 'impCheck') {
+    const m = $('#impMsg'); m.className = 'msg'; let obj;
+    try { obj = JSON.parse($('#imp').value); } catch (err) { m.className = 'msg err'; m.textContent = 'Not valid JSON: ' + err.message; return; }
+    const { E, W } = validate(obj);
+    if (E.length) { m.className = 'msg err'; m.textContent = 'Not saved. Fix these:\n• ' + E.join('\n• '); return; }
+    const warn = W.length ? '\nWarnings:\n• ' + W.join('\n• ') : '';
+    if (t.id === 'impCheck') { m.className = 'msg ok'; m.textContent = `Valid: ${arr(obj.sessions).length} sessions, ${arr(obj.daily).length} days.` + warn; return; }
+    t.disabled = true; m.textContent = 'Saving…';
+    try { await save(obj); m.className = 'msg ok'; m.textContent = 'Saved.' + warn; }
+    catch (err) { m.className = 'msg err'; m.textContent = 'Save failed: ' + (err?.message || err?.code || err) + (err?.code === 'invalid_argument' ? '\nOnly the owner can write coach data.' : ''); }
+    t.disabled = false;
+  }
+  else if (t.id === 'cpy') {
+    // Full export (all history), used to seed the Google Sheet. If the clipboard is blocked, show it to select by hand.
+    const txt = JSON.stringify(D), n = `${D.sessions.length} sessions, ${D.daily.length} days`;
+    try { await navigator.clipboard.writeText(txt); $('#cpyMsg').textContent = `Copied: ${n}.`; }
+    catch { $('#cpyMsg').innerHTML = `Copy was blocked here. Select all the text below and copy it (${esc(n)}):<textarea id="cpyTxt" readonly spellcheck="false" style="min-height:120px;margin-top:8px"></textarea>`; const a = $('#cpyTxt'); a.value = txt; a.focus(); a.select(); }
+  }
+});
+
+// ---------- standalone site: data from the Google Sheet (Apps Script) behind a read password ----------
+const PWK = 'im_pw', CK = 'im_cache', CKT = 'im_cache_at';
+let lastLoad = 0, loading = false;
+function showLogin(msg) {
+  SRC = 'login'; NOTE = '';
+  $('#tWeek').textContent = ''; $('#tCd').textContent = '';
+  $('#app').innerHTML = `<h1>Sign in</h1><form id="login" class="card" autocomplete="on">
+    <label class="k" for="pw">Password</label>
+    <input id="pw" name="password" type="password" autocomplete="current-password" required style="width:100%;margin:8px 0 12px;min-height:46px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);padding:0 12px;font-size:16px">
+    <button class="btn" type="submit" style="width:100%">Open dashboard</button>
+    <div class="msg err" role="status">${esc(msg || '')}</div></form>
+    <p class="sub">The password stays on this phone. Your training data is never stored in this site's code.</p>`;
+  $('#pw').focus();
+}
+async function apiLoad(quiet) {
+  const pw = localStorage.getItem(PWK);
+  if (!pw) return showLogin();
+  if (loading) return; loading = true;
+  try {
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'read', password: pw }) });
+    const j = await r.json();
+    if (!j.ok) {
+      if (j.error === 'unauthorized') { localStorage.removeItem(PWK); localStorage.removeItem(CK); return showLogin('Wrong password.'); }
+      throw new Error((j.details && j.details[0]) || j.error);
+    }
+    lastLoad = Date.now(); UPD = j.updates || [];
+    if (!j.data) return useSample('Connected, but the Sheet has no data yet. Import it there (Ironman → Import JSON…). Showing sample data.');
+    const same = SRC === 'api' && JSON.stringify(j.data) === localStorage.getItem(CK);
+    D = j.data; norm(); SRC = 'api'; NOTE = '';
+    try { localStorage.setItem(CK, JSON.stringify(j.data)); localStorage.setItem(CKT, new Date().toISOString()); } catch {}
+    if (!same || !quiet) render();
+  } catch (e) {
+    const c = localStorage.getItem(CK);
+    if (c && SRC !== 'api') { D = JSON.parse(c); norm(); SRC = 'cache'; NOTE = `Can't reach the data right now. Showing the copy saved ${new Date(localStorage.getItem(CKT)).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}.`; render(); }
+    else if (!c) { SRC = 'error'; $('#app').innerHTML = `<div class="empty">Can't load the data.<br><span class="sub">${esc(e.message || e)}</span><br><br><button class="btn ghost" id="reload">Try again</button></div>`; }
+  } finally { loading = false; }
+}
+if (API) {
+  document.addEventListener('submit', e => { if (e.target.id !== 'login') return; e.preventDefault(); const v = $('#pw').value; if (!v) return; localStorage.setItem(PWK, v); $('#app').innerHTML = '<p class="sub">Loading training data…</p>'; apiLoad(); });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'reload') apiLoad();
+    else if (b.id === 'logout') { localStorage.removeItem(PWK); localStorage.removeItem(CK); localStorage.removeItem(CKT); D = null; showLogin(); }
+  });
+  // New coach data shows up when the app comes back to the front, and every 10 minutes while open.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastLoad > 60000 && localStorage.getItem(PWK)) apiLoad(true); });
+  setInterval(() => { if (!document.hidden && localStorage.getItem(PWK)) apiLoad(true); }, 600000);
+}
+
+// ---------- load ----------
+(async () => {
+  if (API) { const c = localStorage.getItem(CK); if (c && localStorage.getItem(PWK)) { try { D = JSON.parse(c); norm(); SRC = 'cache'; render(); } catch {} } apiLoad(true); return; }
+  const timer = setTimeout(() => { if (SRC === 'loading') useSample('Could not reach the data store yet. Showing sample data.'); }, 10000);
+  let db = null;
+  try { db = typeof claude !== 'undefined' && claude.use ? await claude.use('db') : null; } catch { db = null; }
+  if (!db) { clearTimeout(timer); useSample('Sample data: the data store is not available in this view.'); return; }
+  DB = db;
+  let gotMeta = false;
+  const sync = () => {
+    if (META) { clearTimeout(timer); SRC = 'db'; NOTE = ''; assemble(); render(); }
+    else if (gotMeta) { clearTimeout(timer); useSample('Sample data: the coach has not sent any data yet.'); }
+  };
+  const fail = () => { if (!META) { gotMeta = true; sync(); } };
+  db.doc('coach/meta').onSnapshot(s => { META = s.exists ? s.data() : null; if (!s.metadata.fromCache) gotMeta = true; sync(); }, fail);
+  db.collection('sessions').onSnapshot(q => { SES = {}; q.docs.forEach(d => SES[d.id] = d.data()?.items || []); if (META) sync(); }, () => {});
+  db.collection('daily').onSnapshot(q => { DAY = {}; q.docs.forEach(d => DAY[d.id] = d.data()?.items || []); if (META) sync(); }, () => {});
+  db.collection('history').orderBy('saved_at', 'desc').limit(60).onSnapshot(q => { HIST = q.docs.map(d => ({ id: d.id, ...d.data() })); if (route() === 'log' && D) render(); }, () => {});
+})();
+
+// Phase 2 (not built): "Send to coach" — { type: 'skip'|'pain'|'note'|'done', date, text }.
+// Pages here cannot POST to outside hosts, so the planned route is an `outbox` collection in this
+// data store that the coach reads (through Claude) after each sync.
+}
