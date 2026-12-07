@@ -134,6 +134,11 @@ textarea{width:100%;min-height:180px;background:var(--panel2);color:var(--ink);b
 .rfb.on .ic{animation:spin 1s linear infinite}
 .rfb:disabled{opacity:.7;cursor:default}
 @keyframes spin{to{transform:rotate(360deg)}}
+#ptr{position:fixed;top:calc(env(safe-area-inset-top) + 8px);left:50%;z-index:40;display:flex;align-items:center;gap:6px;padding:8px 14px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-size:14px;font-weight:600;color:var(--ink);transform:translate(-50%,-60px);opacity:0;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+#ptr .ic{display:inline-block;font-size:18px;line-height:1}
+#ptr.on .ic{animation:spin 1s linear infinite}
+.h2s{font:500 15px var(--f);color:var(--mute);margin-inline-start:6px;letter-spacing:0;text-transform:none}
+.nx .desc{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .msg{font-size:14px;margin-top:8px;white-space:pre-wrap}
 .msg.err{color:#fca5a5}.msg.ok{color:#86efac}
 .empty{color:var(--mute);padding:18px;text-align:center;border:1px dashed var(--line);border-radius:14px}

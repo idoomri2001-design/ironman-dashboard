@@ -126,7 +126,33 @@ function scrToday() {
     ${tile('Body battery', isNum(m.body_battery_charged) ? '+' + m.body_battery_charged : null, '', `<span class="d eq lk"${ddA('m:acute_load')}>Acute load ${isNum(m.acute_load) ? esc(m.acute_load) : 'no data'}</span>`, 'm:body_battery_charged')}
   </div>
   <h2>Today's training</h2>
-  ${sess.length ? sess.map(s => sesCard(s)).join('') : `<div class="empty">Rest day. No sessions planned.${next ? `<br>Next: ${esc(fd(next.date))} · ${esc(next.title || '')}` : ''}</div>`}`;
+  ${sess.length ? sess.map(s => sesCard(s)).join('') : '<div class="empty">Rest day. No sessions planned.</div>'}
+  ${next ? `<h2>Up next <span class="h2s">${esc(dayWord(next.date))}</span></h2><div class="nx">${sesCard(next)}</div>` : ''}
+  ${weekGlance()}`;
+}
+// "Tomorrow", or the weekday and date for later days.
+function dayWord(d) {
+  const t = today(), tm = ymd(addD(pd(t), 1));
+  return d === tm ? 'Tomorrow' : fd(d, { weekday: 'long', day: 'numeric', month: 'short' });
+}
+// This week at a glance on Today: total done vs target, then each sport against its own plan. Taps open the week.
+function weekGlance() {
+  const n = curWeekNo(), [a, b] = weekRange(n), w = D.weeks.find(x => x.week === n);
+  if (!a) return '';
+  const ss = sesIn(a, b);
+  const per = {}; for (const s of ss) { const k = s.sport || 'other'; per[k] ??= { p: 0, d: 0 }; per[k].p += isNum(s.planned_min) ? s.planned_min : 0; per[k].d += doneMin(s); }
+  const totP = ss.reduce((x, s) => x + (isNum(s.planned_min) ? s.planned_min : 0), 0), totD = ss.reduce((x, s) => x + doneMin(s), 0);
+  const tgt = isNum(w?.target_hours) ? w.target_hours * 60 : null, ref = tgt || totP || 0, pct = ref ? Math.round(totD / ref * 100) : null;
+  return `<h2>This week <span class="h2s">Week ${esc(n)}${w?.recovery_week ? ' · recovery' : ''}</span></h2>
+  <div class="card"${ddA('wk:' + n)}>
+    <div class="k">Done</div>
+    <div class="v">${esc(hrs(totD))}${pct != null ? `<small>· ${pct}% of ${tgt ? 'target' : 'planned'}</small>` : ''}</div>
+    <div class="d eq" style="margin-top:2px">${tgt ? `target ${esc(hrs(tgt))} · ` : ''}${esc(hrs(totP))} planned</div>
+    ${ref ? `<div class="meter" style="margin:10px 0 6px"><i style="width:${Math.min(100, totD / ref * 100)}%;background:var(--done)"></i></div>` : ''}
+    ${Object.keys(per).sort((x, y) => SPORTS.indexOf(x) - SPORTS.indexOf(y)).map(k => `<div class="srow"><span class="chip" style="--c0:${sc(k)}"><span class="dot"></span>${esc(SPORT_NAME[k] || k)}</span>
+      <div class="track"><i class="pl" style="width:100%;background:${sc(k)}"></i><i style="width:${per[k].p ? Math.min(100, per[k].d / per[k].p * 100) : (per[k].d ? 100 : 0)}%;background:${sc(k)}"></i></div>
+      <span class="n"><b>${hm(per[k].d)}</b> / ${hm(per[k].p)}${per[k].p && per[k].d >= per[k].p ? ' <span class="ok">✓</span>' : ''}</span></div>`).join('') || '<div class="nd">No sessions this week</div>'}
+  </div>`;
 }
 
 function scrWeek() {
@@ -784,6 +810,20 @@ if (API) {
     if (b.id === 'reload') apiLoad();
     else if (b.id === 'todayRefresh') todayRefresh(b);
     else if (b.id === 'logout') { localStorage.removeItem(PWK); localStorage.removeItem(CK); localStorage.removeItem(CKT); D = null; showLogin(); }
+  });
+  // Pull down from the top of any screen to refresh (not while a detail sheet is open).
+  const PULL = 80; let py = null, pd0 = 0;
+  const ptr = document.createElement('div'); ptr.id = 'ptr'; ptr.innerHTML = '<span class="ic">↻</span><span class="tx"></span>'; document.body.appendChild(ptr);
+  const ptrShow = (d, txt, spin) => { ptr.style.transform = `translate(-50%,${Math.min(d, PULL + 20) - 60}px)`; ptr.style.opacity = Math.min(1, d / PULL); ptr.querySelector('.ic').style.transform = spin ? '' : `rotate(${d * 3}deg)`; ptr.classList.toggle('on', !!spin); ptr.querySelector('.tx').textContent = txt; };
+  const ptrHide = () => { ptr.style.transition = 'transform .25s, opacity .25s'; ptr.style.transform = 'translate(-50%,-60px)'; ptr.style.opacity = 0; ptr.classList.remove('on'); setTimeout(() => ptr.style.transition = '', 260); };
+  document.addEventListener('touchstart', e => { py = (window.scrollY <= 0 && $('#dd').hidden && localStorage.getItem(PWK) && !loading && e.touches.length === 1) ? e.touches[0].clientY : null; pd0 = 0; }, { passive: true });
+  document.addEventListener('touchmove', e => { if (py == null) return; pd0 = (e.touches[0].clientY - py) * 0.5; if (pd0 <= 0 || window.scrollY > 0) { pd0 = 0; return ptrHide(); } ptrShow(pd0, pd0 >= PULL ? 'Release to refresh' : 'Pull to refresh'); }, { passive: true });
+  document.addEventListener('touchend', async () => {
+    if (py == null) return; py = null;
+    if (pd0 < PULL) return ptrHide();
+    ptrShow(PULL, 'Refreshing…', true);
+    const before = lastLoad; await apiLoad();
+    if (lastLoad === before) { ptrShow(PULL, 'No connection', false); setTimeout(ptrHide, 1500); } else ptrHide();
   });
   // New coach data shows up when the app comes back to the front, and every 10 minutes while open.
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastLoad > 60000 && localStorage.getItem(PWK)) apiLoad(true); });
