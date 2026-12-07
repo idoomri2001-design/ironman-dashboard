@@ -112,7 +112,7 @@ function scrToday() {
   const sess = D.sessions.filter(s => s.date === t);
   const next = D.sessions.find(s => s.date > t && s.status === 'planned');
   const b = D.baselines || {};
-  return `<h1>${esc(fd(t, { weekday: 'long', day: 'numeric', month: 'long' }))}</h1>
+  return `<div class="rf"><h1>${esc(fd(t, { weekday: 'long', day: 'numeric', month: 'long' }))}</h1>${API ? refreshBtn() : ''}</div>
   ${!dy ? `<div class="banner">No Garmin data for today yet.${ld ? ` Last synced day: ${esc(fd(ld.date))}.` : ''}</div>` : ''}
   <section class="flag ${fl}"${ddA('m:training_readiness')}>
     <div><div class="t">${ftxt}</div>${m.training_status ? `<div style="font-weight:600;margin-top:6px">Training status: ${esc(m.training_status)}</div>` : ''}</div>
@@ -729,6 +729,20 @@ document.addEventListener('click', async e => {
 // ---------- standalone site: data from the Google Sheet (Apps Script) behind a read password ----------
 const PWK = 'im_pw', CK = 'im_cache', CKT = 'im_cache_at';
 let lastLoad = 0, loading = false;
+// Refresh button on the Today screen: pulls the latest from the Sheet and says when it last did.
+function refreshBtn() {
+  const at = lastLoad ? new Date(lastLoad) : (localStorage.getItem(CKT) ? new Date(localStorage.getItem(CKT)) : null);
+  const when = at && !isNaN(at) ? at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
+  return `<button class="rfb" id="todayRefresh" aria-label="Refresh data"><span class="ic">↻</span><span class="tx">${when ? 'Updated ' + esc(when) : 'Refresh'}</span></button>`;
+}
+async function todayRefresh(b) {
+  if (loading) return;
+  b.classList.add('on'); b.disabled = true; b.querySelector('.tx').textContent = 'Refreshing…';
+  const before = lastLoad;
+  await apiLoad();
+  const nb = $('#todayRefresh');
+  if (nb && lastLoad === before) { nb.classList.remove('on'); nb.disabled = false; nb.querySelector('.tx').textContent = 'No connection, try again'; }
+}
 function showLogin(msg) {
   SRC = 'login'; NOTE = '';
   $('#tWeek').textContent = ''; $('#tCd').textContent = '';
@@ -768,6 +782,7 @@ if (API) {
   document.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'reload') apiLoad();
+    else if (b.id === 'todayRefresh') todayRefresh(b);
     else if (b.id === 'logout') { localStorage.removeItem(PWK); localStorage.removeItem(CK); localStorage.removeItem(CKT); D = null; showLogin(); }
   });
   // New coach data shows up when the app comes back to the front, and every 10 minutes while open.
