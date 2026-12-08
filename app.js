@@ -224,17 +224,29 @@ function lineSvg(W, H, xs, series, opt = {}) {
   const all = series.flatMap(s => (s.vals || []).concat(s.flat != null ? [s.flat] : [])).filter(isNum);
   if (!all.length || xs.length < 1) return `<text x="${W / 2}" y="${H / 2}" fill="var(--faint)" text-anchor="middle" font-size="13">No data in this range</text>`;
   let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi - lo) * .12 || 2; lo -= pad; hi += pad; if (opt.zero) lo = 0;
-  const X = i => L + (xs.length === 1 ? iw / 2 : i / (xs.length - 1) * iw), Y = v => T + ih - (v - lo) / (hi - lo) * ih;
+  const hasBars = series.some(s => s.bars); // bars need half a slot of room at each end
+  const X = i => L + (xs.length === 1 ? iw / 2 : hasBars ? (i + .5) / xs.length * iw : i / (xs.length - 1) * iw), Y = v => T + ih - (v - lo) / (hi - lo) * ih;
   let g = niceTicks(lo, hi).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--faint)" font-size="11" text-anchor="end">${esc(opt.fmt ? opt.fmt(v) : v)}</text>`).join('');
   const nl = W < 520 ? 3 : 5;
   for (let k = 0; k < nl; k++) { const i = Math.round(k / (nl - 1) * (xs.length - 1)); g += `<text x="${X(i)}" y="${H - 4}" fill="var(--faint)" font-size="11" text-anchor="${k === 0 ? 'start' : k === nl - 1 ? 'end' : 'middle'}">${esc(fd(xs[i], { day: 'numeric', month: 'short' }))}</text>`; }
   for (const s of series) {
     if (!s.vals && !isNum(s.flat)) continue; // e.g. a baseline the coach has not set
-    if (s.flat != null && isNum(s.flat)) { g += `<line x1="${L}" x2="${W - R}" y1="${Y(s.flat)}" y2="${Y(s.flat)}" stroke="${s.color}" stroke-dasharray="4 4" stroke-width="1.5"/>`; continue; }
-    if (s.bars) { const bw = Math.max(1, iw / xs.length * .7); s.vals.forEach((v, i) => { if (isNum(v)) g += `<rect x="${X(i) - bw / 2}" y="${Y(v)}" width="${bw}" height="${Math.max(0, T + ih - Y(v))}" rx="1.5" fill="${s.color}" opacity=".75"/>`; }); continue; }
-    let d = '', on = false; s.vals.forEach((v, i) => { if (isNum(v)) { d += `${on ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`; on = true; } else on = false; });
-    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w || 2}" stroke-linejoin="round" stroke-linecap="round" opacity="${s.op || 1}"/>`;
-    if (s.dots && xs.length <= 120) s.vals.forEach((v, i) => { if (isNum(v)) g += `<circle cx="${X(i)}" cy="${Y(v)}" r="2.2" fill="${s.color}"/>`; });
+    if (s.flat != null && isNum(s.flat)) {
+      const fy = Y(s.flat);
+      if (s.band) g += `<rect x="${L}" y="${fy}" width="${iw}" height="${Math.max(0, T + ih - fy)}" fill="${s.band}" opacity=".13"/>`;
+      g += `<line x1="${L}" x2="${W - R}" y1="${fy}" y2="${fy}" stroke="${s.color}" stroke-dasharray="4 4" stroke-width="1.5" opacity=".8"/>`;
+      if (s.fl) g += `<text x="${W - R}" y="${fy - 5}" fill="${s.color}" font-size="11" font-weight="600" text-anchor="end" stroke="var(--panel)" stroke-width="4" paint-order="stroke">${esc(s.fl)}</text>`;
+      continue;
+    }
+    if (s.bars) { const bw = Math.max(1, iw / xs.length * .7); s.vals.forEach((v, i) => { if (!isNum(v)) return; g += `<rect x="${X(i) - bw / 2}" y="${Y(v)}" width="${bw}" height="${Math.max(0, T + ih - Y(v))}" rx="1.5" fill="${s.bc ? s.bc(v) : s.color}" opacity=".8"/>`;
+      if (s.lab && xs.length <= 14) g += `<text x="${X(i)}" y="${Y(v) - 4}" fill="var(--ink)" font-size="11" font-weight="600" text-anchor="middle">${esc((s.f || (v => r1(v)))(v))}</text>`; }); continue; }
+    if (s.line !== false) {
+      let d = '', on = false; s.vals.forEach((v, i) => { if (isNum(v)) { d += `${on ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`; on = true; } else if (s.join === false) on = false; });
+      g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w || 2}" stroke-linejoin="round" stroke-linecap="round" opacity="${s.op || 1}"/>`;
+    }
+    if (s.dots && xs.length <= 400) s.vals.forEach((v, i) => { if (isNum(v)) g += `<circle cx="${X(i)}" cy="${Y(v)}" r="${s.r || 2.4}" fill="${s.dc ? s.dc(v) : s.color}" opacity="${s.dop || 1}"/>`; });
+    if (s.end) { let k = s.vals.length - 1; while (k >= 0 && !isNum(s.vals[k])) k--;
+      if (k >= 0) { const x = X(k), y = Y(s.vals[k]); g += `<circle cx="${x}" cy="${y}" r="4" fill="${s.color}" stroke="var(--panel)" stroke-width="2"/><text x="${x > W - 50 ? x - 2 : x}" y="${y - 9}" fill="${s.color}" stroke="var(--panel)" stroke-width="4" paint-order="stroke" font-size="12" font-weight="700" text-anchor="${x > W - 50 ? 'end' : x < L + 30 ? 'start' : 'middle'}">${esc((opt.fmt || s.f || (v => `${r1(v)}`))(s.vals[k]))}</text>`; } }
   }
   // Where each point is, so a tap on the chart can show its values.
   const vf = s => s.f || (opt.fmt ? opt.fmt : v => `${r1(v)}`);
@@ -284,6 +296,13 @@ const charts = [];
 function chartBox(id, title, latest, legend, dd) {
   return `<section class="card ch"${dd ? ddA(dd) : ''}><div class="hd"><b>${title}</b><span class="lv">${latest ?? ND}</span></div><div class="fig" id="${id}"><svg></svg></div>${legend ? `<div class="lg">${legend}</div>` : ''}</section>`;
 }
+// Several small charts under one title (one per sport), easier to read than crossing lines.
+function multiBox(title, latest, parts, legend, dd) {
+  return `<section class="card ch"${dd ? ddA(dd) : ''}><div class="hd"><b>${title}</b>${latest ? `<span class="lv">${latest}</span>` : ''}</div>${parts.map(p => `<div class="ml">${p.label}</div><div class="fig sm" id="${p.id}"><svg></svg></div>`).join('')}${legend ? `<div class="lg">${legend}</div>` : ''}</section>`;
+}
+// Average of the last k values that exist, at each point that has a value (smooths week-to-week noise).
+const rollAvg = (vals, k = 4) => { const buf = []; return vals.map(v => { if (!isNum(v)) return null; buf.push(v); if (buf.length > k) buf.shift(); return avg(buf); }); };
+const lgd = (c, t) => `<span><i style="width:9px;height:9px;border-radius:50%;background:${c}"></i>${t}</span>`;
 const lgi = (c, t, dash) => `<span><i style="background:${dash ? `repeating-linear-gradient(90deg,${c} 0 4px,transparent 4px 7px)` : c}"></i>${t}</span>`;
 
 // ---------- performance (the Trends tab) ----------
@@ -353,21 +372,27 @@ function scrTrends() {
   // 1. distance vs race distance, weekly longest as % of race distance
   const longPct = sp => wks.map(w => { const k = doneIn(w, sp).map(s => s.actual.km).filter(isNum); return k.length ? Math.max(...k) / RACE_KM[sp] * 100 : null; });
   const pf = v => `${Math.round(v)}%`;
-  charts.push(['cLong', (W, H) => lineSvg(W, H, wx, ['swim', 'bike', 'run'].map(sp => ({ l: SPORT_NAME[sp], f: pf, vals: longPct(sp), color: sc(sp), dots: true })), { zero: true, fmt: pf, ...wo })]);
+  for (const sp of ['swim', 'bike', 'run']) charts.push(['cLong_' + sp, (W, H) => lineSvg(W, H, wx, [{ l: SPORT_NAME[sp], f: pf, vals: longPct(sp), color: sc(sp), dots: true, w: 2.5, end: true }], { zero: true, fmt: pf, ...wo })]);
 
   // 2. efficiency
   const ef = wks.map(w => wkAvg(w, 'run', runEf)), bf = wks.map(w => wkAvg(w, 'bike', bikeEf)), sw = wks.map(swimPace);
   const lastV = a => { for (let i = a.length - 1; i >= 0; i--) if (isNum(a[i])) return a[i]; return null; };
-  charts.push(['cRunEf', (W, H) => lineSvg(W, H, wx, [{ l: 'Easy runs', f: v => `${(Math.round(v * 100) / 100).toFixed(2)} m/beat`, vals: ef, color: 'var(--run)', dots: true, w: 2.5 }], { fmt: v => (Math.round(v * 100) / 100).toFixed(2), ...wo })]);
-  charts.push(['cBikeEf', (W, H) => lineSvg(W, H, wx, [{ l: 'Easy rides', f: v => `${(Math.round(v * 100) / 100).toFixed(2)} W/beat`, vals: bf, color: 'var(--bike)', dots: true, w: 2.5 }], { fmt: v => (Math.round(v * 100) / 100).toFixed(2), ...wo })]);
-  charts.push(['cSwim', (W, H) => lineSvg(W, H, wx, [{ l: 'Avg pace', f: v => `${mss(v)} /100m`, vals: sw, color: 'var(--swim)', dots: true, w: 2.5 }, { l: 'CSS', f: v => `${mss(v)} /100m`, flat: css, color: 'var(--yellow)' }], { fmt: v => mss(v), ...wo })]);
+  // Each week is a faint dot; the bold line is the 4-week average, so one odd week doesn't hide the trend.
+  const f2 = v => (Math.round(v * 100) / 100).toFixed(2);
+  const effSer = (vals, col, unit, fmt) => [{ l: 'That week', f: v => `${fmt(v)} ${unit}`, vals, color: col, line: false, dots: true, r: 3, dop: .45 }, { l: '4-week avg', f: v => `${fmt(v)} ${unit}`, vals: rollAvg(vals), color: col, w: 2.5, end: true }];
+  charts.push(['cRunEf', (W, H) => lineSvg(W, H, wx, effSer(ef, 'var(--run)', 'm/beat', f2), { fmt: f2, ...wo })]);
+  charts.push(['cBikeEf', (W, H) => lineSvg(W, H, wx, effSer(bf, 'var(--bike)', 'W/beat', f2), { fmt: f2, ...wo })]);
+  charts.push(['cSwim', (W, H) => lineSvg(W, H, wx, [...effSer(sw, 'var(--swim)', '/100m', mss), { l: 'CSS', f: v => `${mss(v)} /100m`, flat: css, color: 'var(--yellow)', fl: isNum(css) ? `CSS ${mss(css)}` : '' }], { fmt: v => mss(v), ...wo })]);
 
   // 3. consistency: weekly % of planned minutes done; easy-session HR against the caps
   const adh = wks.map(w => { if (w.pre) return null; const ss = sesIn(w.start, w.end), p = ss.reduce((x, s) => x + (isNum(s.planned_min) && (s.date < t || (s.date === t && s.status !== "planned")) ? s.planned_min : 0), 0); return p ? Math.min(150, ss.reduce((x, s) => x + doneMin(s), 0) / p * 100) : null; });
-  charts.push(['cAdh', (W, H) => lineSvg(W, H, wx, [{ l: 'Done', f: pf, vals: adh, color: 'var(--done)', bars: true }, { l: 'Plan', f: pf, flat: 100, color: 'var(--faint)' }], { zero: true, fmt: pf, ...wo })]);
-  const easyHr = sp => wks.map(w => wkAvg(w, sp, s => !isQ(s) && okAct(s.actual, 15) ? s.actual.avg_hr : null));
-  charts.push(['cEasy', (W, H) => lineSvg(W, H, wx, [{ l: 'Easy runs', f: u('bpm'), vals: easyHr('run'), color: 'var(--run)', dots: true }, { l: 'Run cap', f: u('bpm'), flat: runCap, color: 'var(--run)' }, { l: 'Easy rides', f: u('bpm'), vals: easyHr('bike'), color: 'var(--bike)', dots: true }, { l: 'Ride cap', f: u('bpm'), flat: bikeCap, color: 'var(--bike)' }], wo)]);
+  const aw = wks.map((w, i) => i).filter(i => !wks[i].pre), awo = wkOpt(aw.map(i => wks[i]));
+  charts.push(['cAdh', (W, H) => lineSvg(W, H, aw.map(i => wx[i]), [{ l: 'Done', f: pf, vals: aw.map(i => adh[i]), color: 'var(--done)', bars: true, lab: true, bc: v => v >= 80 ? 'var(--done)' : v >= 50 ? 'var(--yellow)' : 'var(--red)' }, { l: 'Plan', f: pf, flat: 100, color: 'var(--faint)', fl: '100%' }], { zero: true, fmt: pf, ...awo })]);
   const p0 = D.plan?.start_date || D.weeks[0]?.start || t;
+  // Easy sessions: one dot per day with an easy session, green under the coach's cap, red over it.
+  const dx = []; for (let d = pd(from); ymd(d) <= t; d = addD(d, 1)) dx.push(ymd(d));
+  const easyDay = sp => { const m = {}; for (const s of D.sessions) if (s.sport === sp && s.status === 'done' && s.date >= from && s.date <= t && !isQ(s) && s.actual && okAct(s.actual, 15)) (m[s.date] = m[s.date] || []).push(s.actual.avg_hr); return dx.map(d => m[d] ? Math.round(avg(m[d])) : null); };
+  for (const [sp, cap] of [['run', runCap], ['bike', bikeCap]]) charts.push(['cEasy_' + sp, (W, H) => lineSvg(W, H, dx, [{ l: 'Avg HR', f: u('bpm'), vals: easyDay(sp), color: sc(sp), line: false, dots: true, r: 4, dc: v => !isNum(cap) ? sc(sp) : v <= cap ? 'var(--green)' : 'var(--red)' }, { l: 'Cap', f: u('bpm'), flat: cap, color: 'var(--green)', band: 'var(--green)', fl: isNum(cap) ? `Cap ${cap}` : '' }])]);
   const easyIn = D.sessions.filter(s => s.date >= (from > p0 ? from : p0) && s.date <= t && s.status === 'done' && !isQ(s) && s.actual && okAct(s.actual, 15));
   const under = (sp, cap) => { const e = easyIn.filter(s => s.sport === sp); return isNum(cap) && e.length ? `${SPORT_NAME[sp]} ${e.filter(s => s.actual.avg_hr <= cap).length}/${e.length}` : null; };
   const disc = [under('run', runCap), under('bike', bikeCap)].filter(Boolean).join(' · ');
@@ -381,7 +406,7 @@ function scrTrends() {
   const pw = D.weeks.filter(w => w.start <= t);
   let cd = 0, ct = 0; const cumD = [], cumT = [];
   for (const w of pw) { cd += wkMin(w) / 60; ct += isNum(w.target_hours) ? (w.end <= t ? w.target_hours : w.target_hours * Math.min(1, (pd(t) - pd(w.start)) / 864e5 / 7 + 1 / 7)) : 0; cumD.push(cd); cumT.push(ct); }
-  charts.push(['cCum', (W, H) => lineSvg(W, H, pw.map(w => w.start), [{ l: 'Done', f: hh, vals: cumD, color: 'var(--done)', w: 2.5, dots: true }, { l: 'Target', f: hh, vals: cumT, color: 'var(--faint)', w: 1.5 }], { zero: true, fmt: hh, ...wkOpt(pw) })]);
+  charts.push(['cCum', (W, H) => lineSvg(W, H, pw.map(w => w.start), [{ l: 'Target', f: hh, vals: cumT, color: 'var(--faint)', w: 1.5 }, { l: 'Done', f: hh, vals: cumD, color: 'var(--done)', w: 2.5, dots: true, end: true }], { zero: true, fmt: hh, ...wkOpt(pw) })]);
 
   // 5. recovery (folded)
   const xs = []; for (let d = pd(from); ymd(d) <= t; d = addD(d, 1)) xs.push(ymd(d));
@@ -389,39 +414,39 @@ function scrTrends() {
   const col = k => xs.map(d => by[d] && isNum(by[d][k]) ? by[d][k] : null);
   const lastOf = k => { for (let i = xs.length - 1; i >= 0; i--) if (by[xs[i]] && isNum(by[xs[i]][k])) return by[xs[i]][k]; return null; };
   const b = D.baselines || {};
-  charts.push(['cHrv', (W, H) => lineSvg(W, H, xs, [{ l: 'Overnight', f: u('ms'), vals: col('hrv_overnight_ms'), color: '#7dd3fc', w: 1.2, op: .7, dots: true }, { l: '7-day avg', f: u('ms'), vals: col('hrv_7d_ms'), color: 'var(--accent)', w: 2.5 }, { l: 'Baseline', f: u('ms'), flat: b.hrv_baseline, color: 'var(--yellow)' }])]);
-  charts.push(['cRhr', (W, H) => lineSvg(W, H, xs, [{ l: 'Resting HR', f: u('bpm'), vals: col('rhr_bpm'), color: 'var(--run)', dots: true }, { l: '28d baseline', f: u('bpm'), flat: b.rhr_28d, color: 'var(--yellow)' }])]);
+  charts.push(['cHrv', (W, H) => lineSvg(W, H, xs, [{ l: 'Overnight', f: u('ms'), vals: col('hrv_overnight_ms'), color: '#7dd3fc', line: false, dots: true, dop: .6 }, { l: '7-day avg', f: u('ms'), vals: col('hrv_7d_ms'), color: 'var(--accent)', w: 2.5, end: true }, { l: 'Baseline', f: u('ms'), flat: b.hrv_baseline, color: 'var(--yellow)' }])]);
+  charts.push(['cRhr', (W, H) => lineSvg(W, H, xs, [{ l: 'Resting HR', f: u('bpm'), vals: col('rhr_bpm'), color: 'var(--run)', line: false, dots: true, dop: .6 }, { l: '7-day avg', f: u('bpm'), vals: rollAvg(col('rhr_bpm'), 7), color: 'var(--run)', w: 2.5, end: true }, { l: '28d baseline', f: u('bpm'), flat: b.rhr_28d, color: 'var(--yellow)' }])]);
   charts.push(['cSlh', (W, H) => lineSvg(W, H, xs, [{ l: 'Sleep', f: hh, vals: col('sleep_hours'), color: '#818cf8', bars: true }, { l: 'Goal', f: hh, flat: 8, color: 'var(--faint)' }], { zero: true, fmt: hh })]);
-  charts.push(['cLoad', (W, H) => lineSvg(W, H, xs, [{ l: 'Acute load', vals: col('acute_load'), color: 'var(--bike)', w: 2.5 }])]);
+  charts.push(['cLoad', (W, H) => lineSvg(W, H, xs, [{ l: 'Acute load', vals: col('acute_load'), color: 'var(--bike)', w: 2.5, end: true }])]);
   const hv = lastOf('hrv_overnight_ms'), h7 = lastOf('hrv_7d_ms'), rh = lastOf('rhr_bpm'), sh = lastOf('sleep_hours'), al = lastOf('acute_load');
 
-  const efv = lastV(ef), bfv = lastV(bf), swv = lastV(sw), ad = adh.filter(isNum);
+  const efR = rollAvg(ef), bfR = rollAvg(bf), swR = rollAvg(sw), efv = lastV(efR), bfv = lastV(bfR), swv = lastV(swR), ad = adh.filter(isNum);
   return `<h1>Performance</h1>
   <div class="seg" role="group" aria-label="Range">${['4w', '12w', '1y', 'all'].map(r => `<button data-range="${r}" aria-pressed="${range === r}">${r === 'all' ? 'All' : r}</button>`).join('')}</div>
   <h2>Ironman distance</h2>
   ${raceCard()}
-  ${chartBox('cLong', 'Longest session each week', '', ['swim', 'bike', 'run'].map(sp => lgi(sc(sp), `${SPORT_NAME[sp]} (% of ${RACE_KM[sp]} km)`)).join(''), null)}
-  ${note('How close your longest swim, ride and run of each week get to the race distances. 100% = race distance.')}
+  ${multiBox('Longest session each week', '', ['swim', 'bike', 'run'].map(sp => ({ id: 'cLong_' + sp, label: `<span class="dot" style="background:${sc(sp)}"></span>${SPORT_NAME[sp]} <span class="sub">% of ${RACE_KM[sp]} km</span>` })), '', null)}
+  ${note('Your longest swim, ride and run of each week, as a share of the race distance. 100% = race distance.')}
   <h2>Aerobic efficiency</h2>
-  ${chartBox('cRunEf', 'Run: metres per heartbeat', efv != null ? `${(Math.round(efv * 100) / 100).toFixed(2)}${trendTxt(ef, true)}` : null, lgi('var(--run)', 'Easy runs, weekly average'), 'sp:run')}
+  ${chartBox('cRunEf', 'Run: metres per heartbeat', efv != null ? `${(Math.round(efv * 100) / 100).toFixed(2)}${trendTxt(ef, true)}` : null, lgd('var(--run)', 'Each week') + lgi('var(--run)', '4-week average'), 'sp:run')}
   ${note('Distance you cover for each heartbeat on easy runs. Rising = faster at the same effort. Interval and test sessions are left out.')}
-  ${chartBox('cBikeEf', 'Bike: watts per heartbeat', bfv != null ? `${(Math.round(bfv * 100) / 100).toFixed(2)}${trendTxt(bf, true)}` : null, lgi('var(--bike)', 'Easy rides with power, weekly average'), 'sp:bike')}
+  ${chartBox('cBikeEf', 'Bike: watts per heartbeat', bfv != null ? `${(Math.round(bfv * 100) / 100).toFixed(2)}${trendTxt(bf, true)}` : null, lgd('var(--bike)', 'Each week') + lgi('var(--bike)', '4-week average'), 'sp:bike')}
   ${note('Power you hold for each heartbeat on easy rides. Rising = stronger at the same effort. Only rides with power data count.')}
-  ${chartBox('cSwim', 'Swim: average pace', swv != null ? `${esc(mss(swv))} /100m${trendTxt(sw, false)}` : null, lgi('var(--swim)', 'Weekly average') + lgi('var(--yellow)', 'CSS', 1), 'sp:swim')}
+  ${chartBox('cSwim', 'Swim: average pace', swv != null ? `${esc(mss(swv))} /100m${trendTxt(sw, false)}` : null, lgd('var(--swim)', 'Each week') + lgi('var(--swim)', '4-week average') + lgi('var(--yellow)', 'CSS', 1), 'sp:swim')}
   ${note('Average pace over all swim metres each week. Falling = faster. The dashed line is your CSS (threshold pace).')}
   <h2>Consistency</h2>
   ${adherenceCard(from, t)}
-  ${chartBox('cAdh', 'Planned time done each week', ad.length ? `${Math.round(ad[ad.length - 1])}% <span class="sub">this week so far</span>` : null, lgi('var(--done)', 'Done') + lgi('var(--faint)', '100% of plan', 1), null)}
+  ${chartBox('cAdh', 'Planned time done each week', ad.length ? `${Math.round(ad[ad.length - 1])}% <span class="sub">this week so far</span>` : null, lgd('var(--done)', '80%+') + lgd('var(--yellow)', '50–79%') + lgd('var(--red)', 'under 50%'), null)}
   ${note('Minutes done against minutes planned up to today. Weeks before the plan have no plan, so no bar.')}
-  ${chartBox('cEasy', 'Easy sessions: average heart rate', disc ? `<span style="font-size:15px">${esc(disc)} <span class="sub">under cap</span></span>` : null, lgi('var(--run)', 'Easy runs') + lgi('var(--run)', `Run cap ${runCap ?? '?'}`, 1) + lgi('var(--bike)', 'Easy rides') + lgi('var(--bike)', `Ride cap ${bikeCap ?? '?'}`, 1), null)}
-  ${note('Whether easy sessions stay easy. Points above the dashed line went over the coach\'s heart-rate cap. The count above is since the plan started (or for this range).')}
+  ${multiBox('Easy sessions: average heart rate', disc ? `<span style="font-size:15px">${esc(disc)} <span class="sub">under cap</span></span>` : '', [['run', 'Easy runs'], ['bike', 'Easy rides']].map(([sp, l]) => ({ id: 'cEasy_' + sp, label: `<span class="dot" style="background:${sc(sp)}"></span>${l}` })), lgd('var(--green)', 'Under the cap') + lgd('var(--red)', 'Over the cap'), null)}
+  ${note('Each dot is one easy session. The green zone is below the coach\'s heart-rate cap, where easy sessions should stay. The count above is since the plan started (or for this range).')}
   <h2>Volume</h2>
   ${chartBox('cVol', 'Weekly volume by sport', lastW != null ? hh(lastW) + ' <span class="sub">this week</span>' : null, SPORTS.map(s => lgi(sc(s), SPORT_NAME[s])).join('') + '<span>White tick = target hours</span>', 'vol')}
   ${chartBox('cCum', 'Hours since the plan started', cumD.length ? `${hh(cd)} <span class="sub">of ${hh(ct)} target</span>` : null, lgi('var(--done)', 'Done') + lgi('var(--faint)', 'Target'), null)}
   ${note('Running total of training hours against the plan\'s weekly targets (the current week counts pro rata).')}
   <details class="fold" id="recFold"${recOpen ? ' open' : ''}><summary>Recovery <span class="sub">HRV, resting HR, sleep, load (also in Garmin)</span></summary>
-  ${chartBox('cHrv', 'HRV', h7 != null ? `${esc(h7)} ms <span class="sub">7d avg</span>` : (hv != null ? esc(hv) + ' ms' : null), lgi('#7dd3fc', 'Overnight') + lgi('var(--accent)', '7-day average') + lgi('var(--yellow)', 'Baseline', 1), 'm:hrv_overnight_ms')}
-  ${chartBox('cRhr', 'Resting HR', rh != null ? esc(rh) + ' bpm' : null, lgi('var(--run)', 'Resting HR') + lgi('var(--yellow)', '28-day baseline', 1), 'm:rhr_bpm')}
+  ${chartBox('cHrv', 'HRV', h7 != null ? `${esc(h7)} ms <span class="sub">7d avg</span>` : (hv != null ? esc(hv) + ' ms' : null), lgd('#7dd3fc', 'Each night') + lgi('var(--accent)', '7-day average') + lgi('var(--yellow)', 'Baseline', 1), 'm:hrv_overnight_ms')}
+  ${chartBox('cRhr', 'Resting HR', rh != null ? esc(rh) + ' bpm' : null, lgd('var(--run)', 'Each morning') + lgi('var(--run)', '7-day average') + lgi('var(--yellow)', '28-day baseline', 1), 'm:rhr_bpm')}
   ${chartBox('cSlh', 'Sleep', sh != null ? esc(hh(sh)) : null, lgi('#818cf8', 'Hours') + lgi('var(--faint)', '8:00', 1) + (isNum(b.sleep_hours_7d) ? `<span>7-day avg ${esc(hh(b.sleep_hours_7d))}</span>` : ''), 'm:sleep_hours')}
   ${chartBox('cLoad', 'Acute load', al != null ? esc(al) : null, '', 'm:acute_load')}
   </details>`;
@@ -957,7 +982,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612080939';
+const APP_V = '202612081035';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
