@@ -18,7 +18,7 @@ const ND = '<span class="nd">No data</span>';
 const hm = m => { if (!isNum(m)) return null; const t = Math.round(m); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const hh = h => isNum(h) ? hm(h * 60) : null;
 const hrs = m => hm(m);
-const mss = s => isNum(s) ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : null;
+const mss = s => { if (!isNum(s)) return null; const t = Math.round(s); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const QUAL = /interval|tempo|threshold|vo2|ftp|css|test|sweet ?spot|race pace|hill|fartlek|quality|brick|max/i;
 const isQ = s => s.quality === true || (s.quality !== false && QUAL.test(`${s.title || ''}`));
 const arr = v => Array.isArray(v) ? v : [];
@@ -305,7 +305,7 @@ function lapsBlock(s) {
       return `<li class="lrest" style="--k:#475569"><div class="lh"><span class="kl">${esc(l.label || 'Rest')}</span><span class="sx">${[pr ? `plan ${esc(pr)}` : '', isNum(l.avg_hr) ? `HR ${l.avg_hr}` : ''].filter(Boolean).join(' · ')}</span><span class="lt">${tk}</span></div></li>`; }
     if (st) lastSt = st;
     if (st && isNum(l.step)) { const g = grp[l.step] = grp[l.step] || { st, n: 0, ok: 0, chk: 0, hr: [], pc: [], pw: [] }; g.n++; if (isNum(l.avg_hr)) g.hr.push(l.avg_hr); if (isNum(pc)) g.pc.push(pc); if (isNum(l.avg_power)) g.pw.push(l.avg_power);
-      const ins = [[l.avg_hr, tHr], [l.avg_power, tPw], [sp !== 'bike' ? pc : null, tPc, true]].filter(([v, r]) => isNum(v) && r); if (ins.length) { g.chk++; if (ins.every(([v, r, ip]) => v >= r[0] - (ip ? 2 : 1) && v <= r[1] + (ip ? 2 : 1))) g.ok++; } }
+      const ins = [[sp === 'swim' ? null : l.avg_hr, tHr], [l.avg_power, tPw], [sp !== 'bike' ? pc : null, tPc, true]].filter(([v, r]) => isNum(v) && r); if (ins.length) { g.chk++; if (ins.every(([v, r, ip]) => v >= r[0] - (ip ? 2 : 1) && v <= r[1] + (ip ? 2 : 1))) g.ok++; } }
     // Planned vs actual, one row per measure; a row shows when either side has a value.
     const zf = st ? zoneFill(sp, zNum(st.zone)) : {}, ftp = D.zones?.bike?.ftp_w;
     const P = st ? {
@@ -326,14 +326,17 @@ function lapsBlock(s) {
       [sp === 'run' ? 'Cadence' : sp === 'swim' ? 'Strokes' : 'RPM', P.cad, isNum(l.cadence) ? String(l.cadence) : null],
       ['Reps', null, isNum(l.reps) ? String(l.reps) : null],
       ['RPE', P.rpe, null]
-    ].filter(r => r[1] != null || r[2] != null);
+    ];
+    // What matters per sport: run = pace + HR, bike = watts + HR. Time and distance stay in the header line.
+    const KEEP = { run: ['Pace', 'HR'], bike: ['Power', 'HR'], swim: ['Pace'] }[sp] || ['HR', 'Reps', 'Time'];
+    R.splice(0, R.length, ...KEEP.map(m => R.find(r => r[0] === m)).filter(r => r && (r[1] != null || r[2] != null)));
     const tbl = st ? `<div class="pva"><span></span><b>Planned</b><b>Actual</b>${R.map(([m, p, a]) => `<span class="m">${m}</span><span class="p">${p ?? '—'}</span><span class="a">${a ?? '—'}</span>`).join('')}</div>`
       : `<div class="pva one"><span></span><b>Actual</b>${R.filter(r => r[2] != null).map(([m, , a]) => `<span class="m">${m}</span><span class="a">${a}</span>`).join('')}</div>`;
     return `<li style="--k:${zcol(z)}"><div class="lh"><span class="kl">${esc(head)}</span><span class="lt">${tk}</span></div>${tbl}${l.note ? `<div class="sx">${esc(l.note)}</div>` : ''}</li>`;
   }).join('');
   // One summary per repeated step: how the reps went against the target.
   const sum = Object.values(grp).filter(g => g.n > 1).map(g => `<div class="lsum"><b>${esc(g.st.label || WK_KIND[g.st.kind] || 'Set')} · ${g.n} reps</b>
-    <span>${[g.hr.length ? `avg HR ${Math.round(avg(g.hr))}` : '', g.pw.length ? `avg ${Math.round(avg(g.pw))} W` : '', g.pc.length ? `avg ${esc(pf(avg(g.pc)))}` : ''].filter(Boolean).join(' · ')}</span>
+    <span>${[g.hr.length && sp !== 'swim' ? `avg HR ${Math.round(avg(g.hr))}` : '', g.pw.length ? `avg ${Math.round(avg(g.pw))} W` : '', g.pc.length ? `avg ${esc(pf(avg(g.pc)))}` : ''].filter(Boolean).join(' · ')}</span>
     ${g.chk ? `<span class="${g.ok === g.chk ? 'up' : 'eq'}">${g.ok} of ${g.chk} on target</span>` : ''}</div>`).join('');
   return h3(`Sets and laps · ${L.length}`) + graph + sum + `<ol class="stp laps">${rows}</ol>`;
 }
@@ -1241,7 +1244,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612081608';
+const APP_V = '202612081617';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
