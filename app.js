@@ -225,7 +225,7 @@ function lineSvg(W, H, xs, series, opt = {}) {
   if (!all.length || xs.length < 1) return `<text x="${W / 2}" y="${H / 2}" fill="var(--faint)" text-anchor="middle" font-size="13">No data in this range</text>`;
   let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi - lo) * .12 || 2; lo -= pad; hi += pad; if (opt.zero) lo = 0;
   const hasBars = series.some(s => s.bars); // bars need half a slot of room at each end
-  const X = i => L + (xs.length === 1 ? iw / 2 : hasBars ? (i + .5) / xs.length * iw : i / (xs.length - 1) * iw), Y = v => T + ih - (v - lo) / (hi - lo) * ih;
+  const X = i => L + (xs.length === 1 ? iw / 2 : hasBars ? (i + .5) / xs.length * iw : i / (xs.length - 1) * iw), Y = v => opt.inv ? T + (v - lo) / (hi - lo) * ih : T + ih - (v - lo) / (hi - lo) * ih;
   let g = niceTicks(lo, hi).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--faint)" font-size="11" text-anchor="end">${esc(opt.fmt ? opt.fmt(v) : v)}</text>`).join('');
   const nl = W < 520 ? 3 : 5;
   for (let k = 0; k < nl; k++) { const i = Math.round(k / (nl - 1) * (xs.length - 1)); g += `<text x="${X(i)}" y="${H - 4}" fill="var(--faint)" font-size="11" text-anchor="${k === 0 ? 'start' : k === nl - 1 ? 'end' : 'middle'}">${esc(fd(xs[i], { day: 'numeric', month: 'short' }))}</text>`; }
@@ -246,14 +246,14 @@ function lineSvg(W, H, xs, series, opt = {}) {
     }
     if (s.dots && xs.length <= 400) s.vals.forEach((v, i) => { if (isNum(v)) g += `<circle cx="${X(i)}" cy="${Y(v)}" r="${s.r || 2.4}" fill="${s.dc ? s.dc(v) : s.color}" opacity="${s.dop || 1}"/>`; });
     if (s.end) { let k = s.vals.length - 1; while (k >= 0 && !isNum(s.vals[k])) k--;
-      if (k >= 0) { const x = X(k), y = Y(s.vals[k]); g += `<circle cx="${x}" cy="${y}" r="4" fill="${s.color}" stroke="var(--panel)" stroke-width="2"/><text x="${x > W - 50 ? x - 2 : x}" y="${y - 9}" fill="${s.color}" stroke="var(--panel)" stroke-width="4" paint-order="stroke" font-size="12" font-weight="700" text-anchor="${x > W - 50 ? 'end' : x < L + 30 ? 'start' : 'middle'}">${esc((opt.fmt || s.f || (v => `${r1(v)}`))(s.vals[k]))}</text>`; } }
+      if (k >= 0) { const x = X(k), y = Y(s.vals[k]); g += `<circle cx="${x}" cy="${y}" r="4" fill="${s.color}" stroke="var(--panel)" stroke-width="2"/>${s.end === 'dot' ? '' : `<text x="${x > W - 50 ? x - 2 : x}" y="${y - 9}" fill="${s.color}" stroke="var(--panel)" stroke-width="4" paint-order="stroke" font-size="12" font-weight="700" text-anchor="${x > W - 50 ? 'end' : x < L + 30 ? 'start' : 'middle'}">${esc(s.ef ? s.ef(s.vals[k], k) : (opt.fmt || s.f || (v => `${r1(v)}`))(s.vals[k]))}</text>`}`; } }
   }
   // Where each point is, so a tap on the chart can show its values.
   const vf = s => s.f || (opt.fmt ? opt.fmt : v => `${r1(v)}`);
   HIT = { T, B: T + ih, x: xs.map((_, i) => X(i)), rows: xs.map((d, i) => ({
     t: opt.titles?.[i] ?? fd(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }),
     dd: opt.dd ? opt.dd[i] : 'day:' + d,
-    v: series.map(s => { const v = s.flat != null ? s.flat : s.vals?.[i]; return isNum(v) ? { c: s.color, l: s.l || '', v: vf(s)(v), y: s.flat != null ? null : Y(v) } : null; }).filter(Boolean) })) };
+    v: series.map(s => { const v = s.flat != null ? s.flat : s.vals?.[i]; return isNum(v) ? { c: s.color, l: s.l || '', v: vf(s)(v, i), y: s.flat != null ? null : Y(v) } : null; }).filter(Boolean) })) };
   return g;
 }
 function stackSvg(W, H, labels, stacks, marker, opt = {}) {
@@ -298,7 +298,7 @@ function chartBox(id, title, latest, legend, dd) {
 }
 // Several small charts under one title (one per sport), easier to read than crossing lines.
 function multiBox(title, latest, parts, legend, dd) {
-  return `<section class="card ch"${dd ? ddA(dd) : ''}><div class="hd"><b>${title}</b>${latest ? `<span class="lv">${latest}</span>` : ''}</div>${parts.map(p => `<div class="ml">${p.label}</div><div class="fig sm" id="${p.id}"><svg></svg></div>`).join('')}${legend ? `<div class="lg">${legend}</div>` : ''}</section>`;
+  return `<section class="card ch"${dd ? ddA(dd) : ''}><div class="hd"><b>${title}</b>${latest ? `<span class="lv">${latest}</span>` : ''}</div>${parts.map(p => `<div class="ml">${p.label}${p.val ? `<b class="mv">${p.val}</b>` : ''}</div><div class="fig sm" id="${p.id}"><svg></svg></div>`).join('')}${legend ? `<div class="lg">${legend}</div>` : ''}</section>`;
 }
 // Average of the last k values that exist, at each point that has a value (smooths week-to-week noise).
 const rollAvg = (vals, k = 4) => { const buf = []; return vals.map(v => { if (!isNum(v)) return null; buf.push(v); if (buf.length > k) buf.shift(); return avg(buf); }); };
@@ -370,9 +370,10 @@ function scrTrends() {
   const css = Z.swim?.css_s_per_100 ?? null;
 
   // 1. distance vs race distance, weekly longest as % of race distance
-  const longPct = sp => wks.map(w => { const k = doneIn(w, sp).map(s => s.actual.km).filter(isNum); return k.length ? Math.max(...k) / RACE_KM[sp] * 100 : null; });
+  const longKm = sp => wks.map(w => { const k = doneIn(w, sp).map(s => s.actual.km).filter(isNum); return k.length ? Math.max(...k) : null; });
+  const longPct = sp => longKm(sp).map(k => isNum(k) ? k / RACE_KM[sp] * 100 : null);
   const pf = v => `${Math.round(v)}%`;
-  for (const sp of ['swim', 'bike', 'run']) charts.push(['cLong_' + sp, (W, H) => lineSvg(W, H, wx, [{ l: SPORT_NAME[sp], f: pf, vals: longPct(sp), color: sc(sp), dots: true, w: 2.5, end: true }], { zero: true, fmt: pf, ...wo })]);
+  for (const sp of ['swim', 'bike', 'run']) { const km = longKm(sp), kf = (v, i) => `${pf(v)} · ${km[i].toFixed(1)} km`; charts.push(['cLong_' + sp, (W, H) => lineSvg(W, H, wx, [{ l: SPORT_NAME[sp], f: kf, vals: longPct(sp), color: sc(sp), dots: true, w: 2.5, end: 'dot' }], { zero: true, fmt: pf, ...wo })]); }
 
   // 2. efficiency
   const ef = wks.map(w => wkAvg(w, 'run', runEf)), bf = wks.map(w => wkAvg(w, 'bike', bikeEf)), sw = wks.map(swimPace);
@@ -382,7 +383,7 @@ function scrTrends() {
   const effSer = (vals, col, unit, fmt) => [{ l: 'That week', f: v => `${fmt(v)} ${unit}`, vals, color: col, line: false, dots: true, r: 3, dop: .45 }, { l: '4-week avg', f: v => `${fmt(v)} ${unit}`, vals: rollAvg(vals), color: col, w: 2.5, end: true }];
   charts.push(['cRunEf', (W, H) => lineSvg(W, H, wx, effSer(ef, 'var(--run)', 'm/beat', f2), { fmt: f2, ...wo })]);
   charts.push(['cBikeEf', (W, H) => lineSvg(W, H, wx, effSer(bf, 'var(--bike)', 'W/beat', f2), { fmt: f2, ...wo })]);
-  charts.push(['cSwim', (W, H) => lineSvg(W, H, wx, [...effSer(sw, 'var(--swim)', '/100m', mss), { l: 'CSS', f: v => `${mss(v)} /100m`, flat: css, color: 'var(--yellow)', fl: isNum(css) ? `CSS ${mss(css)}` : '' }], { fmt: v => mss(v), ...wo })]);
+  charts.push(['cSwim', (W, H) => lineSvg(W, H, wx, [...effSer(sw, 'var(--swim)', '/100m', mss), { l: 'CSS', f: v => `${mss(v)} /100m`, flat: css, color: 'var(--yellow)', fl: isNum(css) ? `CSS ${mss(css)}` : '' }], { fmt: v => mss(v), inv: true, ...wo })]);
 
   // 3. consistency: weekly % of planned minutes done; easy-session HR against the caps
   const adh = wks.map(w => { if (w.pre) return null; const ss = sesIn(w.start, w.end), p = ss.reduce((x, s) => x + (isNum(s.planned_min) && (s.date < t || (s.date === t && s.status !== "planned")) ? s.planned_min : 0), 0); return p ? Math.min(150, ss.reduce((x, s) => x + doneMin(s), 0) / p * 100) : null; });
@@ -425,15 +426,15 @@ function scrTrends() {
   <div class="seg" role="group" aria-label="Range">${['4w', '12w', '1y', 'all'].map(r => `<button data-range="${r}" aria-pressed="${range === r}">${r === 'all' ? 'All' : r}</button>`).join('')}</div>
   <h2>Ironman distance</h2>
   ${raceCard()}
-  ${multiBox('Longest session each week', '', ['swim', 'bike', 'run'].map(sp => ({ id: 'cLong_' + sp, label: `<span class="dot" style="background:${sc(sp)}"></span>${SPORT_NAME[sp]} <span class="sub">% of ${RACE_KM[sp]} km</span>` })), '', null)}
+  ${multiBox('Longest session each week', '', ['swim', 'bike', 'run'].map(sp => ({ id: 'cLong_' + sp, label: `<span class="dot" style="background:${sc(sp)}"></span>${SPORT_NAME[sp]} <span class="sub">% of ${RACE_KM[sp]} km</span>`, val: (() => { const k = longKm(sp).filter(isNum).pop(); return isNum(k) ? `${Math.round(k / RACE_KM[sp] * 100)}% <span class="sub">· ${k.toFixed(1)} km</span>` : ''; })() })), '', null)}
   ${note('Your longest swim, ride and run of each week, as a share of the race distance. 100% = race distance.')}
   <h2>Aerobic efficiency</h2>
   ${chartBox('cRunEf', 'Run: metres per heartbeat', efv != null ? `${(Math.round(efv * 100) / 100).toFixed(2)}${trendTxt(ef, true)}` : null, lgd('var(--run)', 'Each week') + lgi('var(--run)', '4-week average'), 'sp:run')}
   ${note('Distance you cover for each heartbeat on easy runs. Rising = faster at the same effort. Interval and test sessions are left out.')}
   ${chartBox('cBikeEf', 'Bike: watts per heartbeat', bfv != null ? `${(Math.round(bfv * 100) / 100).toFixed(2)}${trendTxt(bf, true)}` : null, lgd('var(--bike)', 'Each week') + lgi('var(--bike)', '4-week average'), 'sp:bike')}
   ${note('Power you hold for each heartbeat on easy rides. Rising = stronger at the same effort. Only rides with power data count.')}
-  ${chartBox('cSwim', 'Swim: average pace', swv != null ? `${esc(mss(swv))} /100m${trendTxt(sw, false)}` : null, lgd('var(--swim)', 'Each week') + lgi('var(--swim)', '4-week average') + lgi('var(--yellow)', 'CSS', 1), 'sp:swim')}
-  ${note('Average pace over all swim metres each week. Falling = faster. The dashed line is your CSS (threshold pace).')}
+  ${chartBox('cSwim', 'Swim: average pace', swv != null ? `${esc(mss(swv))} /100m${trendTxt(sw.map(v => isNum(v) && v > 0 ? 100 / v : null), true)}` : null, lgd('var(--swim)', 'Each week') + lgi('var(--swim)', '4-week average') + lgi('var(--yellow)', 'CSS', 1), 'sp:swim')}
+  ${note('Average pace over all swim metres each week. Higher on the chart = faster. The dashed line is your CSS (threshold pace).')}
   <h2>Consistency</h2>
   ${adherenceCard(from, t)}
   ${chartBox('cAdh', 'Planned time done each week', ad.length ? `${Math.round(ad[ad.length - 1])}% <span class="sub">this week so far</span>` : null, lgd('var(--done)', '80%+') + lgd('var(--yellow)', '50–79%') + lgd('var(--red)', 'under 50%'), null)}
@@ -982,7 +983,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612081035';
+const APP_V = '202612081046';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
