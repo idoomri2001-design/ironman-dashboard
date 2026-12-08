@@ -286,41 +286,147 @@ function chartBox(id, title, latest, legend, dd) {
 }
 const lgi = (c, t, dash) => `<span><i style="background:${dash ? `repeating-linear-gradient(90deg,${c} 0 4px,transparent 4px 7px)` : c}"></i>${t}</span>`;
 
+// ---------- performance (the Trends tab) ----------
+// Analyses Garmin does not give: efficiency trends, distance vs race distance, plan adherence, easy-HR discipline.
+// Everything comes from the session data the coach already sends. Recovery charts sit in a fold at the bottom.
+const RACE_KM = { swim: 3.8, bike: 180, run: 42.2 };
+let recOpen = false;
+const doneIn = (w, sp) => sesIn(w.start, w.end).filter(s => s.status === 'done' && s.actual && (!sp || s.sport === sp));
+const okAct = (a, minMin) => isNum(a.min) && a.min >= minMin && isNum(a.avg_hr) && a.avg_hr >= 80;
+// Run: metres covered per heartbeat on easy runs (higher = fitter). Bike: watts per heartbeat on easy rides.
+const runEf = s => { const a = s.actual; return !isQ(s) && okAct(a, 15) && isNum(a.km) && a.km > 0 ? (a.km * 1000 / a.min) / a.avg_hr : null; };
+const bikeEf = s => { const a = s.actual; return !isQ(s) && okAct(a, 20) && isNum(a.avg_power) && a.avg_power > 0 ? a.avg_power / a.avg_hr : null; };
+// Time-weighted weekly average of a per-session value.
+const wkAvg = (w, sp, fn) => { let n = 0, d = 0; for (const s of doneIn(w, sp)) { const v = fn(s); if (isNum(v)) { n += v * s.actual.min; d += s.actual.min; } } return d ? n / d : null; };
+const swimPace = w => { let sec = 0, km = 0; for (const s of doneIn(w, 'swim')) { const a = s.actual; if (isNum(a.min) && isNum(a.km) && a.km > 0) { sec += a.min * 60; km += a.km; } } return km ? sec / (km * 10) : null; };
+// "+3.1% vs the 4 weeks before", from the last 4 weeks that have data against the 4 before them.
+function trendTxt(vals, goodUp) {
+  const v = vals.filter(isNum); if (v.length < 2) return '';
+  const k = Math.min(4, Math.floor(v.length / 2)), a = avg(v.slice(-k)), b = avg(v.slice(-2 * k, -k));
+  if (!isNum(a) || !isNum(b) || !b) return '';
+  const p = Math.round((a - b) / b * 1000) / 10, good = p === 0 ? null : (p > 0) === goodUp;
+  return ` <span class="d ${good == null ? 'eq' : good ? 'up' : 'dn'}" style="font-size:13px">${p > 0 ? '+' : ''}${p}%</span>`;
+}
+const note = t => `<p class="sub chn">${t}</p>`;
+function raceCard() {
+  const t = today(), from = ymd(addD(pd(t), -27));
+  const rows = ['swim', 'bike', 'run'].map(sp => {
+    const done = D.sessions.filter(s => s.sport === sp && s.status === 'done' && isNum(s.actual?.km) && s.date <= t);
+    const best = done.reduce((m, s) => !m || s.actual.km > m.actual.km ? s : m, null);
+    const rec = done.filter(s => s.date >= from).reduce((m, s) => !m || s.actual.km > m.actual.km ? s : m, null);
+    const p = rec ? Math.min(100, rec.actual.km / RACE_KM[sp] * 100) : 0;
+    return `<div class="srow lk"${ddA('sp:' + sp)}><span class="chip" style="--c0:${sc(sp)}"><span class="dot"></span>${SPORT_NAME[sp]}</span>
+      <div class="track"><i class="pl" style="width:100%;background:${sc(sp)}"></i><i style="width:${p}%;background:${sc(sp)}"></i></div>
+      <span class="n"><b>${rec ? r1(rec.actual.km) : '—'}</b> / ${RACE_KM[sp]} km</span></div>
+      <div class="sub rcx">${rec ? `${Math.round(rec.actual.km / RACE_KM[sp] * 100)}% of race distance · ${esc(fd(rec.date, { day: 'numeric', month: 'short' }))}` : 'None in the last 4 weeks'}${best ? ` · longest ever ${r1(best.actual.km)} km (${esc(fd(best.date, { day: 'numeric', month: 'short', year: '2-digit' }))})` : ''}</div>`;
+  }).join('');
+  return `<div class="card"><div class="k" style="margin-bottom:4px">Longest session in the last 4 weeks vs Ironman distance</div>${rows}</div>`;
+}
+function adherenceCard(from, t) {
+  const p0 = D.plan?.start_date || D.weeks[0]?.start; if (!p0) return '';
+  const lo = from > p0 ? from : p0, ss = D.sessions.filter(s => s.date >= lo && s.date <= t && s.status !== 'planned');
+  const planned = ss.filter(s => isNum(s.planned_min));
+  const c = st => planned.filter(s => s.status === st).length;
+  const q = planned.filter(isQ), qd = q.filter(s => s.status === 'done').length;
+  const skip = {}; planned.filter(s => s.status === 'skipped').forEach(s => skip[s.sport] = (skip[s.sport] || 0) + 1);
+  const skipTxt = Object.entries(skip).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${SPORT_NAME[k] || k} ${n}`).join(' · ');
+  const pct = planned.length ? Math.round(c('done') / planned.length * 100) : null;
+  return `<div class="card">
+    <div class="k">Planned sessions done${lo === p0 ? ' since the plan started' : ' in this range'}</div>
+    <div class="v">${pct != null ? pct + '<small>%</small>' : ND}</div>
+    <div class="d eq">${c('done')} done · ${c('skipped')} skipped · ${c('moved')} moved, of ${planned.length}</div>
+    ${q.length ? `<div class="d eq" style="margin-top:6px">Quality sessions: <b>${qd} of ${q.length}</b> done</div>` : ''}
+    ${skipTxt ? `<div class="d eq" style="margin-top:6px">Most skipped: ${esc(skipTxt)}</div>` : ''}
+  </div>`;
+}
 function scrTrends() {
   const t = today(), days = { '4w': 28, '12w': 84, '1y': 365 }[range];
   const first = [D.daily[0]?.date, D.sessions[0]?.date, D.plan?.start_date].filter(Boolean).sort()[0] || t;
   let from = days ? ymd(addD(pd(t), -days + 1)) : t;
   if (first > from || !days) from = first < t ? first : t;
+  charts.length = 0;
+  const u = s => v => `${r1(v)} ${s}`;
+  const wks = volWeeks(from, t), wx = wks.map(w => w.start), wo = wkOpt(wks);
+  const Z = D.zones || {}, runCap = (Array.isArray(Z.run?.easy_hr_range_bpm) ? Z.run.easy_hr_range_bpm[1] : null) ?? Z.run?.easy_cap_bpm ?? null, bikeCap = Z.bike?.z2_hr_cap_bpm ?? null;
+  const css = Z.swim?.css_s_per_100 ?? null;
+
+  // 1. distance vs race distance, weekly longest as % of race distance
+  const longPct = sp => wks.map(w => { const k = doneIn(w, sp).map(s => s.actual.km).filter(isNum); return k.length ? Math.max(...k) / RACE_KM[sp] * 100 : null; });
+  const pf = v => `${Math.round(v)}%`;
+  charts.push(['cLong', (W, H) => lineSvg(W, H, wx, ['swim', 'bike', 'run'].map(sp => ({ l: SPORT_NAME[sp], f: pf, vals: longPct(sp), color: sc(sp), dots: true })), { zero: true, fmt: pf, ...wo })]);
+
+  // 2. efficiency
+  const ef = wks.map(w => wkAvg(w, 'run', runEf)), bf = wks.map(w => wkAvg(w, 'bike', bikeEf)), sw = wks.map(swimPace);
+  const lastV = a => { for (let i = a.length - 1; i >= 0; i--) if (isNum(a[i])) return a[i]; return null; };
+  charts.push(['cRunEf', (W, H) => lineSvg(W, H, wx, [{ l: 'Easy runs', f: v => `${(Math.round(v * 100) / 100).toFixed(2)} m/beat`, vals: ef, color: 'var(--run)', dots: true, w: 2.5 }], { fmt: v => (Math.round(v * 100) / 100).toFixed(2), ...wo })]);
+  charts.push(['cBikeEf', (W, H) => lineSvg(W, H, wx, [{ l: 'Easy rides', f: v => `${(Math.round(v * 100) / 100).toFixed(2)} W/beat`, vals: bf, color: 'var(--bike)', dots: true, w: 2.5 }], { fmt: v => (Math.round(v * 100) / 100).toFixed(2), ...wo })]);
+  charts.push(['cSwim', (W, H) => lineSvg(W, H, wx, [{ l: 'Avg pace', f: v => `${mss(v)} /100m`, vals: sw, color: 'var(--swim)', dots: true, w: 2.5 }, { l: 'CSS', f: v => `${mss(v)} /100m`, flat: css, color: 'var(--yellow)' }], { fmt: v => mss(v), ...wo })]);
+
+  // 3. consistency: weekly % of planned minutes done; easy-session HR against the caps
+  const adh = wks.map(w => { if (w.pre) return null; const ss = sesIn(w.start, w.end), p = ss.reduce((x, s) => x + (isNum(s.planned_min) && (s.date < t || (s.date === t && s.status !== "planned")) ? s.planned_min : 0), 0); return p ? Math.min(150, ss.reduce((x, s) => x + doneMin(s), 0) / p * 100) : null; });
+  charts.push(['cAdh', (W, H) => lineSvg(W, H, wx, [{ l: 'Done', f: pf, vals: adh, color: 'var(--done)', bars: true }, { l: 'Plan', f: pf, flat: 100, color: 'var(--faint)' }], { zero: true, fmt: pf, ...wo })]);
+  const easyHr = sp => wks.map(w => wkAvg(w, sp, s => !isQ(s) && okAct(s.actual, 15) ? s.actual.avg_hr : null));
+  charts.push(['cEasy', (W, H) => lineSvg(W, H, wx, [{ l: 'Easy runs', f: u('bpm'), vals: easyHr('run'), color: 'var(--run)', dots: true }, { l: 'Run cap', f: u('bpm'), flat: runCap, color: 'var(--run)' }, { l: 'Easy rides', f: u('bpm'), vals: easyHr('bike'), color: 'var(--bike)', dots: true }, { l: 'Ride cap', f: u('bpm'), flat: bikeCap, color: 'var(--bike)' }], wo)]);
+  const p0 = D.plan?.start_date || D.weeks[0]?.start || t;
+  const easyIn = D.sessions.filter(s => s.date >= (from > p0 ? from : p0) && s.date <= t && s.status === 'done' && !isQ(s) && s.actual && okAct(s.actual, 15));
+  const under = (sp, cap) => { const e = easyIn.filter(s => s.sport === sp); return isNum(cap) && e.length ? `${SPORT_NAME[sp]} ${e.filter(s => s.actual.avg_hr <= cap).length}/${e.length}` : null; };
+  const disc = [under('run', runCap), under('bike', bikeCap)].filter(Boolean).join(' · ');
+
+  // 4. volume
+  const labels = wks.map(wkLabel);
+  const stacks = SPORTS.map(sp => ({ color: sc(sp), sp, l: SPORT_NAME[sp], vals: wks.map(w => wkMin(w, sp) / 60) }));
+  const marker = wks.map(w => isNum(w.target_hours) ? w.target_hours : null);
+  charts.push(['cVol', (W, H) => stackSvg(W, H, labels, stacks, marker, wo)]);
+  const lastW = wks.length ? stacks.reduce((a, s) => a + s.vals[s.vals.length - 1], 0) : null;
+  const pw = D.weeks.filter(w => w.start <= t);
+  let cd = 0, ct = 0; const cumD = [], cumT = [];
+  for (const w of pw) { cd += wkMin(w) / 60; ct += isNum(w.target_hours) ? (w.end <= t ? w.target_hours : w.target_hours * Math.min(1, (pd(t) - pd(w.start)) / 864e5 / 7 + 1 / 7)) : 0; cumD.push(cd); cumT.push(ct); }
+  charts.push(['cCum', (W, H) => lineSvg(W, H, pw.map(w => w.start), [{ l: 'Done', f: hh, vals: cumD, color: 'var(--done)', w: 2.5, dots: true }, { l: 'Target', f: hh, vals: cumT, color: 'var(--faint)', w: 1.5 }], { zero: true, fmt: hh, ...wkOpt(pw) })]);
+
+  // 5. recovery (folded)
   const xs = []; for (let d = pd(from); ymd(d) <= t; d = addD(d, 1)) xs.push(ymd(d));
   const by = Object.fromEntries(D.daily.map(x => [x.date, x]));
   const col = k => xs.map(d => by[d] && isNum(by[d][k]) ? by[d][k] : null);
   const lastOf = k => { for (let i = xs.length - 1; i >= 0; i--) if (by[xs[i]] && isNum(by[xs[i]][k])) return by[xs[i]][k]; return null; };
   const b = D.baselines || {};
-  charts.length = 0;
-  const u = s => v => `${r1(v)} ${s}`;
   charts.push(['cHrv', (W, H) => lineSvg(W, H, xs, [{ l: 'Overnight', f: u('ms'), vals: col('hrv_overnight_ms'), color: '#7dd3fc', w: 1.2, op: .7, dots: true }, { l: '7-day avg', f: u('ms'), vals: col('hrv_7d_ms'), color: 'var(--accent)', w: 2.5 }, { l: 'Baseline', f: u('ms'), flat: b.hrv_baseline, color: 'var(--yellow)' }])]);
   charts.push(['cRhr', (W, H) => lineSvg(W, H, xs, [{ l: 'Resting HR', f: u('bpm'), vals: col('rhr_bpm'), color: 'var(--run)', dots: true }, { l: '28d baseline', f: u('bpm'), flat: b.rhr_28d, color: 'var(--yellow)' }])]);
   charts.push(['cSlh', (W, H) => lineSvg(W, H, xs, [{ l: 'Sleep', f: hh, vals: col('sleep_hours'), color: '#818cf8', bars: true }, { l: 'Goal', f: hh, flat: 8, color: 'var(--faint)' }], { zero: true, fmt: hh })]);
-  charts.push(['cSls', (W, H) => lineSvg(W, H, xs, [{ l: 'Sleep score', vals: col('sleep_score'), color: '#818cf8', dots: true }])]);
   charts.push(['cLoad', (W, H) => lineSvg(W, H, xs, [{ l: 'Acute load', vals: col('acute_load'), color: 'var(--bike)', w: 2.5 }])]);
-  // weekly volume, including calendar weeks from before the plan
-  const wks = volWeeks(from, t);
-  const labels = wks.map(wkLabel);
-  const stacks = SPORTS.map(sp => ({ color: sc(sp), sp, l: SPORT_NAME[sp], vals: wks.map(w => wkMin(w, sp) / 60) }));
-  const marker = wks.map(w => isNum(w.target_hours) ? w.target_hours : null);
-  charts.push(['cVol', (W, H) => stackSvg(W, H, labels, stacks, marker, wkOpt(wks))]);
-  const lastW = wks.length ? stacks.reduce((a, s) => a + s.vals[s.vals.length - 1], 0) : null;
-  const hv = lastOf('hrv_overnight_ms'), h7 = lastOf('hrv_7d_ms'), rh = lastOf('rhr_bpm'), sh = lastOf('sleep_hours'), ss = lastOf('sleep_score'), al = lastOf('acute_load');
-  return `<h1>Trends</h1>
+  const hv = lastOf('hrv_overnight_ms'), h7 = lastOf('hrv_7d_ms'), rh = lastOf('rhr_bpm'), sh = lastOf('sleep_hours'), al = lastOf('acute_load');
+
+  const efv = lastV(ef), bfv = lastV(bf), swv = lastV(sw), ad = adh.filter(isNum);
+  return `<h1>Performance</h1>
   <div class="seg" role="group" aria-label="Range">${['4w', '12w', '1y', 'all'].map(r => `<button data-range="${r}" aria-pressed="${range === r}">${r === 'all' ? 'All' : r}</button>`).join('')}</div>
+  <h2>Ironman distance</h2>
+  ${raceCard()}
+  ${chartBox('cLong', 'Longest session each week', '', ['swim', 'bike', 'run'].map(sp => lgi(sc(sp), `${SPORT_NAME[sp]} (% of ${RACE_KM[sp]} km)`)).join(''), null)}
+  ${note('How close your longest swim, ride and run of each week get to the race distances. 100% = race distance.')}
+  <h2>Aerobic efficiency</h2>
+  ${chartBox('cRunEf', 'Run: metres per heartbeat', efv != null ? `${(Math.round(efv * 100) / 100).toFixed(2)}${trendTxt(ef, true)}` : null, lgi('var(--run)', 'Easy runs, weekly average'), 'sp:run')}
+  ${note('Distance you cover for each heartbeat on easy runs. Rising = faster at the same effort. Interval and test sessions are left out.')}
+  ${chartBox('cBikeEf', 'Bike: watts per heartbeat', bfv != null ? `${(Math.round(bfv * 100) / 100).toFixed(2)}${trendTxt(bf, true)}` : null, lgi('var(--bike)', 'Easy rides with power, weekly average'), 'sp:bike')}
+  ${note('Power you hold for each heartbeat on easy rides. Rising = stronger at the same effort. Only rides with power data count.')}
+  ${chartBox('cSwim', 'Swim: average pace', swv != null ? `${esc(mss(swv))} /100m${trendTxt(sw, false)}` : null, lgi('var(--swim)', 'Weekly average') + lgi('var(--yellow)', 'CSS', 1), 'sp:swim')}
+  ${note('Average pace over all swim metres each week. Falling = faster. The dashed line is your CSS (threshold pace).')}
+  <h2>Consistency</h2>
+  ${adherenceCard(from, t)}
+  ${chartBox('cAdh', 'Planned time done each week', ad.length ? `${Math.round(ad[ad.length - 1])}% <span class="sub">this week so far</span>` : null, lgi('var(--done)', 'Done') + lgi('var(--faint)', '100% of plan', 1), null)}
+  ${note('Minutes done against minutes planned up to today. Weeks before the plan have no plan, so no bar.')}
+  ${chartBox('cEasy', 'Easy sessions: average heart rate', disc ? `<span style="font-size:15px">${esc(disc)} <span class="sub">under cap</span></span>` : null, lgi('var(--run)', 'Easy runs') + lgi('var(--run)', `Run cap ${runCap ?? '?'}`, 1) + lgi('var(--bike)', 'Easy rides') + lgi('var(--bike)', `Ride cap ${bikeCap ?? '?'}`, 1), null)}
+  ${note('Whether easy sessions stay easy. Points above the dashed line went over the coach\'s heart-rate cap. The count above is since the plan started (or for this range).')}
+  <h2>Volume</h2>
+  ${chartBox('cVol', 'Weekly volume by sport', lastW != null ? hh(lastW) + ' <span class="sub">this week</span>' : null, SPORTS.map(s => lgi(sc(s), SPORT_NAME[s])).join('') + '<span>White tick = target hours</span>', 'vol')}
+  ${chartBox('cCum', 'Hours since the plan started', cumD.length ? `${hh(cd)} <span class="sub">of ${hh(ct)} target</span>` : null, lgi('var(--done)', 'Done') + lgi('var(--faint)', 'Target'), null)}
+  ${note('Running total of training hours against the plan\'s weekly targets (the current week counts pro rata).')}
+  <details class="fold" id="recFold"${recOpen ? ' open' : ''}><summary>Recovery <span class="sub">HRV, resting HR, sleep, load (also in Garmin)</span></summary>
   ${chartBox('cHrv', 'HRV', h7 != null ? `${esc(h7)} ms <span class="sub">7d avg</span>` : (hv != null ? esc(hv) + ' ms' : null), lgi('#7dd3fc', 'Overnight') + lgi('var(--accent)', '7-day average') + lgi('var(--yellow)', 'Baseline', 1), 'm:hrv_overnight_ms')}
   ${chartBox('cRhr', 'Resting HR', rh != null ? esc(rh) + ' bpm' : null, lgi('var(--run)', 'Resting HR') + lgi('var(--yellow)', '28-day baseline', 1), 'm:rhr_bpm')}
   ${chartBox('cSlh', 'Sleep', sh != null ? esc(hh(sh)) : null, lgi('#818cf8', 'Hours') + lgi('var(--faint)', '8:00', 1) + (isNum(b.sleep_hours_7d) ? `<span>7-day avg ${esc(hh(b.sleep_hours_7d))}</span>` : ''), 'm:sleep_hours')}
-  ${chartBox('cSls', 'Sleep score', ss != null ? esc(ss) : null, '', 'm:sleep_score')}
-  ${chartBox('cVol', 'Weekly volume by sport', lastW != null ? hh(lastW) + ' <span class="sub">this week</span>' : null, SPORTS.map(s => lgi(sc(s), SPORT_NAME[s])).join('') + '<span>White tick = target hours</span>', 'vol')}
-  ${chartBox('cLoad', 'Acute load', al != null ? esc(al) : null, '', 'm:acute_load')}`;
+  ${chartBox('cLoad', 'Acute load', al != null ? esc(al) : null, '', 'm:acute_load')}
+  </details>`;
 }
-
+document.addEventListener('toggle', e => { if (e.target.id === 'recFold') recOpen = e.target.open; }, true);
 function scrTests() {
   const z = D.zones || {};
   const zcard = (sp, o) => `<div class="card"${ddA('z:' + sp)}><span class="chip" style="--c0:${sc(sp)}"><span class="dot"></span>${SPORT_NAME[sp]} ›</span>
@@ -754,20 +860,27 @@ document.addEventListener('click', async e => {
 
 // ---------- standalone site: data from the Google Sheet (Apps Script) behind a read password ----------
 const PWK = 'im_pw', CK = 'im_cache', CKT = 'im_cache_at';
-let lastLoad = 0, loading = false;
+let lastLoad = 0, loading = false, inflight = null;
+const sinceTxt = t => { const s = Math.round((Date.now() - t) / 1000); return s < 45 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); };
 // Refresh button on the Today screen: pulls the latest from the Sheet and says when it last did.
 function refreshBtn() {
-  const at = lastLoad ? new Date(lastLoad) : (localStorage.getItem(CKT) ? new Date(localStorage.getItem(CKT)) : null);
-  const when = at && !isNaN(at) ? at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '';
-  return `<button class="rfb" id="todayRefresh" aria-label="Refresh data"><span class="ic">↻</span><span class="tx">${when ? 'Updated ' + esc(when) : 'Refresh'}</span></button>`;
+  const c = localStorage.getItem(CKT), at = lastLoad || (c ? Date.parse(c) : 0);
+  return `<button class="rfb${loading ? ' on' : ''}" id="todayRefresh" aria-label="Refresh data"${loading ? ' disabled' : ''}><span class="ic">↻</span><span class="tx">${loading ? 'Refreshing…' : at ? 'Updated ' + esc(sinceTxt(at)) : 'Refresh'}</span></button>`;
 }
-async function todayRefresh(b) {
-  if (loading) return;
-  b.classList.add('on'); b.disabled = true; b.querySelector('.tx').textContent = 'Refreshing…';
+// One refresh for button and pull alike. If one is already running (for example the automatic one when the app opens),
+// wait for that one instead of ignoring the request. Says how it went.
+async function userRefresh(show) {
   const before = lastLoad;
+  show('Refreshing…', true);
   await apiLoad();
-  const nb = $('#todayRefresh');
-  if (nb && lastLoad === before) { nb.classList.remove('on'); nb.disabled = false; nb.querySelector('.tx').textContent = 'No connection, try again'; }
+  const ok = lastLoad !== before;
+  show(ok ? 'Updated ✓' : 'No connection, try again', false, ok);
+  return ok;
+}
+async function todayRefresh() {
+  const set = (txt, spin, ok) => { const b = $('#todayRefresh'); if (!b) return; b.classList.toggle('on', spin); b.classList.toggle('ok', !!ok); b.disabled = spin; b.querySelector('.tx').textContent = txt; };
+  const ok = await userRefresh(set);
+  setTimeout(() => { const b = $('#todayRefresh'); if (b && !loading) { b.classList.remove('ok'); b.querySelector('.tx').textContent = ok ? 'Updated just now' : 'Refresh'; } }, 2500);
 }
 function showLogin(msg) {
   SRC = 'login'; NOTE = '';
@@ -780,12 +893,19 @@ function showLogin(msg) {
     <p class="sub">The password stays on this phone. Your training data is never stored in this site's code.</p>`;
   $('#pw').focus();
 }
-async function apiLoad(quiet) {
+function apiLoad(quiet) {
+  if (inflight) { if (!quiet) inflight.loud = true; return inflight; }
+  const p = apiLoad1(quiet).finally(() => { inflight = null; });
+  inflight = p; return p;
+}
+async function apiLoad1(quiet) {
   const pw = localStorage.getItem(PWK);
   if (!pw) return showLogin();
-  if (loading) return; loading = true;
+  loading = true;
+  // Give up after 25 s so a stalled connection never blocks later refreshes.
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null, to = ac && setTimeout(() => ac.abort(), 25000);
   try {
-    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'read', password: pw }) });
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'read', password: pw }), signal: ac?.signal });
     const j = await r.json();
     if (!j.ok) {
       if (j.error === 'unauthorized') { localStorage.removeItem(PWK); localStorage.removeItem(CK); return showLogin('Wrong password.'); }
@@ -796,34 +916,38 @@ async function apiLoad(quiet) {
     const same = SRC === 'api' && JSON.stringify(j.data) === localStorage.getItem(CK);
     D = j.data; norm(); SRC = 'api'; NOTE = '';
     try { localStorage.setItem(CK, JSON.stringify(j.data)); localStorage.setItem(CKT, new Date().toISOString()); } catch {}
-    if (!same || !quiet) render();
+    loading = false;
+    if (!same || !quiet || inflight?.loud) render();
   } catch (e) {
+    loading = false;
     const c = localStorage.getItem(CK);
     if (c && SRC !== 'api') { D = JSON.parse(c); norm(); SRC = 'cache'; NOTE = `Can't reach the data right now. Showing the copy saved ${new Date(localStorage.getItem(CKT)).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })}.`; render(); }
     else if (!c) { SRC = 'error'; $('#app').innerHTML = `<div class="empty">Can't load the data.<br><span class="sub">${esc(e.message || e)}</span><br><br><button class="btn ghost" id="reload">Try again</button></div>`; }
-  } finally { loading = false; }
+  } finally { loading = false; if (to) clearTimeout(to); }
 }
 if (API) {
   document.addEventListener('submit', e => { if (e.target.id !== 'login') return; e.preventDefault(); const v = $('#pw').value; if (!v) return; localStorage.setItem(PWK, v); $('#app').innerHTML = '<p class="sub">Loading training data…</p>'; apiLoad(); });
   document.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'reload') apiLoad();
-    else if (b.id === 'todayRefresh') todayRefresh(b);
+    else if (b.id === 'todayRefresh') todayRefresh();
     else if (b.id === 'logout') { localStorage.removeItem(PWK); localStorage.removeItem(CK); localStorage.removeItem(CKT); D = null; showLogin(); }
   });
   // Pull down from the top of any screen to refresh (not while a detail sheet is open).
-  const PULL = 80; let py = null, pd0 = 0;
+  const PULL = 60; let py = null, pd0 = 0, busy = false;
   const ptr = document.createElement('div'); ptr.id = 'ptr'; ptr.innerHTML = '<span class="ic">↻</span><span class="tx"></span>'; document.body.appendChild(ptr);
-  const ptrShow = (d, txt, spin) => { ptr.style.transform = `translate(-50%,${Math.min(d, PULL + 20) - 60}px)`; ptr.style.opacity = Math.min(1, d / PULL); ptr.querySelector('.ic').style.transform = spin ? '' : `rotate(${d * 3}deg)`; ptr.classList.toggle('on', !!spin); ptr.querySelector('.tx').textContent = txt; };
-  const ptrHide = () => { ptr.style.transition = 'transform .25s, opacity .25s'; ptr.style.transform = 'translate(-50%,-60px)'; ptr.style.opacity = 0; ptr.classList.remove('on'); setTimeout(() => ptr.style.transition = '', 260); };
-  document.addEventListener('touchstart', e => { py = (window.scrollY <= 0 && $('#dd').hidden && localStorage.getItem(PWK) && !loading && e.touches.length === 1) ? e.touches[0].clientY : null; pd0 = 0; }, { passive: true });
-  document.addEventListener('touchmove', e => { if (py == null) return; pd0 = (e.touches[0].clientY - py) * 0.5; if (pd0 <= 0 || window.scrollY > 0) { pd0 = 0; return ptrHide(); } ptrShow(pd0, pd0 >= PULL ? 'Release to refresh' : 'Pull to refresh'); }, { passive: true });
+  const ptrShow = (d, txt, spin, ok) => { ptr.style.transform = `translate(-50%,${Math.min(d, PULL + 20) - 50}px)`; ptr.style.opacity = Math.min(1, d / PULL); ptr.querySelector('.ic').style.transform = spin ? '' : `rotate(${d * 4}deg)`; ptr.classList.toggle('on', !!spin); ptr.classList.toggle('ok', !!ok); ptr.querySelector('.tx').textContent = txt; };
+  const ptrHide = () => { ptr.style.transition = 'transform .25s, opacity .25s'; ptr.style.transform = 'translate(-50%,-60px)'; ptr.style.opacity = 0; ptr.classList.remove('on', 'ok'); setTimeout(() => ptr.style.transition = '', 260); };
+  const atTop = () => (window.scrollY || document.documentElement.scrollTop || 0) <= 2;
+  document.addEventListener('touchstart', e => { py = (!busy && atTop() && $('#dd').hidden && localStorage.getItem(PWK) && e.touches.length === 1) ? e.touches[0].clientY : null; pd0 = 0; }, { passive: true });
+  document.addEventListener('touchmove', e => { if (py == null) return; pd0 = (e.touches[0].clientY - py) * 0.5; if (pd0 <= 0 || !atTop()) { pd0 = 0; return ptrHide(); } ptrShow(pd0, pd0 >= PULL ? 'Release to refresh' : 'Pull to refresh'); }, { passive: true });
+  document.addEventListener('touchcancel', () => { if (py != null) { py = null; ptrHide(); } });
   document.addEventListener('touchend', async () => {
     if (py == null) return; py = null;
     if (pd0 < PULL) return ptrHide();
-    ptrShow(PULL, 'Refreshing…', true);
-    const before = lastLoad; await apiLoad();
-    if (lastLoad === before) { ptrShow(PULL, 'No connection', false); setTimeout(ptrHide, 1500); } else ptrHide();
+    busy = true;
+    const ok = await userRefresh((txt, spin, good) => ptrShow(PULL, txt, spin, good));
+    setTimeout(() => { ptrHide(); busy = false; }, ok ? 900 : 1800);
   });
   // New coach data shows up when the app comes back to the front, and every 10 minutes while open.
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastLoad > 60000 && localStorage.getItem(PWK)) apiLoad(true); });
