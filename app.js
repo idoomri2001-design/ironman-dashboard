@@ -1145,6 +1145,45 @@ function balChart(ds, sel, tgt) {
   return `<svg class="nchart" viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="Daily calorie balance"><line x1="0" x2="${W}" y1="${y0}" y2="${y0}" stroke="var(--line)"/>${bars}${tl}</svg>
   <div class="lg nlg">${lgd('var(--moved)', 'Deficit')}${lgd('var(--green)', 'Balanced')}${lgd('var(--bike)', 'Surplus')}${isNum(tgt) ? `<span><i style="width:14px;height:0;border-top:1.5px dashed var(--mute)"></i>Target ${sgn(tgt)}</span>` : ''}</div>`;
 }
+// Vitamins and minerals: daily[].nutrition.micros, compared with targets (coach's nutrition.micro_targets, else Daily Values).
+const MIC = [
+  ['iron_mg', 'Iron', 'mg', 18, 'Red meat, lentils, chickpeas, spinach. Add vitamin C to absorb it'],
+  ['calcium_mg', 'Calcium', 'mg', 1300, 'Yogurt, cheese, tahini, sardines, almonds'],
+  ['magnesium_mg', 'Magnesium', 'mg', 420, 'Nuts, seeds, oats, beans, dark chocolate'],
+  ['potassium_mg', 'Potassium', 'mg', 4700, 'Potatoes, bananas, dates, beans, yogurt'],
+  ['zinc_mg', 'Zinc', 'mg', 11, 'Beef, pumpkin seeds, eggs, chickpeas'],
+  ['vit_c_mg', 'Vitamin C', 'mg', 90, 'Peppers, citrus, kiwi, strawberries'],
+  ['vit_d_mcg', 'Vitamin D', 'mcg', 20, 'Sun, salmon, eggs. Often needs a supplement: ask the coach'],
+  ['b12_mcg', 'Vitamin B12', 'mcg', 2.4, 'Meat, fish, eggs, dairy'],
+  ['folate_mcg', 'Folate', 'mcg', 400, 'Leafy greens, lentils, avocado, broccoli'],
+  ['omega3_g', 'Omega-3', 'g', 1.6, 'Salmon, sardines, walnuts, flax, chia'],
+  ['fiber_g', 'Fiber', 'g', 30, 'Vegetables, legumes, whole grains, fruit'],
+  ['sodium_mg', 'Sodium', 'mg', 2300, 'Salt lost in sweat: more on long or hot sessions', 'info'],
+];
+const micCol = p => !isNum(p) ? 'rgba(255,255,255,.08)' : p < 50 ? 'var(--red)' : p < 80 ? 'var(--yellow)' : 'var(--green)';
+function microWeek(ds, endDate) {
+  const days = []; for (let k = 6; k >= 0; k--) { const d = ymd(addD(pd(endDate), -k)); days.push([d, ds.find(x => x.date === d)?.nutrition || null]); }
+  const logged = days.filter(([, n]) => n?.micros && typeof n.micros === 'object');
+  if (!logged.length) return `<h2>Vitamins &amp; minerals</h2><div class="card nsub2">No vitamin and mineral data for this week yet. The coach adds it with your evening food log.</div>`;
+  const tg = Object.assign({}, ...days.map(([, n]) => n?.micro_targets || {}));
+  const rows = MIC.map(([k, l, u, def, food, kind]) => {
+    const t = isNum(tg[k]) ? tg[k] : def;
+    const pcts = days.map(([, n]) => isNum(n?.micros?.[k]) ? n.micros[k] / t * 100 : null);
+    const a = avg(logged.map(([, n]) => n.micros[k])), ap = isNum(a) ? a / t * 100 : null;
+    return { k, l, u, t, food, info: kind === 'info', pcts, a, ap };
+  }).filter(r => r.pcts.some(isNum));
+  rows.sort((x, y) => (x.info - y.info) || ((x.ap ?? 999) - (y.ap ?? 999)));
+  const fmtA = (v, u) => v >= 100 ? Math.round(v).toLocaleString('en-US') : v >= 10 ? Math.round(v) : Math.round(v * 10) / 10;
+  const low = rows.filter(r => !r.info && isNum(r.ap) && r.ap < 80);
+  return `<h2>Vitamins &amp; minerals <span class="h2s">7 days</span></h2>
+  <section class="card mic">
+    <div class="mich"><span></span><div class="micd">${days.map(([d]) => `<i>${esc(fd(d, { weekday: 'narrow' }))}</i>`).join('')}</div><span>avg</span></div>
+    ${rows.map(r => `<div class="micr"><span class="micl">${esc(r.l)}</span><div class="micd">${r.pcts.map(p => `<i style="background:${r.info && isNum(p) ? 'var(--moved)' : micCol(p)};opacity:${isNum(p) ? 1 : 1}"></i>`).join('')}</div><span class="mica" style="color:${r.info ? 'var(--mute)' : micCol(r.ap)}">${isNum(r.ap) ? Math.round(r.ap) + '%' : '—'}</span></div>`).join('')}
+    <div class="lg">${lgd('var(--green)', '80%+ of target')}${lgd('var(--yellow)', '50–80%')}${lgd('var(--red)', 'under 50%')}${lgd('rgba(255,255,255,.15)', 'not logged')}</div>
+  </section>
+  ${low.length ? `<h2>Add this week</h2><div class="lgrp">${low.map(r => `<div class="meal"><div><b>${esc(r.l)} <span>${fmtA(r.a)} of ${fmtA(r.t)} ${esc(r.u)} a day</span></b><p>${esc(r.food)}</p></div><em style="color:${micCol(r.ap)}">${Math.round(r.ap)}%</em></div>`).join('')}</div>` : `<div class="card nsub2" style="margin-top:10px">✓ Everything at 80% of target or more this week. Nicely balanced.</div>`}
+  ${rows.some(r => r.info) ? `<p class="sub" style="margin:12px 2px 0">Sodium is shown for information only: on long or hot sessions you need more, not less.</p>` : ''}`;
+}
 function scrFood() {
   const ds = nutDays();
   const head = `<h1>Nutrition</h1><p class="h1s">What you ate vs what you burned</p>`;
@@ -1175,6 +1214,7 @@ function scrFood() {
   </section>
   ${hasMac ? `<h2>Macros</h2><section class="card"><div class="mrs">${MAC.map(ring).join('')}</div></section>` : ''}
   ${meals.length ? `<h2>Meals</h2><div class="lgrp">${meals.map(m => `<div class="meal"><div><b>${esc(m.name || 'Meal')}${m.time ? ` <span>${esc(m.time)}</span>` : ''}</b>${m.items ? `<p>${esc(m.items)}</p>` : ''}</div>${isNum(m.kcal) ? `<em>${kc(m.kcal)}<small> kcal</small></em>` : ''}</div>`).join('')}</div>` : ''}
+  ${microWeek(ds, x.date)}
   <h2>Last ${last.length} days</h2>
   <section class="card">
     ${balChart(last, x.date, tgtB)}
@@ -1343,7 +1383,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612082158';
+const APP_V = '202612082215';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
