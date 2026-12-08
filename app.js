@@ -83,48 +83,81 @@ function header() {
 // ---------- session card ----------
 // ---------- planned workout: clear layout ----------
 // Uses session.workout when the coach sends it (see BOT_API.md); otherwise reads the plain description as best it can.
+// Each step gets chips (zone, HR, power, pace, RPE, cadence) and its rest; zone ranges come from D.zones when only a zone is given.
 const WK_KIND = { warmup: 'Warm-up', work: 'Main set', main: 'Main set', drills: 'Drills', recovery: 'Easy', steady: 'Steady', set: 'Set', cooldown: 'Cool-down' };
+const ZCOL = ['#64748b', '#60a5fa', '#22c55e', '#facc15', '#fb923c', '#ef4444'];
 const dashes = t => String(t).replace(/\s*-\s*(?=\d)/g, '–').replace(/<=\s*/g, '≤ ').replace(/>=\s*/g, '≥ ');
-const rng = (v, u) => Array.isArray(v) ? (v.filter(isNum).length === 2 ? `${v[0]}–${v[1]} ${u}` : null) : isNum(v) ? `≤ ${v} ${u}` : (v ? dashes(v) : null);
+const rng = (v, u) => Array.isArray(v) ? (v.filter(isNum).length === 2 ? `${v[0]}–${v[1]} ${u}` : null) : isNum(v) ? `≤ ${v} ${u}` : (v ? dashes(v) + (/\d$/.test(String(v)) ? ` ${u}` : '') : null);
+const zNum = z => { const m = String(z || '').match(/Z\s*([1-5])/i); return m ? +m[1] : null; };
+const secOf = t => { if (isNum(t)) return t; const m = String(t || '').match(/(\d+(?:\.\d+)?)\s*(min|m(?![a-z])|s|sec)/i); return m ? (+m[1]) * (/^m/i.test(m[2]) ? 60 : 1) : null; };
+const secTxt = s => s >= 60 ? (s % 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min` : `${s / 60} min`) : `${s} s`;
+// HR and power for a zone, from the zones the coach keeps in D.zones.
+function zoneFill(sport, z) {
+  const Z = D.zones || {}, k = 'z' + z, o = {};
+  if (!z) return o;
+  if (sport === 'run' && Array.isArray(Z.run?.hr_zones_bpm?.[k])) o.hr = Z.run.hr_zones_bpm[k];
+  if (sport === 'run' && Z.run?.pace_zones?.[k]) o.pace = Z.run.pace_zones[k];
+  if (sport === 'bike') {
+    if (Array.isArray(Z.bike?.hr_zones_bpm?.[k])) o.hr = Z.bike.hr_zones_bpm[k]; else if (z === 2 && isNum(Z.bike?.z2_hr_cap_bpm)) o.hr = Z.bike.z2_hr_cap_bpm;
+    if (Array.isArray(Z.bike?.power_zones_w?.[k])) o.w = Z.bike.power_zones_w[k]; else if (z === 2 && Array.isArray(Z.bike?.z2_w)) o.w = Z.bike.z2_w;
+  }
+  return o;
+}
+// One step, as the view draws it: chips + rest + a level for the intensity graph.
+function mkStep(sport, x) {
+  const ch = [], z = zNum(x.zone), zf = zoneFill(sport, z);
+  if (z) ch.push(['Zone', `Z${z}`, ZCOL[z]]);
+  const hr = x.hr_bpm ?? x.hr ?? zf.hr; if (hr != null && hr !== '') ch.push(['HR', rng(hr, 'bpm')]);
+  const ftp = D.zones?.bike?.ftp_w;
+  const pw = x.power_w ?? x.power ?? (Array.isArray(x.pct_ftp) && isNum(ftp) ? x.pct_ftp.map(p => Math.round(p / 100 * ftp)) : null) ?? zf.w;
+  if (pw != null && pw !== '') ch.push(['Power', Array.isArray(pw) ? rng(pw, 'W') : isNum(pw) ? `${pw} W` : dashes(pw)]);
+  if (Array.isArray(x.pct_ftp)) ch.push(['FTP', `${x.pct_ftp[0]}–${x.pct_ftp[1]}%`]);
+  const pace = x.pace || zf.pace; if (pace) ch.push(['Pace', dashes(pace)]);
+  if (x.rpe != null && x.rpe !== '') ch.push(['RPE', dashes(x.rpe)]);
+  if (x.cadence_rpm != null) ch.push([sport === 'run' ? 'Cadence' : 'RPM', Array.isArray(x.cadence_rpm) ? `${x.cadence_rpm[0]}–${x.cadence_rpm[1]}` : String(x.cadence_rpm)]);
+  if (x.target) ch.push(['Target', dashes(x.target)]);
+  const reps = isNum(x.reps) && x.reps > 1 ? x.reps : 1;
+  const dur = isNum(x.min) ? x.min * 60 : isNum(x.sec) ? x.sec : isNum(x.m) ? x.m * 1.3 : isNum(x.km) ? x.km * 330 : secOf(x.amt) || 60;
+  const restS = isNum(x.rest_sec) ? x.rest_sec : secOf(x.rest);
+  const rest = x.rest || (isNum(x.rest_sec) ? secTxt(x.rest_sec) : '');
+  const kind = WK_KIND[x.kind] ? x.kind : 'work';
+  const rpeN = parseFloat(String(x.rpe ?? '').split(/[-–]/).pop());
+  const lvl = z || (isNum(rpeN) ? Math.max(1, Math.min(5, Math.round(rpeN / 2))) : { warmup: 1.6, cooldown: 1.2, recovery: 1.2, drills: 2.2, steady: 2.4, set: 3, work: 4 }[kind]);
+  return { kind, kl: x.label || x.kl || '', amt: x.amt || '', text: x.text || '', ch, rest, restS, note: x.note || '', reps, dur, lvl, z };
+}
 function wkOf(s) {
-  const w = s.workout;
+  const w = s.workout, sp = s.sport;
   if (w && typeof w === 'object') {
     const T = w.targets || {}, tg = [];
     if (T.hr_bpm != null) tg.push(['HR', rng(T.hr_bpm, 'bpm')]);
-    if (T.pace) tg.push([s.sport === 'swim' ? 'Pace' : 'Pace', dashes(T.pace)]);
+    if (T.pace) tg.push(['Pace', dashes(T.pace)]);
     if (T.power_w != null) tg.push(['Power', Array.isArray(T.power_w) ? rng(T.power_w, 'W') : isNum(T.power_w) ? `${T.power_w} W` : dashes(T.power_w)]);
     if (T.zone) tg.push(['Zone', String(T.zone)]);
-    if (T.rpe != null) tg.push(['RPE', String(T.rpe)]);
+    if (T.rpe != null) tg.push(['RPE', dashes(T.rpe)]);
     if (T.rounds != null) tg.push(['Rounds', String(T.rounds)]);
     if (T.reps != null) tg.push(['Reps', dashes(T.reps)]);
+    if (T.rest != null) tg.push(['Rest', isNum(T.rest) ? secTxt(T.rest) : dashes(T.rest)]);
     if (isNum(T.distance_m)) tg.push(['Distance', `${T.distance_m.toLocaleString('en-US')} m`]);
     if (isNum(T.distance_km)) tg.push(['Distance', `${T.distance_km} km`]);
     const steps = arr(w.steps).filter(Boolean).map(x => {
       const unit = isNum(x.min) ? `${x.min} min` : isNum(x.sec) ? `${x.sec} s` : isNum(x.m) ? `${x.m} m` : isNum(x.km) ? `${x.km} km` : '';
-      return { kind: WK_KIND[x.kind] ? x.kind : 'work', kl: x.label || '', amt: (isNum(x.reps) && x.reps > 1 ? `${x.reps} × ` : '') + unit, text: x.text || '',
-        target: [x.target, x.hr ? `HR ${x.hr}` : '', x.power ? x.power : ''].filter(Boolean).map(dashes).join(' · '), rest: x.rest || '', note: x.note || '' };
+      return mkStep(sp, { ...x, amt: (isNum(x.reps) && x.reps > 1 ? `${x.reps} × ` : '') + unit });
     });
     return { goal: w.goal || '', tg: tg.filter(x => x[1]), steps, cond: arr(w.conditions).filter(Boolean), notes: arr(w.notes).filter(Boolean), garmin: w.garmin || '' };
   }
-  return wkParse(s.description || '', s.sport);
+  return wkParse(s.description || '', sp);
 }
 function wkParse(text, sport) {
   let t = String(text), garmin = '', m;
   t = t.replace(/\s*\(Garmin:\s*([^)]+)\)\s*/i, (_, g) => { garmin = g.trim(); return ' '; }).trim();
   const tg = [];
-  if ((m = t.match(/HR\s*(<=|≤|<)\s*(\d{2,3})/i))) tg.push(['HR', `≤ ${m[2]} bpm`]);
-  else if ((m = t.match(/HR\s*(\d{2,3})\s*[-–]\s*(\d{2,3})/i))) tg.push(['HR', `${m[1]}–${m[2]} bpm`]);
-  if ((m = t.match(/(\d:\d\d(?:\s*[-–]\s*\d:\d\d)?)\s*\/\s*km/))) tg.push(['Pace', dashes(m[1].replace(/\s/g, '')) + ' /km']);
-  if ((m = t.match(/(\d:\d\d(?:\s*[-–]\s*\d:\d\d)?)\s*\/\s*100\s*m/))) tg.push(['Pace', dashes(m[1].replace(/\s/g, '')) + ' /100m']);
-  if ((m = t.match(/\b(Z[1-5])\b(?!\s*\+)/))) tg.push(['Zone', m[1]]);
-  if ((m = t.match(/RPE\s*(\d+(?:\s*[-–]\s*\d+)?)/i))) tg.push(['RPE', dashes(m[1])]);
   if ((m = t.match(/~\s*([\d,]{3,6})\s*m\b/))) tg.push(['Distance', `${m[1]} m`]);
   const sents = t.split(/(?<=\.)\s+(?=[A-Z(])/).map(x => x.trim()).filter(Boolean);
   const steps = [], notes = [], cond = []; let goal = '';
   for (let x of sents) {
     // Strength/rings: "(1) a + b; (2) c + d ..."
     const sets = [...x.matchAll(/\((\d+)\)\s*([^;()]+?)\s*(?=;|\(\d+\)|\.?$)/g)];
-    if (sets.length >= 2) { sets.forEach(k => steps.push({ kind: 'set', kl: `Superset ${k[1]}`, amt: '', text: cap1(k[2].replace(/\.$/, '')), target: '', rest: '', note: '' })); continue; }
+    if (sets.length >= 2) { sets.forEach(k => steps.push(mkStep(sport, { kind: 'set', label: `Superset ${k[1]}`, text: cap1(k[2].replace(/\.$/, '')) }))); continue; }
     let body = x.replace(/\.$/, ''), lab = '';
     const pm = body.match(/^([A-Za-z][^:]{0,40}):\s*(.+)$/); if (pm) { lab = pm[1]; body = pm[2]; }
     if (/supersets?|rounds|reps per/i.test(x) && /^\d/.test(body)) {
@@ -138,39 +171,73 @@ function wkParse(text, sport) {
     const st = parts.filter(p => /^~?\d/.test(p));
     if (st.length && /^~?\d/.test(parts[0]) && st.length >= parts.length - 1) {
       if (lab && !/^(swim|run|bike|ride)\b/i.test(lab)) goal = goal || lab;
-      parts.forEach((p, i) => { if (/^~?\d/.test(p)) steps.push(stepOf(p, sport)); else notes.push(cap1(p)); });
+      parts.forEach(p => { if (/^~?\d/.test(p)) steps.push(stepOf(p, sport)); else notes.push(cap1(p)); });
       continue;
     }
+    // Loose targets in a note ("No aids, RPE 5") belong to the whole session.
+    if ((m = x.match(/RPE\s*(\d+(?:\s*[-–]\s*\d+)?)/i))) tg.push(['RPE', dashes(m[1])]);
     (/\bonly after\b|\botherwise\b|\bif not\b|\bmoves? to\b|\bshifts?\b/i.test(x) ? cond : notes).push(x.replace(/\.$/, ''));
   }
-  // Last easy step is the cool-down; the first is the warm-up if nothing says otherwise.
   if (steps.length > 2 && steps[steps.length - 1].kind === 'recovery') steps[steps.length - 1].kind = 'cooldown';
   return { goal, tg, steps, cond, notes, garmin };
 }
 const cap1 = x => x ? x[0].toUpperCase() + x.slice(1) : x;
+// "3 x 400 @ 2:00/100 m (CSS+8 s) with 30 s rest" -> amount, target, rest, plus zone/HR/power/RPE read from the text.
 function stepOf(p, sport) {
-  let x = p.replace(/\.$/, ''), rest = '', target = '', note = '';
+  let x = p.replace(/\.$/, ''), rest = '', target = '', note = '', m;
+  const all = p.toLowerCase(), o = {};
+  if ((m = p.match(/\bZ([1-5])\b(?!\s*\+)/))) o.zone = 'Z' + m[1];
+  if ((m = p.match(/HR\s*(<=|≤|<)\s*(\d{2,3})/i))) o.hr = +m[2];
+  else if ((m = p.match(/HR\s*(\d{2,3})\s*[-–]\s*(\d{2,3})/i))) o.hr = [+m[1], +m[2]];
+  if ((m = p.match(/(\d{2,3})\s*[-–]\s*(\d{2,3})\s*W\b/))) o.power = [+m[1], +m[2]];
+  else if ((m = p.match(/(\d{2,3})\s*W\b/))) o.power = +m[1];
+  if (/watts? (are|is) whatever|ignore (the )?watts|no power target/i.test(p)) o.power = ''; // coach says power doesn't matter here
+  if ((m = p.match(/RPE\s*(\d+(?:\s*[-–]\s*\d+)?)/i))) o.rpe = m[1].replace(/\s/g, '');
+  if ((m = p.match(/(\d:\d\d(?:\s*[-–]\s*\d:\d\d)?)\s*\/\s*(km|100\s*m)/))) o.pace = dashes(m[1].replace(/\s/g, '')) + (m[2] === 'km' ? ' /km' : ' /100m');
   x = x.replace(/\s*\bwith\s+(.+?)\s+rest\b/i, (_, r) => { rest = r; return ''; });
   const at = x.indexOf('@'); if (at >= 0) { target = x.slice(at + 1).trim(); x = x.slice(0, at).trim(); const tc = target.indexOf(', '); if (tc > 0) { note = target.slice(tc + 2); target = target.slice(0, tc); } }
   const cm = x.indexOf(', '); if (cm > 0) { note = [x.slice(cm + 2), note].filter(Boolean).join(', '); x = x.slice(0, cm); }
-  const m = x.match(/^~?((?:\d+\s*[x×]\s*)?\d[\d,.]*(?:\s*(?:min|sec|s|m|km)\b)?)\s*(.*)$/i);
-  let amt = m ? m[1].replace(/\s*[x×]\s*/, ' × ') : '', label = m ? m[2] : x;
+  // Targets already shown as chips don't need repeating in the note or target text.
+  const strip = t => t.replace(/\bHR\s*(<=|≤|<)?\s*\d{2,3}(\s*[-–]\s*\d{2,3})?/gi, '').replace(/\bZ[1-5]\b(?!\s*\+)/g, '').replace(/\d:\d\d(\s*[-–]\s*\d:\d\d)?\s*\/\s*(km|100\s*m)/g, '').replace(/RPE\s*\d+(\s*[-–]\s*\d+)?/gi, '').replace(/^[\s,;·]+|[\s,;·]+$/g, '').replace(/\s*,\s*,/g, ',');
+  const tgt = strip(target).replace(/^\(|\)$/g, '');
+  note = strip(note);
+  const mm = x.match(/^~?((?:\d+\s*[x×]\s*)?\d[\d,.]*(?:\s*(?:min|sec|s|m|km)\b)?)\s*(.*)$/i);
+  let amt = mm ? mm[1].replace(/\s*[x×]\s*/, ' × ') : '', label = mm ? strip(mm[2]) : strip(x);
   if (sport === 'swim' && amt && !/[a-z]$/i.test(amt)) amt += ' m';
-  const all = p.toLowerCase();
   const kind = /warm/.test(all) ? 'warmup' : /cool/.test(all) ? 'cooldown' : /drill/.test(all) ? 'drills' : /×| x |@|max|hard|threshold|tempo|interval|effort/.test(all) ? 'work' : /\beasy\b|recover/.test(all) ? 'recovery' : 'steady';
   label = label.replace(/^(warm-?up|cool-?down)\b\s*/i, '').trim();
-  return { kind, amt, text: label, target: dashes(target), rest: rest ? dashes(rest) : '', note: dashes(note) };
+  const rm = amt.match(/^(\d+)\s*×\s*(.+)$/), reps = rm ? +rm[1] : 1, one = rm ? rm[2] : amt;
+  const om = one.match(/^([\d,.]+)\s*(min|sec|s|m|km)?$/i), n = om ? parseFloat(om[1].replace(',', '')) : null, u = om ? (om[2] || (sport === 'swim' ? 'm' : 'min')).toLowerCase() : null;
+  return mkStep(sport, { ...o, kind, amt, text: label, target: tgt && tgt !== o.pace ? tgt : '', rest: rest ? dashes(rest) : '', note: note ? dashes(note) : '', reps,
+    min: u === 'min' ? n : undefined, sec: u === 's' || u === 'sec' ? n : undefined, m: u === 'm' ? n : undefined, km: u === 'km' ? n : undefined });
+}
+const stepCol = x => x.z ? ZCOL[x.z] : x.kind === 'warmup' ? ZCOL[1] : x.kind === 'cooldown' || x.kind === 'recovery' ? ZCOL[0] : x.kind === 'drills' ? '#a78bfa' : ZCOL[Math.min(5, Math.round(x.lvl))];
+// Intensity graph, like the watch's workout screen: width = time, height = effort, colour = zone.
+function wkProfile(steps) {
+  const segs = [];
+  for (const x of steps) for (let i = 0; i < x.reps; i++) {
+    segs.push({ d: x.dur, l: x.lvl, c: stepCol(x) });
+    if (x.restS && i < x.reps - 1) segs.push({ d: x.restS, l: .7, c: '#475569' });
+  }
+  const tot = segs.reduce((a, s) => a + s.d, 0); if (!tot || segs.length < 2) return '';
+  let xx = 0;
+  const bars = segs.map(s => { const w = s.d / tot * 100, h = Math.max(10, s.l / 5 * 100); const r = `<rect x="${xx}" y="${100 - h}" width="${Math.max(.3, w - .25)}" height="${h}" rx=".6" fill="${s.c}"/>`; xx += w; return r; }).join('');
+  return `<svg class="wprof" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>`;
 }
 function wkView(s, compact) {
   const w = wkOf(s);
   if (!w.steps.length && !w.tg.length) return s.description ? `<div class="desc">${esc(s.description)}</div>` : '';
-  const col = k => k === 'work' || k === 'main' || k === 'set' ? sc(s.sport) : k === 'warmup' ? '#60a5fa' : k === 'drills' ? '#a78bfa' : k === 'steady' ? sc(s.sport) : '#6b7280';
+  const col = x => x.kind === 'set' && !x.z ? sc(s.sport) : stepCol(x);
+  const chip = ([k, v, c]) => `<span class="sc"${c ? ` style="--zc:${c}"` : ''}><small>${esc(k)}</small>${esc(v)}</span>`;
   return `<div class="wo">
     ${w.goal ? `<div class="wgoal">${esc(w.goal)}</div>` : ''}
     ${w.tg.length ? `<div class="tgs">${w.tg.map(([k, v]) => `<span class="tg"><small>${esc(k)}</small><b>${esc(v)}</b></span>`).join('')}</div>` : ''}
-    ${w.steps.length ? `<ol class="stp">${w.steps.map(x => `<li style="--k:${col(x.kind)}"><span class="kl">${esc(x.kl || WK_KIND[x.kind] || '')}</span>
-      <div class="sr"><span class="sm"><b>${esc(x.amt)}</b> ${esc(x.text)}</span>${x.target ? `<span class="tt2">${esc(x.target)}</span>` : ''}</div>
-      ${x.rest || x.note ? `<div class="sx">${x.rest ? `Rest ${esc(x.rest)}` : ''}${x.rest && x.note ? ' · ' : ''}${esc(x.note)}</div>` : ''}</li>`).join('')}</ol>` : ''}
+    ${w.steps.length ? wkProfile(w.steps) : ''}
+    ${w.steps.length ? `<ol class="stp">${w.steps.map(x => `<li style="--k:${col(x)}"><span class="kl">${esc(x.kl || WK_KIND[x.kind] || '')}</span>
+      <div class="sm">${x.amt ? `<b>${esc(x.amt)}</b> ` : ''}${esc(x.text)}</div>
+      ${x.ch.length ? `<div class="scs">${x.ch.map(chip).join('')}</div>` : ''}
+      ${x.note ? `<div class="sx">${esc(x.note)}</div>` : ''}
+      ${x.rest ? `<div class="rs"><span>Rest</span> ${esc(x.rest)}${x.reps > 1 ? ' between reps' : ''}</div>` : ''}</li>`).join('')}</ol>` : ''}
     ${w.cond.map(c => `<div class="cond">${esc(c)}</div>`).join('')}
     ${!compact && w.notes.length ? `<ul class="wn">${w.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
     ${!compact && w.garmin ? `<div class="gm">On your watch: <b>${esc(w.garmin)}</b></div>` : ''}
@@ -1078,7 +1145,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612081053';
+const APP_V = '202612081108';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
