@@ -954,6 +954,25 @@ if (API) {
   setInterval(() => { if (!document.hidden && localStorage.getItem(PWK)) apiLoad(true); }, 600000);
 }
 
+// ---------- app updates ----------
+// GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
+// check version.txt; if a newer version is out, refetch the page past the cache and reload once.
+const APP_V = '202612080939';
+async function checkUpdate() {
+  if (!/^https?:/.test(location.protocol)) return;
+  try {
+    const r = await fetch('version.txt?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const v = (await r.text()).trim();
+    if (!v || v === APP_V || sessionStorage.getItem('im_upd') === v) return;
+    sessionStorage.setItem('im_upd', v);
+    await Promise.all(['./', 'index.html'].map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
+    location.reload();
+  } catch {}
+}
+checkUpdate();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+
 // ---------- load ----------
 (async () => {
   if (API) { const c = localStorage.getItem(CK); if (c && localStorage.getItem(PWK)) { try { D = JSON.parse(c); norm(); SRC = 'cache'; render(); } catch {} } apiLoad(true); return; }
