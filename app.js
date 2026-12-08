@@ -930,7 +930,8 @@ function ddSes(id) {
     + (isNum(s.planned_min) || isNum(a.min) ? sts([st('Planned', hm(s.planned_min)), st('Done', hm(a.min), null, pl != null ? `<span class="${pl >= 90 ? 'up' : 'eq'}">${pl}% of plan</span>` : '')]) : '')
     + (keys.length ? h3('Activity · tap for history') + sts(keys.map(k => st(smLbl(sp, k), smFmt(sp, k, smVal(s, k)), 'sm:' + sp + ':' + k))) : (s.status === 'done' ? '<div class="nd">No activity data synced.</div>' : ''))
     + lapsBlock(s)
-    + (s.description || s.workout ? h3(s.status === 'done' ? 'Planned' : 'Workout') + `<div class="ddwo">${wkView(s)}</div>` + (s.description && (s.workout || wkOf(s).steps.length || wkOf(s).tg.length) ? `<details class="dfull"><summary>Coach's full text</summary><div class="desc ddesc">${esc(s.description)}</div></details>` : '') : '')
+    + (s.status === 'done' && !s.workout ? (s.description ? h3("Coach's notes") + `<div class="desc ddesc">${esc(s.description)}</div>` : '') : '')
+    + ((s.status !== 'done' || s.workout) && (s.description || s.workout) ? h3(s.status === 'done' ? 'What was planned' : 'Workout') + `<div class="ddwo">${wkView(s)}</div>` + (s.description && (s.workout || wkOf(s).steps.length || wkOf(s).tg.length) ? `<details class="dfull"><summary>Coach's full text</summary><div class="desc ddesc">${esc(s.description)}</div></details>` : '') : '')
     + (prev.length && cmp.length ? h3(prev.length === 1 ? `Compared with your previous ${esc((SPORT_NAME[sp] || sp).toLowerCase())} session` : `Compared with your last ${prev.length} ${esc((SPORT_NAME[sp] || sp).toLowerCase())} sessions`) + sts(cmp.map(([k, pv]) => st(smLbl(sp, k) + ' avg', smFmt(sp, k, pv), null, dlt(smVal(s, k), pv, v => smFmt(sp, k, v) ?? '', higherBetter(sp, k)) ? dlt(smVal(s, k), pv, v => smFmt(sp, k, v) ?? '', higherBetter(sp, k)) + ' this one' : ''))) : '')
     + (dy ? h3('That morning') + sts(['training_readiness', 'sleep_hours', 'hrv_overnight_ms', 'rhr_bpm'].map(k => st(MET[k].l, mFmt(k, dy[k]), 'day:' + s.date))) : '')
     + (prev.length ? h3('Previous sessions') + prev.slice().reverse().map(o => sesRow(o)).join('') : '');
@@ -1222,7 +1223,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612081554';
+const APP_V = '202612081602';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
