@@ -291,7 +291,7 @@ function lapsBlock(s) {
     x += w; return r; }).join('');
   const graph = hrs.length ? `<svg class="wprof lprof" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>
     <div class="lg" style="margin:4px 0 8px">${[1, 2, 3, 4, 5].map(z => `<span><i style="background:${ZCOL[z]}"></i>Z${z}</span>`).join('')}${pws.length ? '<span><i style="background:#f8fafc"></i>Power</span>' : ''}</div>` : '';
-  let n = 0; const grp = {};
+  let n = 0, lastSt = null; const grp = {};
   const rows = L.map((l, i) => {
     const st = isNum(l.step) ? W[l.step - 1] : null, rest = l.kind === 'rest' || l.kind === 'recovery';
     if (!rest) n++;
@@ -300,18 +300,36 @@ function lapsBlock(s) {
     const tHr = st ? tRange(st.hr_bpm ?? st.hr ?? zoneFill(sp, zNum(st.zone)).hr) : null;
     const tPw = st ? tRange(st.power_w ?? st.power ?? zoneFill(sp, zNum(st.zone)).w) : null;
     const tPc = st && sp !== 'bike' ? tRange(st.pace ?? zoneFill(sp, zNum(st.zone)).pace) : null;
-    const ch = [];
-    if (isNum(l.avg_hr)) ch.push(`<span class="sc"${z ? ` style="--zc:${ZCOL[z]}"` : ''}><small>HR</small>${l.avg_hr}${isNum(l.max_hr) ? `<small>max ${l.max_hr}</small>` : ''}${hit(l.avg_hr, tHr)}</span>`);
-    if (isNum(l.avg_power)) ch.push(`<span class="sc"><small>Power</small>${l.avg_power} W${isNum(l.np) ? `<small>NP ${l.np}</small>` : ''}${hit(l.avg_power, tPw)}</span>`);
-    if (isNum(pc)) ch.push(`<span class="sc"><small>${sp === 'bike' ? 'Speed' : 'Pace'}</small>${esc(pf(pc))}${sp !== 'bike' ? hit(pc, tPc, true) : ''}</span>`);
-    if (isNum(l.cadence)) ch.push(`<span class="sc"><small>${sp === 'run' ? 'Cadence' : sp === 'swim' ? 'Strokes' : 'RPM'}</small>${l.cadence}</span>`);
-    if (isNum(l.reps)) ch.push(`<span class="sc"><small>Reps</small>${l.reps}</span>`);
     const tk = [t ? clock(t) : '', isNum(k) ? (sp === 'swim' ? `${Math.round(k * 1000)} m` : `${r1(k)} km`) : ''].filter(Boolean).join(' · ');
-    if (rest) return `<li class="lrest" style="--k:#475569"><div class="lh"><span class="kl">${esc(l.label || 'Rest')}</span><span class="sx">${[isNum(l.avg_hr) ? `HR ${l.avg_hr}` : ''].filter(Boolean).join(' · ')}</span><span class="lt">${tk}</span></div></li>`;
+    if (rest) { const pr = lastSt ? (isNum(lastSt.rest_sec) ? clock(lastSt.rest_sec) : lastSt.rest || '') : '';
+      return `<li class="lrest" style="--k:#475569"><div class="lh"><span class="kl">${esc(l.label || 'Rest')}</span><span class="sx">${[pr ? `plan ${esc(pr)}` : '', isNum(l.avg_hr) ? `HR ${l.avg_hr}` : ''].filter(Boolean).join(' · ')}</span><span class="lt">${tk}</span></div></li>`; }
+    if (st) lastSt = st;
     if (st && isNum(l.step)) { const g = grp[l.step] = grp[l.step] || { st, n: 0, ok: 0, chk: 0, hr: [], pc: [], pw: [] }; g.n++; if (isNum(l.avg_hr)) g.hr.push(l.avg_hr); if (isNum(pc)) g.pc.push(pc); if (isNum(l.avg_power)) g.pw.push(l.avg_power);
       const ins = [[l.avg_hr, tHr], [l.avg_power, tPw], [sp !== 'bike' ? pc : null, tPc, true]].filter(([v, r]) => isNum(v) && r); if (ins.length) { g.chk++; if (ins.every(([v, r, ip]) => v >= r[0] - (ip ? 2 : 1) && v <= r[1] + (ip ? 2 : 1))) g.ok++; } }
-    return `<li style="--k:${zcol(z)}"><div class="lh"><span class="kl">${esc(head)}</span><span class="lt">${tk}</span></div>
-      ${ch.length ? `<div class="scs">${ch.join('')}</div>` : ''}${l.note ? `<div class="sx">${esc(l.note)}</div>` : ''}</li>`;
+    // Planned vs actual, one row per measure; a row shows when either side has a value.
+    const zf = st ? zoneFill(sp, zNum(st.zone)) : {}, ftp = D.zones?.bike?.ftp_w;
+    const P = st ? {
+      time: isNum(st.min) ? clock(st.min * 60) : isNum(st.sec) ? clock(st.sec) : null,
+      dist: isNum(st.m) ? `${st.m} m` : isNum(st.km) ? `${st.km} km` : null,
+      hr: (() => { const v = st.hr_bpm ?? st.hr ?? zf.hr; return v != null && v !== '' ? rng(v, '') : null; })(),
+      pw: (() => { const v = st.power_w ?? st.power ?? (Array.isArray(st.pct_ftp) && isNum(ftp) ? st.pct_ftp.map(p => Math.round(p / 100 * ftp)) : null) ?? zf.w; return v != null && v !== '' ? (Array.isArray(v) ? rng(v, 'W') : isNum(v) ? `${v} W` : dashes(v)) : Array.isArray(st.pct_ftp) ? `${st.pct_ftp[0]}–${st.pct_ftp[1]}% FTP` : null; })(),
+      pace: st.pace || zf.pace ? dashes(st.pace || zf.pace) : null,
+      cad: Array.isArray(st.cadence_rpm) ? `${st.cadence_rpm[0]}–${st.cadence_rpm[1]}` : isNum(st.cadence_rpm) ? String(st.cadence_rpm) : null,
+      rpe: st.rpe != null && st.rpe !== '' ? dashes(st.rpe) : null,
+      zone: zNum(st.zone) } : {};
+    const R = [
+      ['Time', P.time, t ? esc(clock(t)) : null],
+      ['Distance', P.dist, isNum(k) ? (sp === 'swim' ? `${Math.round(k * 1000)} m` : `${r1(k)} km`) : null],
+      ['HR', P.hr ? `${P.zone ? `<span class="zt" style="color:${ZCOL[P.zone]}">Z${P.zone}</span> ` : ''}${esc(P.hr)}` : null, isNum(l.avg_hr) ? `<span style="color:${z ? ZCOL[z] : 'inherit'}">${l.avg_hr}</span>${isNum(l.max_hr) ? ` <small>max ${l.max_hr}</small>` : ''}${hit(l.avg_hr, tHr)}` : null],
+      ['Power', P.pw ? esc(P.pw) : null, isNum(l.avg_power) ? `${l.avg_power} W${isNum(l.np) ? ` <small>NP ${l.np}</small>` : ''}${hit(l.avg_power, tPw)}` : null],
+      [sp === 'bike' ? 'Speed' : 'Pace', sp === 'bike' ? null : P.pace ? esc(P.pace) : null, isNum(pc) ? `${esc(pf(pc))}${sp !== 'bike' ? hit(pc, tPc, true) : ''}` : null],
+      [sp === 'run' ? 'Cadence' : sp === 'swim' ? 'Strokes' : 'RPM', P.cad, isNum(l.cadence) ? String(l.cadence) : null],
+      ['Reps', null, isNum(l.reps) ? String(l.reps) : null],
+      ['RPE', P.rpe, null]
+    ].filter(r => r[1] != null || r[2] != null);
+    const tbl = st ? `<div class="pva"><span></span><b>Planned</b><b>Actual</b>${R.map(([m, p, a]) => `<span class="m">${m}</span><span class="p">${p ?? '—'}</span><span class="a">${a ?? '—'}</span>`).join('')}</div>`
+      : `<div class="pva one"><span></span><b>Actual</b>${R.filter(r => r[2] != null).map(([m, , a]) => `<span class="m">${m}</span><span class="a">${a}</span>`).join('')}</div>`;
+    return `<li style="--k:${zcol(z)}"><div class="lh"><span class="kl">${esc(head)}</span><span class="lt">${tk}</span></div>${tbl}${l.note ? `<div class="sx">${esc(l.note)}</div>` : ''}</li>`;
   }).join('');
   // One summary per repeated step: how the reps went against the target.
   const sum = Object.values(grp).filter(g => g.n > 1).map(g => `<div class="lsum"><b>${esc(g.st.label || WK_KIND[g.st.kind] || 'Set')} · ${g.n} reps</b>
@@ -1223,7 +1241,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612081602';
+const APP_V = '202612081608';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
