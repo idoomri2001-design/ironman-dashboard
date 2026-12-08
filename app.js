@@ -402,6 +402,7 @@ function scrToday() {
   <h2>${sess.length > 1 ? 'Today’s training' : 'Today’s workout'}</h2>
   ${sess.length ? sess.map(s => sesCard(s)).join('') : '<div class="empty">Rest day. Recover well.</div>'}
   ${next ? `<h2>Up next <span class="h2s">${esc(dayWord(next.date))}</span></h2><div class="nx">${sesCard(next, 'compact')}</div>` : ''}
+  ${nutTodayCard()}
   ${weekGlance()}`;
 }
 // "Tomorrow", or the weekday and date for later days.
@@ -1107,7 +1108,84 @@ function ddRace() {
 }
 
 // ---------- render & routing ----------
-const ROUTES = { today: scrToday, week: scrWeek, plan: scrPlan, trends: scrTrends, tests: scrTests, log: scrLog };
+
+// ---------- nutrition ----------
+// daily[].nutrition, written by the coach each evening: food in vs Garmin calories out.
+let nutSel = null;
+const kc = v => isNum(v) ? Math.round(v).toLocaleString('en-US') : null;
+const sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(Math.round(v)).toLocaleString('en-US');
+const nutDays = () => D.daily.filter(x => x.nutrition && typeof x.nutrition === 'object');
+function nutBal(n) {
+  if (!n) return null;
+  if (isNum(n.balance_kcal)) return n.balance_kcal;
+  return isNum(n.kcal_in) && isNum(n.kcal_out) ? n.kcal_in - n.kcal_out : null;
+}
+function nutState(n) {
+  const b = nutBal(n), st = ['deficit', 'balanced', 'surplus'].includes(n?.status) ? n.status : b == null ? null : b <= -150 ? 'deficit' : b >= 150 ? 'surplus' : 'balanced';
+  return st ? { st, label: { deficit: 'Deficit', balanced: 'Balanced', surplus: 'Surplus' }[st], col: { deficit: 'var(--moved)', balanced: 'var(--green)', surplus: 'var(--bike)' }[st] } : null;
+}
+const MAC = [['protein_g', 'Protein', '#ff6b81'], ['carbs_g', 'Carbs', '#ffd60a'], ['fat_g', 'Fat', '#bf5af2']];
+function nutTodayCard() {
+  const ds = nutDays(); if (!ds.length) return '';
+  const x = ds[ds.length - 1], n = x.nutrition, b = nutBal(n), S = nutState(n);
+  return `<a class="card nt" href="#food"><div><small>Nutrition · ${esc(dayAgo(x.date))}</small><b style="color:${S?.col || 'var(--ink)'}">${S ? S.label : 'Logged'}${b != null ? ` <span>${sgn(b)} kcal</span>` : ''}</b></div><i>›</i></a>`;
+}
+function dayAgo(d) { const t = today(); return d === t ? 'today' : d === ymd(addD(pd(t), -1)) ? 'yesterday' : fd(d); }
+function balChart(ds, sel, tgt) {
+  const W = 340, H = 130, n = ds.length; if (!n) return '';
+  const vals = ds.map(x => nutBal(x.nutrition)), fin = vals.filter(isNum).concat(isNum(tgt) ? [tgt] : []);
+  const hi = Math.max(120, ...fin) * 1.08, lo = Math.min(-120, ...fin) * 1.08;
+  const sy = v => 4 + (hi - v) / (hi - lo) * (H - 8), y0 = sy(0), sw = (W - 8) / n, bw = Math.min(26, sw - 6);
+  const bars = ds.map((x, i) => {
+    const v = vals[i], cx = 4 + (i + .5) * sw, S = nutState(x.nutrition), on = x.date === sel;
+    const r = isNum(v) ? `<rect x="${cx - bw / 2}" y="${Math.min(sy(v), y0)}" width="${bw}" height="${Math.max(3, Math.abs(sy(v) - y0))}" rx="${Math.min(5, bw / 3)}" fill="${S?.col || 'var(--faint)'}" opacity="${on ? 1 : .5}"/>` : `<circle cx="${cx}" cy="${y0}" r="2" fill="var(--faint)"/>`;
+    return `<g data-nday="${esc(x.date)}" style="cursor:pointer"><rect x="${cx - sw / 2}" y="0" width="${sw}" height="${H + 18}" fill="transparent"/>${r}<text x="${cx}" y="${H + 14}" text-anchor="middle" font-size="10" fill="${on ? 'var(--ink)' : 'var(--faint)'}" font-weight="${on ? 700 : 400}">${esc(pd(x.date).getDate())}</text></g>`;
+  }).join('');
+  const tl = isNum(tgt) ? `<line x1="0" x2="${W}" y1="${sy(tgt)}" y2="${sy(tgt)}" stroke="var(--mute)" stroke-dasharray="4 4" stroke-width="1" pointer-events="none"/>` : '';
+  return `<svg class="nchart" viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="Daily calorie balance"><line x1="0" x2="${W}" y1="${y0}" y2="${y0}" stroke="var(--line)"/>${bars}${tl}</svg>
+  <div class="lg nlg">${lgd('var(--moved)', 'Deficit')}${lgd('var(--green)', 'Balanced')}${lgd('var(--bike)', 'Surplus')}${isNum(tgt) ? `<span><i style="width:14px;height:0;border-top:1.5px dashed var(--mute)"></i>Target ${sgn(tgt)}</span>` : ''}</div>`;
+}
+function scrFood() {
+  const ds = nutDays();
+  const head = `<h1>Nutrition</h1><p class="h1s">What you ate vs what you burned</p>`;
+  if (!ds.length) return head + `<div class="card nempty"><div class="ne">🍽️</div><b>No nutrition data yet</b><p>At the end of each day, tell the coach what you ate. He compares it with the calories Garmin says you burned and the day shows up here.</p></div>`;
+  if (!ds.some(x => x.date === nutSel)) nutSel = ds[ds.length - 1].date;
+  const i = ds.findIndex(x => x.date === nutSel), x = ds[i], n = x.nutrition, t = n.targets || {};
+  const b = nutBal(n), S = nutState(n), mxK = Math.max(n.kcal_in || 0, n.kcal_out || 0, 1);
+  const tgtB = isNum(t.balance_kcal) ? t.balance_kcal : null;
+  const vsT = b != null && tgtB != null ? (Math.abs(b - tgtB) <= 200 ? ['On target', 'var(--green)'] : b < tgtB ? ['Bigger deficit than target', 'var(--yellow)'] : ['Above target', 'var(--yellow)']) : null;
+  const bar = (l, v, c, sub) => `<div class="nb"><div class="nbl"><span>${l}</span><b>${kc(v) ?? '—'}<small> kcal</small></b></div><div class="track"><i style="width:${isNum(v) ? v / mxK * 100 : 0}%;background:${c}"></i></div>${sub ? `<div class="nbs">${sub}</div>` : ''}</div>`;
+  const outSub = [isNum(n.kcal_active) ? `${kc(n.kcal_active)} active` : '', isNum(n.kcal_bmr) ? `${kc(n.kcal_bmr)} resting` : ''].filter(Boolean).join(' · ');
+  const ring = ([k, l, c]) => { const v = n[k], tg = t[k], p = isNum(v) && isNum(tg) && tg > 0 ? Math.min(100, v / tg * 100) : isNum(v) ? 100 : 0;
+    return `<div class="mr"><div class="ring" style="--p:${p};--c:${c}"><b>${isNum(v) ? Math.round(v) : '—'}<small>g</small></b></div><div class="ml2">${l}</div><div class="ms">${isNum(tg) ? `of ${Math.round(tg)} g` : '&nbsp;'}</div></div>`; };
+  const hasMac = MAC.some(([k]) => isNum(n[k]));
+  const meals = arr(n.meals).filter(m => m && typeof m === 'object');
+  const last = ds.slice(-14), wk = ds.slice(-7);
+  const avgB = avg(wk.map(d => nutBal(d.nutrition))), defD = wk.filter(d => nutState(d.nutrition)?.st === 'deficit').length, avgP = avg(wk.map(d => d.nutrition.protein_g));
+  return head + `
+  <div class="wnav"><button data-nmove="-1" aria-label="Previous day"${i <= 0 ? ' disabled' : ''}>‹</button><div class="mid"><b>${esc(fd(x.date, { weekday: 'long' }))}</b><span class="sub">${esc(fd(x.date, { day: 'numeric', month: 'long' }))}</span></div><button data-nmove="1" aria-label="Next day"${i >= ds.length - 1 ? ' disabled' : ''}>›</button></div>
+  <section class="card nh">
+    <div class="nst"><span class="pill" style="--pc:${S?.col || 'var(--faint)'}">${S ? S.label : 'No balance'}</span>${vsT ? `<span class="nvt" style="color:${vsT[1]}">${vsT[0]}</span>` : ''}</div>
+    <div class="nbig" style="color:${S?.col || 'var(--ink)'}">${b != null ? sgn(b) : '—'}<small> kcal</small></div>
+    ${tgtB != null ? `<div class="nsub">Target ${sgn(tgtB)} kcal</div>` : ''}
+    ${bar('Eaten', n.kcal_in, 'var(--tint)')}
+    ${bar('Burned', n.kcal_out, 'var(--bike)', outSub)}
+    ${n.note ? `<p class="note">${esc(n.note)}</p>` : ''}
+    ${n.estimated ? '<div class="nsub">Food calories are estimates.</div>' : ''}
+  </section>
+  ${hasMac ? `<h2>Macros</h2><section class="card"><div class="mrs">${MAC.map(ring).join('')}</div></section>` : ''}
+  ${meals.length ? `<h2>Meals</h2><div class="lgrp">${meals.map(m => `<div class="meal"><div><b>${esc(m.name || 'Meal')}${m.time ? ` <span>${esc(m.time)}</span>` : ''}</b>${m.items ? `<p>${esc(m.items)}</p>` : ''}</div>${isNum(m.kcal) ? `<em>${kc(m.kcal)}<small> kcal</small></em>` : ''}</div>`).join('')}</div>` : ''}
+  <h2>Last ${last.length} days</h2>
+  <section class="card">
+    ${balChart(last, x.date, tgtB)}
+    <div class="mx3">
+      <div><small>Avg balance</small><b>${avgB != null ? sgn(avgB) : '—'}</b><span>kcal / day · 7d</span></div>
+      <div><small>Deficit days</small><b>${defD}/${wk.length}</b><span>last 7 logged</span></div>
+      <div><small>Avg protein</small><b>${avgP != null ? Math.round(avgP) : '—'}</b><span>g / day · 7d</span></div>
+    </div>
+  </section>`;
+}
+const ROUTES = { food: scrFood, today: scrToday, week: scrWeek, plan: scrPlan, trends: scrTrends, tests: scrTests, log: scrLog };
 function route() { const h = location.hash.slice(1); return ROUTES[h] ? h : 'today'; }
 function render() {
   if (!D) return;
@@ -1139,8 +1217,10 @@ document.addEventListener('click', async e => {
   if (e.target.closest('[data-ddback]')) return ddBack();
   const dd = e.target.closest('[data-dd]'), bt = e.target.closest('button');
   if (dd && !(bt && bt !== dd && dd.contains(bt))) return ddOpen(dd.dataset.dd);
+  const nd = e.target.closest('[data-nday]'); if (nd) { nutSel = nd.dataset.nday; return render(); }
   const t = bt; if (!t) return;
-  if (t.dataset.wk) { weekSel = +t.dataset.wk; render(); }
+  if (t.dataset.nmove) { const ds = nutDays(), k = ds.findIndex(x => x.date === nutSel) + +t.dataset.nmove; if (ds[k]) { nutSel = ds[k].date; render(); } }
+  else if (t.dataset.wk) { weekSel = +t.dataset.wk; render(); }
   else if (t.dataset.pw) { const n = +t.dataset.pw; planOpen = planOpen === n ? null : n; render(); }
   else if (t.dataset.goweek) { pendingWeek = +t.dataset.goweek; location.hash = 'week'; }
   else if (t.dataset.range) { range = t.dataset.range; render(); }
@@ -1263,7 +1343,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612082144';
+const APP_V = '202612082158';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
