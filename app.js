@@ -51,6 +51,14 @@ const RACE_MODEL = {
   t1: 5, t2: 3,                         // transition minutes
   roundTo: 5,                           // headline rounded to 5 min; legs to the minute
 };
+// Heat: Garmin temperature when the session has it, else Open-Meteo for IRONMAN_LOCATION (config.js).
+const HEAT = {
+  hot: 27,                // feels-like °C at or above this = hot
+  hrUp: 3,                // bpm above my usual for that sport = "higher HR"
+  paceDown: 0.03,         // 3% slower than my usual = "slower pace"
+  indoor: /indoor|trainer|turbo|zwift|treadmill|pool|gym|rollers/i,
+  openWater: /open.?water|sea|lake|ocean/i,
+};
 
 // ---------- state ----------
 let D = null, SRC = 'loading', NOTE = '', DB = null, META = null, SES = {}, DAY = {}, HIST = [], UPD = [];
@@ -385,8 +393,8 @@ function sesCard(s, full = true) {
   return `<article class="ses${q ? ' isq' : ''}"${ddA('s:' + sesId(s))}>
     <div class="h"><span class="chip" style="--c0:${sc(s.sport)}"><span class="dot"></span>${esc(SPORT_NAME[s.sport] || s.sport || 'Session')}</span>
       <span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span>${q ? '<span class="pill q">Quality</span>' : ''}
-      <span class="time">${s.start ? esc(s.start) + (s.end ? '–' + esc(s.end) : '') : ''}${isNum(s.planned_min) ? ' · ' + hm(s.planned_min) : ''}</span></div>
-    <div class="ti">${esc(s.title || 'Untitled session')}</div>
+      <span class="time">${s.start ? esc(s.start) + (s.end ? '–' + esc(s.end) : '') : ''}${isNum(s.planned_min) ? ' · ' + hm(s.planned_min) : ''}</span>${wxChip(s)}</div>
+    <div class="ti">${esc(s.title || 'Untitled session')}</div>${(n => n ? `<p class="hotl">${ico(SUN, 'var(--st-tired)', 16)}<span>${esc(n)}</span></p>` : '')(heatNote(s, wxFor(s)))}
     ${full && s.status !== 'done' ? wkView(s, full === 'compact') : full && s.review?.headline ? `<div class="rvs">${VERDICT[s.review.verdict] ? `<span class="pill" style="color:${VERDICT[s.review.verdict][1]}">${VERDICT[s.review.verdict][0]}</span>` : ''}<b>${esc(s.review.headline)}</b></div>` : full && s.description ? `<div class="desc2">${esc(s.description)}</div>` : ''}
     ${bits.length ? `<div class="act">${bits.map(([k, v, m]) => `<span class="lk"${ddA(`sm:${s.sport}:${m}`)}>${esc(k)} <b>${esc(v)}</b></span>`).join('')}${arr(a.laps).length ? `<span class="lpk">${arr(a.laps).length} laps ›</span>` : ''}</div>` : (s.status === 'done' ? '<div class="act"><span class="nd">No activity data synced</span></div>' : '')}
   </article>`;
@@ -843,6 +851,102 @@ function ddPred() {
   return h;
 }
 
+// ---------- heat ----------
+// Weather per session: Garmin fields first (actual.temp_c / avg_temperature / feels_like_c / humidity_pct), else hourly
+// Open-Meteo data at the middle of the session, cached per day in localStorage. Offline or blocked: no chip, no error.
+const LOC = Object.assign({ lat: 32.08, lon: 34.78, name: 'Tel Aviv' }, window.IRONMAN_LOCATION || {});
+const WX = {}, WXK = d => `im_wx:${LOC.lat},${LOC.lon}:${d}`;
+let wxBusy = false, wxFail = false; const wxTried = new Set();
+const isOutdoor = s => !HEAT.indoor.test(s.title || '') && (s.sport === 'run' || s.sport === 'bike' || (s.sport === 'swim' && HEAT.openWater.test(s.title || '')));
+function garminWx(s) {
+  const a = s.actual || {}, t = [a.temp_c, a.avg_temperature, a.temperature, a.temp].find(isNum);
+  if (!isNum(t)) return null;
+  const h = [a.humidity_pct, a.humidity].find(isNum), f = [a.feels_like_c, a.apparent_temp_c].find(isNum);
+  return { t, h: h ?? null, a: f ?? t, src: 'From your Garmin' };
+}
+function wxFor(s) {
+  const g = garminWx(s); if (g) return g;
+  if (!isOutdoor(s)) return null;
+  const w = WX[s.date] || (() => { try { const c = localStorage.getItem(WXK(s.date)); return c ? (WX[s.date] = JSON.parse(c)) : null; } catch { return null; } })();
+  if (!w) return null;
+  const [hh0, mm0] = String(s.start || '12:00').split(':').map(Number), dur = isNum(s.actual?.min) ? s.actual.min : isNum(s.planned_min) ? s.planned_min : 60;
+  const k = Math.max(0, Math.min(23, Math.round(((hh0 || 0) * 60 + (mm0 || 0) + dur / 2) / 60)));
+  return isNum(w.a?.[k]) ? { t: w.t[k], h: w.h[k], a: w.a[k], hour: k, src: `Open-Meteo, ${LOC.name}` } : null;
+}
+// Fetch whatever outdoor session days are missing: one request for the last ~3 months + next week, one for older days.
+async function ensureWx() {
+  if (wxBusy || wxFail || !D) return;
+  const t = today(), lo90 = ymd(addD(pd(t), -90)), hi = ymd(addD(pd(t), 7)), lo = ymd(addD(pd(t), -365));
+  const need = [...new Set(D.sessions.filter(s => s.date >= lo && s.date <= hi && isOutdoor(s) && !garminWx(s) && !wxTried.has(s.date) && !wxFor(s)).map(s => s.date))];
+  if (!need.length) return;
+  need.forEach(d => wxTried.add(d)); wxBusy = true;
+  const base = `latitude=${LOC.lat}&longitude=${LOC.lon}&hourly=temperature_2m,relative_humidity_2m,apparent_temperature&timezone=auto`;
+  const reqs = [];
+  if (need.some(d => d >= lo90)) reqs.push(`https://api.open-meteo.com/v1/forecast?${base}&past_days=92&forecast_days=8`);
+  const old = need.filter(d => d < lo90).sort(); if (old.length) reqs.push(`https://archive-api.open-meteo.com/v1/archive?${base}&start_date=${old[0]}&end_date=${old[old.length - 1]}`);
+  let got = 0;
+  for (const u of reqs) {
+    try {
+      const j = await (await fetch(u)).json(), H = j.hourly; if (!H?.time) continue;
+      const by = {};
+      H.time.forEach((ts, i) => { const d = ts.slice(0, 10); (by[d] ??= { t: [], h: [], a: [] }); by[d].t.push(H.temperature_2m[i]); by[d].h.push(H.relative_humidity_2m[i]); by[d].a.push(H.apparent_temperature[i]); });
+      for (const [d, w] of Object.entries(by)) { if (!w.a.some(isNum)) continue; WX[d] = w; got++; if (d < t && need.includes(d)) try { localStorage.setItem(WXK(d), JSON.stringify(w)); } catch {} }
+    } catch { wxFail = true; }
+  }
+  wxBusy = false;
+  if (got) { wxFail = wxFail || need.every(d => !WX[d]); render(); } else wxFail = true;
+}
+// My usual HR / pace for that sport on cooler days (last 90 days, easy sessions).
+const usual = (s, k) => median(D.sessions.filter(o => o !== s && o.sport === s.sport && o.status === 'done' && !isQ(o) && o.actual && okAct(o.actual, 15) && o.date >= ymd(addD(pd(s.date), -90)) && o.date <= s.date && !((wxFor(o)?.a ?? 0) >= HEAT.hot)).map(o => k === 'hr' ? o.actual.avg_hr : paceOf(o)));
+// "Hot day" line: only when it was hot and HR was up (or pace down) against my usual for that sport.
+function heatNote(s, w) {
+  if (!w || w.a < HEAT.hot || s.status !== 'done' || !s.actual) return '';
+  const hr = s.actual.avg_hr, uh = usual(s, 'hr');
+  if (isNum(hr) && isNum(uh) && hr >= uh + HEAT.hrUp) return 'Hot day — higher HR is expected.';
+  const p = paceOf(s), up = usual(s, 'pace');
+  if (isNum(p) && isNum(up) && (s.sport === 'bike' ? p <= up * (1 - HEAT.paceDown) : p >= up * (1 + HEAT.paceDown))) return 'Hot day — slower pace is expected.';
+  return '';
+}
+const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>';
+const THERMO = '<path d="M10 13.5V5a2 2 0 1 1 4 0v8.5a4 4 0 1 1-4 0z"/>';
+function wxChip(s) {
+  const w = wxFor(s); if (!w) return '';
+  const hot = w.a >= HEAT.hot, v = Math.round(w.a);
+  return `<span class="wx${hot ? ' hot' : ''}" role="img" aria-label="${s.status === 'done' ? 'Felt like' : 'Forecast feels like'} ${v} degrees${hot ? ', hot' : ''}">${ico(hot ? SUN : THERMO, hot ? 'var(--st-tired)' : 'var(--mute)', 16)}${v}°</span>`;
+}
+function wxBlock(s) {
+  const w = wxFor(s); if (!w) return '';
+  const n = heatNote(s, w);
+  return h3('Weather') + sts([st('Temperature', `${Math.round(w.t)}°C`), st('Feels like', `${Math.round(w.a)}°C`, null, w.a >= HEAT.hot ? `<span style="color:var(--st-tired)">Hot</span>` : ''), st('Humidity', isNum(w.h) ? `${Math.round(w.h)}%` : null)])
+    + `<p class="sub">${n ? `${esc(n)} Heat raises heart rate for the same effort. ` : ''}${esc(w.src)}${isNum(w.hour) ? `, around ${String(w.hour).padStart(2, '0')}:00` : ''}.</p>`;
+}
+// Trends drill-down: easy-run HR against feels-like temperature, with a fitted line.
+function heatPts() {
+  return D.sessions.filter(s => s.sport === 'run' && s.status === 'done' && !isQ(s) && s.actual && okAct(s.actual, 15)).map(s => { const w = wxFor(s); return w ? { x: w.a, y: s.actual.avg_hr, s } : null; }).filter(Boolean);
+}
+function fitLine(p) { const n = p.length; if (n < 2) return null; const mx = avg(p.map(q => q.x)), my = avg(p.map(q => q.y)); let a = 0, b = 0; for (const q of p) { a += (q.x - mx) * (q.y - my); b += (q.x - mx) ** 2; } return b ? { k: a / b, c: my - a / b * mx } : null; }
+function heatSvg(W, H, p, f) {
+  const L = 34, R = 10, T = 10, B = 24, iw = W - L - R, ih = H - T - B;
+  const xs = p.map(q => q.x).concat(HEAT.hot), ys = p.map(q => q.y);
+  const x0 = Math.floor(Math.min(...xs) / 5) * 5, x1 = Math.ceil(Math.max(...xs) / 5) * 5, y0 = Math.min(...ys) - 4, y1 = Math.max(...ys) + 4;
+  const X = v => L + (v - x0) / (x1 - x0 || 1) * iw, Y = v => T + ih - (v - y0) / (y1 - y0 || 1) * ih;
+  let g = niceTicks(y0, y1, 3).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--mute)" font-size="12" text-anchor="end">${v}</text>`).join('');
+  for (let v = x0; v <= x1; v += 5) g += `<text x="${X(v)}" y="${H - 6}" fill="var(--mute)" font-size="12" text-anchor="middle">${v}°</text>`;
+  g += `<line x1="${X(HEAT.hot)}" x2="${X(HEAT.hot)}" y1="${T}" y2="${T + ih}" stroke="var(--st-tired)" stroke-dasharray="3 4"/><text x="${X(HEAT.hot) + 4}" y="${T + 10}" fill="var(--st-tired)" font-size="12">Hot</text>`;
+  if (f) g += `<line x1="${X(x0)}" x2="${X(x1)}" y1="${Y(f.c + f.k * x0)}" y2="${Y(f.c + f.k * x1)}" stroke="var(--run)" stroke-width="2" opacity=".8"/>`;
+  g += p.map(q => `<circle cx="${X(q.x)}" cy="${Y(q.y)}" r="4" fill="${q.x >= HEAT.hot ? 'var(--st-tired)' : 'var(--run)'}" opacity=".85"/>`).join('');
+  return g;
+}
+function ddHeat() {
+  const p = heatPts(), f = p.length >= 6 ? fitLine(p) : null;
+  const take = !f ? `Not enough easy runs with weather yet (${p.length} of 6).` : Math.abs(f.k) < .3 ? 'Heat has barely changed your easy-run heart rate.' : `Your easy-run heart rate rises about ${r1(Math.abs(f.k))} bpm for each degree hotter.`;
+  let h = ddH('Heat', 'Easy runs: heart rate vs feels-like temperature') + `<p class="fmt" style="margin:4px 0 8px">${esc(take)}</p>`;
+  if (p.length >= 2) { ddCharts.push(['ddcHeat', (W, H) => heatSvg(W, H, p, f)]); h += `<div class="fig" id="ddcHeat" style="height:220px"><svg role="img" aria-label="${esc(take)}"></svg></div>`; }
+  h += `<p class="sub">Each dot is one easy run. Amber = hot (feels like ${HEAT.hot}°C or more). On hot days, slow down to keep the same heart rate, and drink more.</p>`
+    + h3('Based on') + `<p class="sub">Temperature from your Garmin when it has it, otherwise from Open-Meteo for ${esc(LOC.name)} at the time of the run.</p>`;
+  return h;
+}
+
 // ---------- performance (the Trends tab) ----------
 // Analyses Garmin does not give: efficiency trends, distance vs race distance, plan adherence, easy-HR discipline.
 // Everything comes from the session data the coach already sends. Recovery charts sit in a fold at the bottom.
@@ -979,7 +1083,7 @@ function scrTrends() {
   ${adherenceCard(from, t)}
   ${chartBox('cAdh', 'Planned time done each week', ad.length ? `${Math.round(ad[ad.length - 1])}% <span class="sub">this week so far</span>` : null, lgd('var(--done)', '80%+') + lgd('var(--yellow)', '50–79%') + lgd('var(--red)', 'under 50%'), null)}
   ${note('Minutes done against minutes planned up to today. Weeks before the plan have no plan, so no bar.')}
-  ${multiBox('Easy sessions: average heart rate', disc ? `<span style="font-size:15px">${esc(disc)} <span class="sub">under cap</span></span>` : '', [['run', 'Easy runs'], ['bike', 'Easy rides']].map(([sp, l]) => ({ id: 'cEasy_' + sp, label: `<span class="dot" style="background:${sc(sp)}"></span>${l}` })), lgd('var(--green)', 'Under the cap') + lgd('var(--red)', 'Over the cap'), null)}
+  ${multiBox('Easy sessions: average heart rate', disc ? `<span style="font-size:15px">${esc(disc)} <span class="sub">under cap</span></span>` : '', [['run', 'Easy runs'], ['bike', 'Easy rides']].map(([sp, l]) => ({ id: 'cEasy_' + sp, label: `<span class="dot" style="background:${sc(sp)}"></span>${l}` })), lgd('var(--green)', 'Under the cap') + lgd('var(--red)', 'Over the cap'), 'heat')}
   ${note('Each dot is one easy session. The green zone is below the coach\'s heart-rate cap, where easy sessions should stay. The count above is since the plan started (or for this range).')}
   <h2>Volume</h2>
   ${chartBox('cVol', 'Weekly volume by sport', lastW != null ? hh(lastW) + ' <span class="sub">this week</span>' : null, SPORTS.map(s => lgi(sc(s), SPORT_NAME[s])).join('') + '<span>White tick = target hours</span>', 'vol')}
@@ -1160,7 +1264,7 @@ function ddDraw(keep) {
 }
 function ddBody(key) {
   const i = key.indexOf(':'), t = i < 0 ? key : key.slice(0, i), a = i < 0 ? '' : key.slice(i + 1);
-  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred }[t];
+  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat }[t];
   return F ? F(a) : '<div class="empty">Nothing to show.</div>';
 }
 const ddc = (fn, h = 180) => { const id = 'ddc' + ddCharts.length; ddCharts.push([id, fn]); return `<div class="fig" id="${id}" style="height:${h}px"><svg></svg></div>`; };
@@ -1236,6 +1340,7 @@ function ddSes(id) {
     + (isNum(s.planned_min) || isNum(a.min) ? sts([st('Planned', hm(s.planned_min)), st('Done', hm(a.min), null, pl != null ? `<span class="${pl >= 90 ? 'up' : 'eq'}">${pl}% of plan</span>` : '')]) : '')
     + (keys.length ? h3('Activity · tap for history') + sts(keys.map(k => st(smLbl(sp, k), smFmt(sp, k, smVal(s, k)), 'sm:' + sp + ':' + k))) : (s.status === 'done' ? '<div class="nd">No activity data synced.</div>' : ''))
     + lapsBlock(s)
+    + wxBlock(s)
     + (s.status === 'done' && !s.workout && s.description ? (s.review ? `<details class="dfull"><summary>Coach's notes</summary><div class="desc ddesc">${esc(s.description)}</div></details>` : h3("Coach's notes") + `<div class="desc ddesc">${esc(s.description)}</div>`) : '')
     + ((s.status !== 'done' || s.workout) && (s.description || s.workout) ? h3(s.status === 'done' ? 'What was planned' : 'Workout') + `<div class="ddwo">${wkView(s)}</div>` + (s.description && (s.workout || wkOf(s).steps.length || wkOf(s).tg.length) ? `<details class="dfull"><summary>Coach's full text</summary><div class="desc ddesc">${esc(s.description)}</div></details>` : '') : '')
     + (prev.length && cmp.length ? h3(prev.length === 1 ? `Compared with your previous ${esc((SPORT_NAME[sp] || sp).toLowerCase())} session` : `Compared with your last ${prev.length} ${esc((SPORT_NAME[sp] || sp).toLowerCase())} sessions`) + sts(cmp.map(([k, pv]) => st(smLbl(sp, k) + ' avg', smFmt(sp, k, pv), null, dlt(smVal(s, k), pv, v => smFmt(sp, k, v) ?? '', higherBetter(sp, k)) ? dlt(smVal(s, k), pv, v => smFmt(sp, k, v) ?? '', higherBetter(sp, k)) + ' this one' : ''))) : '')
@@ -1506,6 +1611,7 @@ function render() {
   $('#app').innerHTML = (NOTE ? `<div class="banner">${esc(NOTE)}</div>` : '') + html;
   if (r === 'log' && keep.open.length) { document.querySelectorAll('details').forEach((d, i) => d.open = !!keep.open[i]); if ($('#imp') && keep.v) $('#imp').value = keep.v; if ($('#impMsg') && keep.msg) { $('#impMsg').textContent = keep.msg; $('#impMsg').className = keep.mc; } }
   mount(charts, ROs, $('#app'));
+  ensureWx();
   if (DDS.length) ddDraw(true); // new data: refresh the open detail in place
 }
 let pendingWeek = null;
@@ -1649,7 +1755,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612091002';
+const APP_V = '202612091005';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

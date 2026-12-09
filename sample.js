@@ -67,6 +67,13 @@ window.makeSample = function () {
           const min = Math.round(pm * (.9 + r() * .18));
           const km = sport === 'run' ? +(min / 5.9).toFixed(1) : sport === 'bike' ? +(min * .47).toFixed(1) : sport === 'swim' ? +(min / 28).toFixed(2) : null;
           s.actual = { min, km, avg_hr: sport === 'mobility' ? null : Math.round(118 + r() * 30), load: Math.round(min * (sport === 'bike' || sport === 'run' ? 1.1 : .6) * (.8 + r() * .5)), avg_power: sport === 'bike' ? Math.round(150 + r() * 40) : null };
+          // Garmin-style temperature on outdoor sessions, a few hot days with the HR rise heat brings (deterministic, no r()).
+          if (sport === 'run' || sport === 'bike') {
+            const di = Math.round((add(start, (w - 1) * 7 + d) - start) / 864e5), tc = Math.round(19 + 5 * Math.sin(di * .9) + (di % 4 === 1 ? 9 : 0)), hu = 50 + (di * 7) % 35;
+            const fl = tc + (tc >= 24 ? Math.round((hu - 40) / 8) : 0);
+            Object.assign(s.actual, { temp_c: tc, humidity_pct: hu, feels_like_c: fl });
+            if (fl >= 27 && s.actual.avg_hr) s.actual.avg_hr += Math.round((fl - 22) * 1.3);
+          }
         }
       }
       sessions.push(s);
