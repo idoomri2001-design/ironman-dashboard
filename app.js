@@ -947,6 +947,43 @@ function ddHeat() {
   return h;
 }
 
+// ---------- sleep vs easy heart rate ----------
+// Each easy session's HR is compared with my usual HR for that sport (median, last 120 days), so runs and rides can be pooled.
+// The night before = sleep_hours of that day's Garmin entry. Hot sessions are left out so heat does not blur the answer.
+const SLEEP = { short: 7, minEach: 3, days: 120, flat: 2 };
+function sleepModel() {
+  const t = today(), from = ymd(addD(pd(t), -SLEEP.days)), byDate = {};
+  for (const x of D.daily) if (isNum(x.sleep_hours)) byDate[x.date] = x.sleep_hours;
+  const easy = D.sessions.filter(s => (s.sport === 'run' || s.sport === 'bike') && s.status === 'done' && s.date >= from && s.date <= t && !isQ(s) && s.actual && okAct(s.actual, 15) && !((wxFor(s)?.a ?? 0) >= HEAT.hot));
+  const med = {}; for (const sp of ['run', 'bike']) med[sp] = median(easy.filter(s => s.sport === sp).map(s => s.actual.avg_hr));
+  const pts = easy.filter(s => isNum(byDate[s.date]) && isNum(med[s.sport])).map(s => ({ s, sl: byDate[s.date], d: s.actual.avg_hr - med[s.sport] }));
+  const lo = pts.filter(p => p.sl < SLEEP.short), hi = pts.filter(p => p.sl >= SLEEP.short);
+  const ok = lo.length >= SLEEP.minEach && hi.length >= SLEEP.minEach;
+  return { lo, hi, ok, diff: ok ? avg(lo.map(p => p.d)) - avg(hi.map(p => p.d)) : null };
+}
+function sleepVerdict(m) {
+  if (!m.ok) return null;
+  const d = Math.round(m.diff);
+  return Math.abs(m.diff) < SLEEP.flat ? 'Short nights have not changed your easy heart rate.'
+    : `After nights under ${SLEEP.short} hours, your easy heart rate is ${Math.abs(d)} bpm ${d > 0 ? 'higher' : 'lower'}.`;
+}
+function sleepCard() {
+  const m = sleepModel(), v = sleepVerdict(m);
+  const need = `Needs ${SLEEP.minEach} easy sessions after short nights and ${SLEEP.minEach} after good ones. So far: ${m.lo.length} and ${m.hi.length}.`;
+  return `<section class="card pr"${ddA('sleep')} aria-label="${esc(`Sleep and easy heart rate. ${v || 'Not enough data yet.'} Tap for details.`)}">
+    <div class="prk">Sleep and easy heart rate</div>${v ? `<p class="fmt">${esc(v)}</p>` : `<p class="fmt">Not enough data yet.</p><p class="sub" style="margin:2px 0 0">${esc(need)}</p>`}</section>`;
+}
+function ddSleep() {
+  const m = sleepModel(), v = sleepVerdict(m), sg = x => x == null ? null : (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(Math.round(x));
+  let h = ddH('Sleep and easy heart rate', `Easy runs and rides, last ${SLEEP.days} days`) + `<p class="fmt" style="margin:4px 0 8px">${esc(v || 'Not enough data yet.')}</p>`;
+  h += `<div class="wrapst">${sts([
+    st(`Under ${SLEEP.short} h`, m.lo.length ? `${sg(avg(m.lo.map(p => p.d)))} bpm` : null, null, `${m.lo.length} sessions`),
+    st(`${SLEEP.short} h or more`, m.hi.length ? `${sg(avg(m.hi.map(p => p.d)))} bpm` : null, null, `${m.hi.length} sessions`)])}</div>`;
+  h += h3('How to read it') + `<p class="sub">Each number is how far your heart rate was from your usual easy heart rate for that sport. A higher heart rate at the same easy effort means the body is still recovering. After a short night, keep the session easy, or swap it for rest.</p>`
+    + h3('Based on') + `<p class="sub">Sleep from your Garmin for the night before. Hot sessions (feels like ${HEAT.hot}°C or more) are left out.</p>`;
+  return h;
+}
+
 // ---------- performance (the Trends tab) ----------
 // Analyses Garmin does not give: efficiency trends, distance vs race distance, plan adherence, easy-HR discipline.
 // Everything comes from the session data the coach already sends. Recovery charts sit in a fold at the bottom.
@@ -1067,6 +1104,7 @@ function scrTrends() {
   return `<h1>Progress</h1><p class="h1s">How your fitness is moving</p>
   <div class="seg" role="group" aria-label="Range">${['4w', '12w', '1y', 'all'].map(r => `<button data-range="${r}" aria-pressed="${range === r}">${r === 'all' ? 'All' : r}</button>`).join('')}</div>
   ${formTrendsCard(from, t)}
+  ${sleepCard()}
   <h2>Ironman distance</h2>
   ${predCard()}
   ${raceCard()}
@@ -1264,7 +1302,7 @@ function ddDraw(keep) {
 }
 function ddBody(key) {
   const i = key.indexOf(':'), t = i < 0 ? key : key.slice(0, i), a = i < 0 ? '' : key.slice(i + 1);
-  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat }[t];
+  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat, sleep: ddSleep }[t];
   return F ? F(a) : '<div class="empty">Nothing to show.</div>';
 }
 const ddc = (fn, h = 180) => { const id = 'ddc' + ddCharts.length; ddCharts.push([id, fn]); return `<div class="fig" id="${id}" style="height:${h}px"><svg></svg></div>`; };
@@ -1755,7 +1793,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612091014';
+const APP_V = '202612091125';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
