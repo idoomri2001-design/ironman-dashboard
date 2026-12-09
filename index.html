@@ -22,6 +22,7 @@
 :root{color-scheme:dark;--bg:#000;--panel:#1c1c1e;--panel2:#2c2c2e;--line:#38383a;--ink:#f5f5f7;--mute:#98989f;--faint:#636366;
 --swim:#64d2ff;--bike:#ff9f0a;--run:#ff375f;--strength:#bf5af2;--rings:#da8fff;--mobility:#66d4cf;
 --done:#30d158;--planned:#ffd60a;--skipped:#8e8e93;--moved:#0a84ff;--green:#30d158;--yellow:#ffd60a;--red:#ff453a;--accent:#f5f5f7;--tint:#30d158;
+--st-fresh:#30d158;--st-build:#409cff;--st-steady:#f5f5f7;--st-tired:#ffb340;--st-over:#ff6961;
 --f:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',system-ui,sans-serif;--c:ui-rounded,'SF Pro Rounded',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;--h:-apple-system,BlinkMacSystemFont,'SF Pro Display','Helvetica Neue',system-ui,sans-serif}
 :root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -362,6 +363,17 @@ nav.tabs a[aria-current=page] svg{stroke:var(--tint)}
 .micd{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.micr .micd i{height:18px;border-radius:5px}
 .micl{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mica{font:600 15px var(--c);text-align:right}
 .mic .lg{margin-top:8px}.nsub2{color:var(--mute);font-size:15px;line-height:1.45}
+/* ---------- form / race / heat ---------- */
+.ico{flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:middle}
+.fm{display:grid;gap:4px;margin-top:12px}
+.fmh{display:flex;align-items:center;gap:9px}
+.fmh b{font:700 1.375rem/1.2 var(--h);letter-spacing:-.015em}
+.fmk{margin-inline-start:auto;font-size:.875rem;color:var(--mute)}
+.fmt{margin:0;font-size:1.0625rem;line-height:1.4;color:var(--ink)}
+.fmw,.fmr{display:flex;align-items:center;gap:8px;margin:4px 0 0;font-size:.9375rem;color:var(--ink)}
+.fmc{height:190px;margin-top:10px}
+.wrapst .st .d{white-space:normal;font-size:.875rem;line-height:1.35;color:var(--mute);overflow:visible}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
@@ -375,8 +387,8 @@ nav.tabs a[aria-current=page] svg{stroke:var(--tint)}
 <a href="#food"><svg viewBox="0 0 24 24"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 8h3"/></svg>Nutrition</a>
 <a href="#plan"><svg viewBox="0 0 24 24"><path d="M4 20V10M9 20V6M14 20v-8M19 20V4"/></svg>Plan</a>
 </div></nav>
-<script src="config.js?v=202612082234"></script>
-<script src="sample.js?v=202612082234"></script>
-<script src="app.js?v=202612082234"></script>
+<script src="config.js?v=202612091001"></script>
+<script src="sample.js?v=202612091001"></script>
+<script src="app.js?v=202612091001"></script>
 </body>
 </html>

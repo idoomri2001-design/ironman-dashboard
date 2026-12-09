@@ -107,7 +107,7 @@ window.makeSample = function () {
 
   return {
     updated: new Date().toISOString(),
-    plan: { name: 'Road to Ironman', start_date: '2026-11-22', horizon_end: '2027-11-20', race: null },
+    plan: { name: 'Road to Ironman', start_date: '2026-11-22', horizon_end: '2027-11-20', race: { name: 'Ironman', date: '2027-11-14' } },
     current: { week: curWeek, week_start: weeks[curWeek - 1].start, phase: weeks[curWeek - 1].phase, recovery_week: weeks[curWeek - 1].recovery_week },
     phases, weeks, sessions, daily,
     zones: {

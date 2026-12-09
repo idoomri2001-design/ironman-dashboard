@@ -26,6 +26,18 @@ const arr = v => Array.isArray(v) ? v : [];
 const slotSport = k => /swim/i.test(k) ? 'swim' : /ride|bike/i.test(k) ? 'bike' : /run/i.test(k) ? 'run' : /strength/i.test(k) ? 'strength' : /ring/i.test(k) ? 'rings' : /mobil/i.test(k) ? 'mobility' : null;
 const slotName = k => String(k).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 
+// ---------- models (tune here) ----------
+// Form: fitness and fatigue are exponentially weighted averages of daily training load.
+const FORM = {
+  fitDays: 42,          // Fitness = 42-day weighted average of daily load
+  fatDays: 7,           // Fatigue = 7-day weighted average of daily load
+  over: -30, build: -10, fresh: 5, // Form < -30 overreaching · -30…-10 building · -10…+5 steady · > +5 fresh
+  rampWarn: 7,          // Fitness rising more than this per week = ramping too fast
+  minDays: 14,          // fewer days of training than this: no verdict yet
+  raceLineDays: 112,    // show the race-day line on the main screens only in the last 16 weeks
+  loadPerMin: { run: 1.2, bike: 0.9, swim: 0.6, strength: 0.6, rings: 0.6, mobility: 0.2 }, // when my own history has too few sessions with load
+};
+
 // ---------- state ----------
 let D = null, SRC = 'loading', NOTE = '', DB = null, META = null, SES = {}, DAY = {}, HIST = [], UPD = [];
 const API = window.IRONMAN_API || ''; // set in config.js on the standalone site; empty inside Claude
@@ -399,6 +411,7 @@ function scrToday() {
       ${mx('Battery', isNum(m.body_battery_charged) ? '+' + esc(m.body_battery_charged) : null, 'charged', 'm:body_battery_charged')}
     </div>
   </section>
+  ${formCard()}
   <h2>${sess.length > 1 ? 'Today’s training' : 'Today’s workout'}</h2>
   ${sess.length ? sess.map(s => sesCard(s)).join('') : '<div class="empty">Rest day. Recover well.</div>'}
   ${next ? `<h2>Up next <span class="h2s">${esc(dayWord(next.date))}</span></h2><div class="nx">${sesCard(next, 'compact')}</div>` : ''}
@@ -582,6 +595,179 @@ const rollAvg = (vals, k = 4) => { const buf = []; return vals.map(v => { if (!i
 const lgd = (c, t) => `<span><i style="width:9px;height:9px;border-radius:50%;background:${c}"></i>${t}</span>`;
 const lgi = (c, t, dash) => `<span><i style="background:${dash ? `repeating-linear-gradient(90deg,${c} 0 4px,transparent 4px 7px)` : c}"></i>${t}</span>`;
 
+// ---------- form (fitness / fatigue) ----------
+// Daily load from done sessions (Garmin load, or estimated from time × effort), smoothed into Fitness (42 d) and Fatigue (7 d).
+// Form = yesterday's Fitness − yesterday's Fatigue. Everything is computed here from D.sessions; nothing new is stored.
+const FSTATE = {
+  over: { w: 'Overreaching', c: 'var(--st-over)', tip: 'Rest or go very easy today.', ico: '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17.5v.5"/>' },
+  build: { w: 'Building', c: 'var(--st-build)', tip: 'Keep easy days truly easy.', ico: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>' },
+  steady: { w: 'Steady', c: 'var(--st-steady)', tip: 'Good day for a hard session.', ico: '<path d="M4 9h16M4 15h16"/>' },
+  fresh: { w: 'Fresh', c: 'var(--st-fresh)', tip: 'Fresh legs. Go hard or race.', ico: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>' },
+};
+const ico = (p, c, s = 22) => `<svg class="ico" viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true" style="color:${c}">${p}</svg>`;
+const WARN_ICO = '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17.5v.5"/>';
+const formState = v => !isNum(v) ? null : v < FORM.over ? 'over' : v < FORM.build ? 'build' : v <= FORM.fresh ? 'steady' : 'fresh';
+const sgn1 = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(Math.round(v));
+const raceDate = () => { const r = D.plan?.race; const d = typeof r === 'string' ? r : r?.date; return pd(d) ? d.slice(0, 10) : null; };
+// Load per minute for each sport, learned from my own sessions that have both load and time (last 120 days).
+function loadRates() {
+  const from = ymd(addD(pd(today()), -120)), out = {}, hr = {};
+  for (const sp of SPORTS) {
+    const ss = D.sessions.filter(s => s.sport === sp && s.status === 'done' && s.date >= from && isNum(s.actual?.load) && isNum(s.actual?.min) && s.actual.min > 0);
+    const m = ss.reduce((a, s) => a + s.actual.min, 0), l = ss.reduce((a, s) => a + s.actual.load, 0);
+    out[sp] = ss.length >= 3 && m ? { v: l / m, n: ss.length, own: true } : { v: FORM.loadPerMin[sp] ?? .8, n: ss.length, own: false };
+    const h = D.sessions.filter(s => s.sport === sp && s.status === 'done' && s.date >= from && isNum(s.actual?.avg_hr)).map(s => s.actual.avg_hr).sort((a, b) => a - b);
+    hr[sp] = h.length >= 3 ? h[Math.floor(h.length / 2)] : null;
+  }
+  return { lpm: out, medHr: hr };
+}
+// One session's load: Garmin's if present, else time × my load-per-minute × effort (RPE, else HR vs my usual HR).
+function sesLoad(s, R) {
+  const a = s.actual; if (!a) return null;
+  if (isNum(a.load)) return { v: a.load, est: false };
+  if (!isNum(a.min) || a.min <= 0) return null;
+  const r = R.lpm[s.sport]?.v ?? .8, rpe = isNum(a.rpe) ? a.rpe : isNum(s.rpe) ? s.rpe : null, mh = R.medHr[s.sport];
+  const f = isNum(rpe) ? Math.max(.3, Math.min(2, rpe / 5)) : isNum(a.avg_hr) && mh ? Math.max(.6, Math.min(1.6, (a.avg_hr / mh) ** 2)) : 1;
+  return { v: a.min * r * f, est: true };
+}
+let FM = null, FM_KEY = null;
+function formModel() {
+  const t = today(); if (FM && FM_KEY === D && FM.t === t) return FM;
+  const R = loadRates(), done = D.sessions.filter(s => s.status === 'done' && s.date <= t);
+  const byDay = {}, estDay = {}; let nEst = 0;
+  for (const s of done) { const L = sesLoad(s, R); if (!L) continue; byDay[s.date] = (byDay[s.date] || 0) + L.v; if (L.est) { estDay[s.date] = 1; nEst++; } }
+  const first = Object.keys(byDay).sort()[0];
+  const m = { t, R, nEst, first, days: [], load: [], est: [], fit: [], fat: [], form: [] };
+  if (!first) return (FM = m, FM_KEY = D, m);
+  const kF = 1 - Math.exp(-1 / FORM.fitDays), kA = 1 - Math.exp(-1 / FORM.fatDays);
+  // Start both averages at the first two weeks' mean daily load, so the start of the data doesn't read as a big jump in load.
+  let seed = 0; for (let i = 0; i < 14; i++) seed += byDay[ymd(addD(pd(first), i))] || 0;
+  let c = seed / 14, a = seed / 14;
+  for (let d = pd(first); ymd(d) <= t; d = addD(d, 1)) {
+    const k = ymd(d), L = byDay[k] || 0;
+    m.days.push(k); m.load.push(L); m.est.push(!!estDay[k]); m.form.push(c - a); // form uses yesterday's values
+    c += (L - c) * kF; a += (L - a) * kA; m.fit.push(c); m.fat.push(a);
+  }
+  const n = m.days.length, y = n - 2; // y = yesterday
+  m.span = n;
+  m.now = { fit: y >= 0 ? m.fit[y] : 0, fat: y >= 0 ? m.fat[y] : 0, form: m.form[n - 1] };
+  m.ramp = y >= 7 ? m.fit[y] - m.fit[y - 7] : null;
+  m.state = n >= FORM.minDays ? formState(m.now.form) : null;
+  m.proj = projectForm(m, R);
+  FM = m; FM_KEY = D; return m;
+}
+// Forward to race day: planned sessions where the coach has them, else the week's slot minutes spread over 7 days.
+function projectForm(m, R) {
+  const rd = raceDate(), t = today(); if (!rd || rd <= t || !m.days.length) return null;
+  const kF = 1 - Math.exp(-1 / FORM.fitDays), kA = 1 - Math.exp(-1 / FORM.fatDays);
+  let c = m.fit[m.fit.length - 1], a = m.fat[m.fat.length - 1];
+  const planned = {}; for (const s of D.sessions) if (s.status === 'planned' && s.date > t && s.date <= rd && isNum(s.planned_min)) planned[s.date] = (planned[s.date] || 0) + s.planned_min * (R.lpm[s.sport]?.v ?? .8);
+  const hasSes = w => D.sessions.some(s => s.date >= w.start && s.date <= w.end && s.date > t);
+  const out = { days: [], fit: [], fat: [], form: [], fromWeeks: 0 };
+  for (let d = addD(pd(t), 1); ymd(d) <= rd; d = addD(d, 1)) {
+    const k = ymd(d); let L = planned[k] || 0;
+    if (!planned[k]) { const w = D.weeks.find(x => x.start <= k && k <= x.end); if (w && !hasSes(w)) { const sm = w.slot_minutes && typeof w.slot_minutes === 'object' ? w.slot_minutes : null;
+      L = sm ? Object.entries(sm).reduce((x, [kk, mm]) => x + (isNum(mm) ? mm * (R.lpm[slotSport(kk)]?.v ?? .8) : 0), 0) / 7 : isNum(w.target_hours) ? w.target_hours * 60 * .8 / 7 : 0; if (L) out.fromWeeks++; } }
+    out.days.push(k); out.form.push(c - a); c += (L - c) * kF; a += (L - a) * kA; out.fit.push(c); out.fat.push(a);
+  }
+  out.race = out.form[out.form.length - 1]; out.state = formState(out.race); out.date = rd;
+  out.days2 = Math.round((pd(rd) - pd(t)) / 864e5);
+  return out;
+}
+const raceLine = p => !p ? '' : p.state === 'fresh' ? 'On track to be fresh on race day.' : p.state === 'steady' ? 'Race day looks steady. Taper a little more?' : 'Plan more taper before race day.';
+// The verdict block, shared by Today and Progress.
+function formVerdict(m, big) {
+  if (!m.state) return `<div class="fmh"><b>Form</b></div><p class="fmt">Needs two weeks of training to read.</p>`;
+  const S = FSTATE[m.state], warn = isNum(m.ramp) && m.ramp > FORM.rampWarn;
+  const showRace = m.proj && m.proj.days2 <= FORM.raceLineDays;
+  return `<div class="fmh">${ico(S.ico, S.c, big ? 28 : 24)}<b style="color:${S.c}">${S.w}</b><span class="fmk">Form</span></div>
+    <p class="fmt">${S.tip}</p>
+    ${warn ? `<p class="fmw">${ico(WARN_ICO, 'var(--st-tired)', 18)}<span>Load rising fast. Plan an easy day.</span></p>` : ''}
+    ${showRace ? `<p class="fmr">${ico(FSTATE[m.proj.state].ico, FSTATE[m.proj.state].c, 18)}<span>${raceLine(m.proj)}</span></p>` : ''}`;
+}
+const formAria = m => !m.state ? 'Form: not enough training yet to read.' : `Form: ${FSTATE[m.state].w}. ${FSTATE[m.state].tip}${isNum(m.ramp) && m.ramp > FORM.rampWarn ? ' Load rising fast.' : ''} Tap for details.`;
+function formCard() {
+  const m = formModel(); if (!m.days.length) return '';
+  return `<section class="card fm"${ddA('fit')} aria-label="${esc(formAria(m))}">${formVerdict(m)}</section>`;
+}
+let FCID = 0;
+// Smooth line through points (Catmull-Rom as cubic Béziers).
+function smoothPath(p) {
+  if (!p.length) return ''; const f = v => v.toFixed(1);
+  let d = `M${f(p[0][0])},${f(p[0][1])}`;
+  for (let i = 0; i < p.length - 1; i++) { const a = p[i - 1] || p[i], b = p[i], c = p[i + 1], e = p[i + 2] || c;
+    d += `C${f(b[0] + (c[0] - a[0]) / 6)},${f(b[1] + (c[1] - a[1]) / 6)} ${f(c[0] - (e[0] - b[0]) / 6)},${f(c[1] - (e[1] - b[1]) / 6)} ${f(c[0])},${f(c[1])}`; }
+  return d;
+}
+// Fitness and Fatigue lines, Form shaded around zero (green above, blue below). Direct labels at the right end.
+// fut (optional): index from which the lines are a projection (drawn dashed).
+function formSvg(W, H, xs, fit, fat, form, fut) {
+  const L = 6, R = 78, T = 12, B = 22, iw = W - L - R, ih = H - T - B, n = xs.length;
+  const all = [...fit, ...fat, ...form, 0].filter(isNum); if (n < 2 || all.length < 3) return `<text x="${W / 2}" y="${H / 2}" fill="var(--mute)" text-anchor="middle" font-size="14">Not enough data in this range</text>`;
+  const lo = Math.min(...all) - 4, hi = Math.max(...all) + 4;
+  const X = i => L + i / (n - 1) * iw, Y = v => T + ih - (v - lo) / (hi - lo) * ih, y0 = Y(0);
+  const pts = v => v.map((x, i) => isNum(x) ? [X(i), Y(x)] : null).filter(Boolean);
+  const cut = isNum(fut) ? fut : n;
+  const seg = (v, a, b) => smoothPath(pts(v.map((x, i) => i >= a && i <= b ? x : null)));
+  const id = 'fc' + (++FCID);
+  const fp = pts(form); const area = fp.length ? `${smoothPath(fp)}L${fp[fp.length - 1][0].toFixed(1)},${y0}L${fp[0][0].toFixed(1)},${y0}Z` : '';
+  let g = `<defs><clipPath id="${id}a"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath><clipPath id="${id}b"><rect x="0" y="${y0}" width="${W}" height="${H}"/></clipPath></defs>`;
+  g += `<path d="${area}" fill="var(--st-fresh)" opacity=".22" clip-path="url(#${id}a)"/><path d="${area}" fill="var(--st-build)" opacity=".22" clip-path="url(#${id}b)"/>`;
+  g += `<line x1="${L}" x2="${L + iw}" y1="${y0}" y2="${y0}" stroke="var(--line)"/>`;
+  for (const [v, col, w] of [[fat, 'var(--st-tired)', 2], [fit, 'var(--st-build)', 2.5]]) {
+    g += `<path d="${seg(v, 0, cut - 1)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`;
+    if (cut < n) g += `<path d="${seg(v, cut - 1, n - 1)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-dasharray="3 5" stroke-linecap="round" opacity=".85"/>`;
+  }
+  if (cut < n) g += `<line x1="${X(cut - 1)}" x2="${X(cut - 1)}" y1="${T}" y2="${T + ih}" stroke="var(--mute)" stroke-dasharray="2 4"/><text x="${X(cut - 1) + 4}" y="${T + 2}" fill="var(--mute)" font-size="12">Plan →</text>`;
+  // direct labels, nudged apart so they never overlap
+  const lab = [['Fitness', fit, 'var(--st-build)'], ['Fatigue', fat, 'var(--st-tired)'], ['Form', form, 'var(--ink)']].map(([t, v, c]) => { let k = v.length - 1; while (k >= 0 && !isNum(v[k])) k--; return k < 0 ? null : { t: `${t} ${t === 'Form' ? sgn1(v[k]) : Math.round(v[k])}`, y: Y(v[k]), c }; }).filter(Boolean).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < lab.length; i++) if (lab[i].y - lab[i - 1].y < 16) lab[i].y = lab[i - 1].y + 16;
+  const over = lab.length ? lab[lab.length - 1].y - (T + ih) : 0; if (over > 0) lab.forEach(l => l.y -= over);
+  g += lab.map(l => `<text x="${L + iw + 8}" y="${l.y + 4}" fill="${l.c}" font-size="13" font-weight="600">${esc(l.t)}</text>`).join('');
+  for (const i of [0, Math.round((n - 1) / 2), n - 1]) g += `<text x="${X(i)}" y="${H - 4}" fill="var(--mute)" font-size="12" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${esc(fd(xs[i], { day: 'numeric', month: 'short' }))}</text>`;
+  HIT = { T, B: T + ih, x: xs.map((_, i) => X(i)), rows: xs.map((d, i) => ({ t: fd(d, { weekday: 'short', day: 'numeric', month: 'short' }) + (i >= cut ? ' · planned' : ''), dd: 'fit',
+    v: [isNum(fit[i]) && { c: 'var(--st-build)', l: 'Fitness', v: Math.round(fit[i]), y: Y(fit[i]) }, isNum(fat[i]) && { c: 'var(--st-tired)', l: 'Fatigue', v: Math.round(fat[i]), y: Y(fat[i]) }, isNum(form[i]) && { c: 'var(--ink)', l: 'Form', v: sgn1(form[i]), y: null }].filter(Boolean) })) };
+  return g;
+}
+function formChartAria(m, a) {
+  const i0 = m.days.indexOf(a), k = m.days.length - 1; if (k < 1) return 'Fitness and fatigue chart.';
+  const df = m.fit[k] - m.fit[Math.max(0, i0)];
+  return `Fitness ${Math.abs(df) < 1 ? 'held steady' : df > 0 ? `rose by ${Math.round(df)}` : `fell by ${Math.round(-df)}`} in this range; form is now ${m.state ? FSTATE[m.state].w.toLowerCase() : 'not yet readable'}.`;
+}
+function formTrendsCard(from, t) {
+  const m = formModel(); if (!m.days.length) return '';
+  const a = from > m.first ? from : m.first, i0 = Math.max(0, m.days.indexOf(a));
+  const xs = m.days.slice(i0), sl = v => v.slice(i0);
+  charts.push(['cForm', (W, H) => formSvg(W, H, xs, sl(m.fit), sl(m.fat), sl(m.form))]);
+  return `<section class="card fm"${ddA('fit')} aria-label="${esc(formAria(m))}">${formVerdict(m, true)}
+    <div class="fig fmc" id="cForm"><svg role="img" aria-label="${esc(formChartAria(m, a))}"></svg></div></section>`;
+}
+function ddForm() {
+  const m = formModel(); if (!m.days.length) return ddH('Form') + '<div class="empty">No training load yet.</div>';
+  const S = m.state ? FSTATE[m.state] : null, p = m.proj;
+  const rows = [['fresh', `above ${sgn1(FORM.fresh)}`], ['steady', `${sgn1(FORM.build)} to ${sgn1(FORM.fresh)}`], ['build', `${sgn1(FORM.over)} to ${sgn1(FORM.build)}`], ['over', `below ${sgn1(FORM.over)}`]];
+  const rates = SPORTS.filter(sp => m.R.lpm[sp].own).map(sp => `${SPORT_NAME[sp]} ${Math.round(m.R.lpm[sp].v * 60)}`).join(' · ');
+  let h = ddH('Form', 'How fresh you are, from your training load');
+  h += S ? `<div class="fmh" style="margin:6px 0 2px">${ico(S.ico, S.c, 28)}<b style="color:${S.c}">${S.w}</b></div><p class="fmt">${S.tip}</p>` : `<p class="fmt">Needs ${FORM.minDays} days of training to read. You have ${m.span}.</p>`;
+  h += '<div class="wrapst">' + sts([st('Fitness', `${Math.round(m.now.fit)}`, null, 'Your 6-week average load'), st('Fatigue', `${Math.round(m.now.fat)}`, null, 'Your 1-week average load'), st('Form', sgn1(m.now.form), null, 'Fitness minus fatigue, as of yesterday'),
+    st('Ramp', isNum(m.ramp) ? `${sgn1(m.ramp)} / week` : null, null, isNum(m.ramp) && m.ramp > FORM.rampWarn ? `<span style="color:var(--st-tired)">Faster than the safe +${FORM.rampWarn}</span>` : `How fast fitness grows. Safe up to +${FORM.rampWarn}`)]) + '</div>';
+  h += h3('How to read it') + rows.map(([k, r]) => `<div class="mini">${ico(FSTATE[k].ico, FSTATE[k].c, 20)}<b style="color:${FSTATE[k].c};min-width:108px">${FSTATE[k].w}</b><span class="sub">${r}</span></div>`).join('')
+    + `<p class="sub" style="margin-top:8px">Hard training lowers form for a while. That is how fitness is built. Form above zero means you have absorbed it.</p>`;
+  if (p) {
+    const back = Math.max(0, m.days.length - 43), xs = m.days.slice(back).concat(p.days), cut = m.days.length - back;
+    ddCharts.push(['ddcForm', (W, H) => formSvg(W, H, xs, m.fit.slice(back).concat(p.fit), m.fat.slice(back).concat(p.fat), m.form.slice(back).concat(p.form), cut)]);
+    const PS = FSTATE[p.state];
+    h += h3(`Race day · ${esc(fd(p.date, { day: 'numeric', month: 'short', year: 'numeric' }))}`)
+      + `<div class="mini">${ico(PS.ico, PS.c, 20)}<b style="color:${PS.c}">${PS.w}</b><span class="sub">projected form ${sgn1(p.race)}</span></div><p class="fmt" style="margin:2px 0 6px">${raceLine(p)}</p>`
+      + `<div class="fig" id="ddcForm" style="height:200px"><svg role="img" aria-label="${esc(`Projected form on race day: ${sgn1(p.race)}, ${PS.w.toLowerCase()}.`)}"></svg></div>`
+      + `<p class="sub">Dashed = projection from the plan: planned sessions first, then each week's target minutes. Aim for form between +5 and +25 on race day.</p>`;
+  }
+  h += h3('Based on') + `<p class="sub">${m.span} days of training since ${esc(fd(m.first, { day: 'numeric', month: 'short', year: 'numeric' }))}${m.span < FORM.fitDays ? '. Fitness is still settling: it needs about 6 weeks of data' : ''}.<br>`
+    + `${m.nEst ? `${m.nEst} session${m.nEst > 1 ? 's' : ''} had no Garmin load and ${m.nEst > 1 ? 'were' : 'was'} estimated from time and effort.<br>` : ''}`
+    + `${rates ? `Load per hour from your sessions: ${esc(rates)}.` : 'Load per hour uses default values until you have more sessions.'}</p>`;
+  return h;
+}
+
 // ---------- performance (the Trends tab) ----------
 // Analyses Garmin does not give: efficiency trends, distance vs race distance, plan adherence, easy-HR discipline.
 // Everything comes from the session data the coach already sends. Recovery charts sit in a fold at the bottom.
@@ -701,6 +887,7 @@ function scrTrends() {
   const efR = rollAvg(ef), bfR = rollAvg(bf), swR = rollAvg(sw), efv = lastV(efR), bfv = lastV(bfR), swv = lastV(swR), ad = adh.filter(isNum);
   return `<h1>Progress</h1><p class="h1s">How your fitness is moving</p>
   <div class="seg" role="group" aria-label="Range">${['4w', '12w', '1y', 'all'].map(r => `<button data-range="${r}" aria-pressed="${range === r}">${r === 'all' ? 'All' : r}</button>`).join('')}</div>
+  ${formTrendsCard(from, t)}
   <h2>Ironman distance</h2>
   ${raceCard()}
   ${multiBox('Longest session each week', '', ['swim', 'bike', 'run'].map(sp => ({ id: 'cLong_' + sp, label: `<span class="dot" style="background:${sc(sp)}"></span>${SPORT_NAME[sp]} <span class="sub">% of ${RACE_KM[sp]} km</span>`, val: (() => { const k = longKm(sp).filter(isNum).pop(); return isNum(k) ? `${Math.round(k / RACE_KM[sp] * 100)}% <span class="sub">· ${k.toFixed(1)} km</span>` : ''; })() })), '', null)}
@@ -772,6 +959,7 @@ function validate(d) {
   if (!d.plan || typeof d.plan !== 'object') E.push('plan: required object.');
   else { if (!okD(d.plan.start_date)) E.push('plan.start_date: YYYY-MM-DD or null.'); if (!okD(d.plan.horizon_end)) E.push('plan.horizon_end: YYYY-MM-DD or null.'); if (d.plan.race != null && (typeof d.plan.race !== 'object' || !okD(d.plan.race.date))) E.push('plan.race: null or {name, date}.'); }
   for (const k of ['phases', 'weeks', 'sessions', 'daily', 'tests', 'coach_log']) if (d[k] != null && !Array.isArray(d[k])) E.push(`${k}: must be an array.`);
+  if (d.plan?.race && typeof d.plan.race === 'object' && !okD(d.plan.race.date)) E.push('plan.race.date: YYYY-MM-DD or null.');
   arr(d.sessions).forEach((s, i) => {
     if (!s || typeof s !== 'object') return E.push(`sessions[${i}]: not an object.`);
     if (!isDate(s.date)) E.push(`sessions[${i}].date: YYYY-MM-DD required.`);
@@ -779,6 +967,8 @@ function validate(d) {
     if (s.status != null && !STATUS.includes(s.status)) E.push(`sessions[${i}].status: "${s.status}" is not one of ${STATUS.join('|')}.`);
     if (s.planned_min != null && !isNum(s.planned_min)) E.push(`sessions[${i}].planned_min: number or null.`);
     if (s.actual != null && typeof s.actual !== 'object') E.push(`sessions[${i}].actual: object or null.`);
+    // optional fields used by Form / race prediction / heat
+    for (const k of ['load', 'rpe', 'temp_c', 'feels_like_c', 'humidity_pct']) if (s.actual && s.actual[k] != null && !isNum(s.actual[k])) E.push(`sessions[${i}].actual.${k}: number or null.`);
   });
   arr(d.daily).forEach((x, i) => {
     if (!x || typeof x !== 'object') return E.push(`daily[${i}]: not an object.`);
@@ -894,7 +1084,7 @@ function ddDraw(keep) {
 }
 function ddBody(key) {
   const i = key.indexOf(':'), t = i < 0 ? key : key.slice(0, i), a = i < 0 ? '' : key.slice(i + 1);
-  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace }[t];
+  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm }[t];
   return F ? F(a) : '<div class="empty">Nothing to show.</div>';
 }
 const ddc = (fn, h = 180) => { const id = 'ddc' + ddCharts.length; ddCharts.push([id, fn]); return `<div class="fig" id="${id}" style="height:${h}px"><svg></svg></div>`; };
@@ -1383,7 +1573,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612082234';
+const APP_V = '202612091001';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
