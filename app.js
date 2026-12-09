@@ -1303,7 +1303,7 @@ function ddDraw(keep) {
 }
 // ---------- editing my own data ----------
 // Edits go to the same Google Sheet the coach bot writes to, with the write key (entered once, kept on this phone).
-// Only two things: a planned session (name, date, time, length) and the race. Both are a full write of fresh data.
+// A planned session (name, date, time, length), a done session's results, and the race. All are a full write of fresh data.
 // An edited session is marked edited_by: 'ido' so the coach keeps it. All screens recompute from the saved data.
 const WKK = 'im_wk', canEdit = () => !!API && SRC !== 'sample';
 const editBtn = (key, label = 'Edit') => canEdit() ? `<button class="btn ghost edb"${ddA('ed:' + key)}>${label}</button>` : '';
@@ -1329,6 +1329,15 @@ const EDIT = {
         Object.assign(t, { title: v.title || t.title, date: v.date, start: v.start || null, planned_min: v.planned_min });
         if (v.start && isNum(v.planned_min)) { const [h, m] = v.start.split(':').map(Number), e = h * 60 + m + v.planned_min; t.end = `${String(Math.floor(e / 60) % 24).padStart(2, '0')}:${String(e % 60).padStart(2, '0')}`; } else delete t.end;
         E.newKey = 's:' + sesId(t); edMark(t); addLog(R, `Ido changed a planned session in the app: ${was} → ${t.date}${t.start ? ' ' + t.start : ''}, ${isNum(t.planned_min) ? t.planned_min + ' min' : 'no length'}.`); return R; } }; return E; },
+  // Done session: its results. The app recalculates pace, form, the prediction and the rest from these.
+  done: id => { const s = findSes(id); if (!s || s.status !== 'done') return null; const a = s.actual || {};
+    return { title: 'Edit results', sub: `${s.title || SPORT_NAME[s.sport] || 'Session'} · ${fd(s.date, { day: 'numeric', month: 'short' })}`,
+      fields: [['min', 'Time (minutes)', 'num', a.min], ['km', 'Distance (km)', 'num', a.km], ['avg_hr', 'Average heart rate (bpm)', 'int', a.avg_hr], ['avg_power', 'Average power (W)', 'int', a.avg_power], ['rpe', 'Effort (RPE 1–10)', 'num', a.rpe]],
+      mode: 'full', apply: (R, v) => { const t = arr(R.sessions).find(o => sesId(o) === id); if (!t) throw new Error('This session is no longer in the data.');
+        if (isNum(v.rpe) && v.rpe > 10) throw new Error('Effort is 1 to 10.');
+        const old = t.actual || {}, ks = ['min', 'km', 'avg_hr', 'avg_power', 'rpe'], ch = ks.filter(k => v[k] !== (old[k] ?? null));
+        t.actual = Object.assign({}, old, v); edMark(t);
+        if (ch.length) addLog(R, `Ido corrected the results of ${t.title || t.sport} on ${t.date} in the app: ${ch.map(k => `${k} ${old[k] ?? '—'} → ${v[k] ?? '—'}`).join(', ')}.`); return R; } }; },
   race: () => { const r0 = D.plan?.race, r = typeof r0 === 'string' ? { date: r0.slice(0, 10) } : r0 || {};
     return { title: 'Edit race', sub: '', fields: [['name', 'Race name', 'text', r.name || ''], ['date', 'Race date', 'date', r.date || '']],
       mode: 'full', apply: (R, v) => { R.plan = R.plan || {}; R.plan.race = v.date ? { ...(typeof R.plan.race === 'object' ? R.plan.race : {}), name: v.name || 'Ironman', date: v.date } : null; addLog(R, `Ido set the race in the app: ${v.name || 'Ironman'}, ${v.date || 'no date'}.`); return R; } }; },
@@ -1462,7 +1471,7 @@ function ddSes(id) {
   const pl = isNum(s.planned_min) && isNum(a.min) ? Math.round(a.min / s.planned_min * 100) : null;
   return ddH(esc(s.title || SPORT_NAME[sp] || 'Session'), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${s.start ? ' · ' + esc(s.start) + (s.end ? '–' + esc(s.end) : '') : ''}`, sc(sp))
     + `<p style="display:flex;gap:6px;flex-wrap:wrap"><span class="chip lk"${ddA('sp:' + sp)} style="--c0:${sc(sp)}"><span class="dot"></span>${esc(SPORT_NAME[sp] || sp || 'Session')} ›</span><span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span>${isQ(s) ? '<span class="pill q">Quality</span>' : ''}${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>`
-    + (canEdit() && s.status === 'planned' ? `<div class="edrow">${editBtn('plan:' + id, 'Edit')}</div>` : '') + edited(s)
+    + (canEdit() && (s.status === 'planned' || s.status === 'done') ? `<div class="edrow">${editBtn((s.status === 'done' ? 'done:' : 'plan:') + id, s.status === 'done' ? 'Edit results' : 'Edit')}</div>` : '') + edited(s)
     + (s.review ? `<div class="ddrv">${reviewView(s)}</div>` : '')
     + (isNum(s.planned_min) || isNum(a.min) ? sts([st('Planned', hm(s.planned_min)), st('Done', hm(a.min), null, pl != null ? `<span class="${pl >= 90 ? 'up' : 'eq'}">${pl}% of plan</span>` : '')]) : '')
     + (keys.length ? h3('Activity · tap for history') + sts(keys.map(k => st(smLbl(sp, k), smFmt(sp, k, smVal(s, k)), 'sm:' + sp + ':' + k))) : (s.status === 'done' ? '<div class="nd">No activity data synced.</div>' : ''))
@@ -1883,7 +1892,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612091906';
+const APP_V = '202612091910';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
