@@ -96,11 +96,7 @@ function curWeekNo() {
 const phaseById = id => D.phases.find(p => p.id === id) || null;
 const phaseIdx = id => Math.max(0, D.phases.findIndex(p => p.id === id));
 const PH_COL = ['#64748b', '#93a4ba', '#c8d3e0', '#f1f5f9', '#cbd5e1', '#94a3b8'];
-// Light mode: the same order of phases, but dark enough to read on white (with white text on the phase strip).
-const PH_COL_L = ['#64748b', '#4b5a70', '#334155', '#1e293b', '#3f4c60', '#56657b'];
-const LIGHT = window.matchMedia?.('(prefers-color-scheme: light)');
-LIGHT?.addEventListener?.('change', () => { if (D) render(); });
-const phCol = id => (LIGHT?.matches ? PH_COL_L : PH_COL)[phaseIdx(id) % PH_COL.length];
+const phCol = id => PH_COL[phaseIdx(id) % PH_COL.length];
 const sesIn = (a, b) => D.sessions.filter(s => s.date >= a && s.date <= b);
 const doneMin = s => s.status === 'done' ? (isNum(s.actual?.min) ? s.actual.min : (isNum(s.planned_min) ? s.planned_min : 0)) : 0;
 const lastDaily = () => { const t = today(); for (let i = D.daily.length - 1; i >= 0; i--) if (D.daily[i].date <= t) return D.daily[i]; return null; };
@@ -1759,7 +1755,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612091009';
+const APP_V = '202612091014';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
