@@ -410,6 +410,8 @@ function delta(v, base, unit, goodUp) {
 function tile(k, v, unit, sub, dd) {
   return `<div class="card"${dd ? ddA(dd) : ''}><div class="k">${k}</div><div class="v">${v == null ? ND : esc(v) + (unit ? `<small>${unit}</small>` : '')}</div><div>${sub || ''}</div></div>`;
 }
+// Hebrew / English switch (i18n.js does the translating). The button names the other language, in that language.
+const langBtn = () => window.I18N ? `<button class="rfb lng notr" data-lang aria-label="${I18N.lang === 'he' ? 'Switch to English' : 'החלפה לעברית'}" lang="${I18N.lang === 'he' ? 'en' : 'he'}">${I18N.lang === 'he' ? 'English' : 'עברית'}</button>` : '';
 function scrToday() {
   const t = today(), dy = D.daily.find(x => x.date === t) || null, ld = dy || lastDaily();
   const m = dy || {};
@@ -421,7 +423,7 @@ function scrToday() {
   const b = D.baselines || {};
   const mx = (l, v, sub, dd) => `<div${ddA(dd)}><small>${l}</small><b>${v ?? '—'}</b><span>${sub || '&nbsp;'}</span></div>`;
   const hrvD = isNum(m.hrv_overnight_ms) && isNum(m.hrv_7d_ms) ? Math.round(m.hrv_overnight_ms - m.hrv_7d_ms) : null;
-  return `<div class="rf"><div><h1>Today</h1><p class="h1s">${esc(fd(t, { weekday: 'long', day: 'numeric', month: 'long' }))}</p></div>${API ? refreshBtn() : ''}</div>
+  return `<div class="rf"><div><h1>Today</h1><p class="h1s">${esc(fd(t, { weekday: 'long', day: 'numeric', month: 'long' }))}</p></div><div class="rfr">${langBtn()}${API ? refreshBtn() : ''}</div></div>
   <section class="card rd">
     <div class="rt"${ddA('m:training_readiness')}><div class="ring" style="--p:${isNum(m.training_readiness) ? m.training_readiness : fl !== 'none' ? 100 : 0};--c:${fcol}"><b${!isNum(m.training_readiness) && fl !== 'none' ? ` style="color:${fcol}"` : ''}>${isNum(m.training_readiness) ? esc(m.training_readiness) : { green: '✓', yellow: '!', red: '!', none: '—' }[fl]}</b></div>
       <div><div class="rl">${ftxt}</div><div class="rs2">${m.training_status ? esc(cap1(String(m.training_status).toLowerCase())) : !dy && ld ? `Last Garmin sync ${esc(fd(ld.date))}` : 'Readiness'}</div></div></div>
@@ -1586,7 +1588,7 @@ function microWeek(ds, endDate) {
   const low = rows.filter(r => !r.info && isNum(r.ap) && r.ap < 80);
   return `<h2>Vitamins &amp; minerals <span class="h2s">7 days</span></h2>
   <section class="card mic">
-    <div class="mich"><span></span><div class="micd">${days.map(([d]) => `<i>${esc(fd(d, { weekday: 'narrow' }))}</i>`).join('')}</div><span>avg</span></div>
+    <div class="mich"><span></span><div class="micd">${days.map(([d]) => `<i>${esc(window.I18N?.lang === 'he' ? 'אבגדהוש'[pd(d).getDay()] : fd(d, { weekday: 'narrow' }))}</i>`).join('')}</div><span>avg</span></div>
     ${rows.map(r => `<div class="micr"><span class="micl">${esc(r.l)}</span><div class="micd">${r.pcts.map(p => `<i style="background:${r.info && isNum(p) ? 'var(--moved)' : micCol(p)};opacity:${isNum(p) ? 1 : 1}"></i>`).join('')}</div><span class="mica" style="color:${r.info ? 'var(--mute)' : micCol(r.ap)}">${isNum(r.ap) ? Math.round(r.ap) + '%' : '—'}</span></div>`).join('')}
     <div class="lg">${lgd('var(--green)', '80%+ of target')}${lgd('var(--yellow)', '50–80%')}${lgd('var(--red)', 'under 50%')}${lgd('var(--fill)', 'not logged')}${rows.some(r => r.info) ? lgd('var(--moved)', 'info only (sodium)') : ''}</div>
   </section>
@@ -1674,6 +1676,7 @@ document.addEventListener('click', async e => {
   else if (t.dataset.pw) { const n = +t.dataset.pw; planOpen = planOpen === n ? null : n; render(); }
   else if (t.dataset.goweek) { pendingWeek = +t.dataset.goweek; location.hash = 'week'; }
   else if (t.dataset.range) { range = t.dataset.range; render(); }
+  else if (t.dataset.lang != null && window.I18N) { I18N.set(I18N.lang === 'he' ? 'en' : 'he'); render(); $('[data-lang]')?.focus(); }
   else if (t.id === 'impGo' || t.id === 'impCheck') {
     const m = $('#impMsg'); m.className = 'msg'; let obj;
     try { obj = JSON.parse($('#imp').value); } catch (err) { m.className = 'msg err'; m.textContent = 'Not valid JSON: ' + err.message; return; }
@@ -1793,7 +1796,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612091125';
+const APP_V = '202612091138';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
