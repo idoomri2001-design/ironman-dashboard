@@ -798,7 +798,7 @@ const median = a => { const v = a.filter(isNum).sort((x, y) => x - y); return v.
 function ftpAt(d) {
   const T = arr(D.tests).filter(x => x && /ftp/i.test(x.test || '') && x.done && x.done <= d && x.result).map(x => ({ d: x.done, w: +(String(x.result).match(/(\d{2,3})\s*w/i)?.[1]) })).filter(x => isNum(x.w)).sort((a, b) => a.d.localeCompare(b.d));
   if (T.length) return { w: T[T.length - 1].w, src: `FTP test ${fd(T[T.length - 1].d, { day: 'numeric', month: 'short' })}` };
-  return isNum(D.zones?.bike?.ftp_w) ? { w: D.zones.bike.ftp_w, src: 'FTP in your zones' } : null;
+  return isNum(D.zones?.bike?.ftp_w) ? { w: D.zones.bike.ftp_w, src: 'the coach\'s FTP estimate', est: true } : null; // no test yet: the coach's estimate
 }
 function predictAt(d) {
   const M = RACE_MODEL, from = ymd(addD(pd(d), -M.weeksBack * 7));
@@ -832,8 +832,8 @@ function predCard() {
   const dm = q.ok ? Math.round(p.mid - q.mid) : null;
   const chg = dm == null ? '' : Math.abs(dm) < 3 ? 'About the same as last month.' : `${Math.abs(dm)} min ${dm < 0 ? 'faster' : 'slower'} than last month.`;
   const big = hm(roundTo(p.mid, RACE_MODEL.roundTo));
-  return `<section class="card pr"${ddA('pred')} aria-label="${esc(`Predicted Ironman time about ${big.replace(':', ' hours ')} minutes. ${chg ? chg + ' ' : ''}Tap for details.`)}">
-    <div class="prk">Predicted Ironman time</div><div class="prt">~${big}</div>${chg ? `<p class="sub" style="margin:0">${chg}</p>` : ''}</section>`;
+  return `<section class="card pr"${ddA('pred')} aria-label="${esc(`Predicted Ironman time about ${big.replace(':', ' hours ')} minutes. ${chg ? chg + ' ' : ''}${p.legs.bike.ftp.est ? 'Rough until your FTP test. ' : ''}Tap for details.`)}">
+    <div class="prk">Predicted Ironman time</div><div class="prt">~${big}</div>${chg ? `<p class="sub" style="margin:0">${chg}</p>` : ''}${p.legs.bike.ftp.est ? '<p class="sub" style="margin:0">Rough until your FTP test: bike uses the coach\'s estimate.</p>' : ''}</section>`;
 }
 function ddPred() {
   const t = today(), p = predictAt(t), M = RACE_MODEL, rd = raceDate();
@@ -1020,7 +1020,7 @@ function raceCard() {
       <span class="n"><b>${rec ? r1(rec.actual.km) : '—'}</b> / ${RACE_KM[sp]} km</span></div>
       <div class="sub rcx">${rec ? `${Math.round(rec.actual.km / RACE_KM[sp] * 100)}% of race distance · ${esc(fd(rec.date, { day: 'numeric', month: 'short' }))}` : 'None in the last 4 weeks'}${best ? ` · longest ever ${r1(best.actual.km)} km (${esc(fd(best.date, { day: 'numeric', month: 'short', year: '2-digit' }))})` : ''}</div>`;
   }).join('');
-  return `<div class="card"><div class="k" style="margin-bottom:4px">Longest session in the last 4 weeks vs Ironman distance</div>${rows}</div>`;
+  return `<div class="card rcard"><div class="k" style="margin-bottom:4px">Longest session in the last 4 weeks vs Ironman distance</div>${rows}</div>`;
 }
 function adherenceCard(from, t) {
   const p0 = D.plan?.start_date || D.weeks[0]?.start; if (!p0) return '';
@@ -1796,7 +1796,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612091138';
+const APP_V = '202612091226';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

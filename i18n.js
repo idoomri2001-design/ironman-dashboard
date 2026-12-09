@@ -192,6 +192,10 @@
     'Drills': 'תרגילי טכניקה', 'drills': 'תרגילי טכניקה', 'Easy': 'קל', 'easy': 'קל', '# min': '# דק׳', 'Laps': 'הקפות', 'Lap': 'הקפה', 'Splits': 'פיצולים', 'RPE': 'RPE', 'Absorb': 'ספיגה',
     'Easy cap (bpm)': 'תקרה לאימון קל (פעימות)', 'Easy HR range (bpm)': 'טווח דופק קל (פעימות)', 'HR max (bpm)': 'דופק מקסימלי (פעימות)', 'HR zones (bpm)': 'אזורי דופק (פעימות)', 'Z# floor (bpm)': 'רצפת Z# (פעימות)',
     'Weekly time': 'זמן שבועי', 'Last # days': '# הימים האחרונים', 'Last # weeks': '# השבועות האחרונים',
+    'Rough until your FTP test: bike uses the coach\'s estimate.': 'הערכה גסה עד מבחן ה־FTP: האופניים לפי הערכת המאמן.',
+    'Bike: the coach\'s FTP estimate (# W) and # rides with power.': 'אופניים: הערכת FTP של המאמן (# וואט) ו־# רכיבות עם וואטים.',
+    'Predicted Ironman time about # hours # minutes. Rough until your FTP test. Tap for details.': 'זמן צפוי לאיירונמן: בערך # שעות ו־# דקות. הערכה גסה עד מבחן ה־FTP. לפרטים יש להקיש.',
+    'Predicted Ironman time about # hours # minutes. About the same as last month. Rough until your FTP test. Tap for details.': 'זמן צפוי לאיירונמן: בערך # שעות ו־# דקות. בערך כמו בחודש שעבר. הערכה גסה עד מבחן ה־FTP. לפרטים יש להקיש.',
     // messages
     'Could not reach the data store yet. Showing sample data.': 'עדיין אין חיבור למאגר הנתונים. מוצגים נתוני דוגמה.', 'Sample data: the coach has not sent any data yet.': 'נתוני דוגמה: המאמן עוד לא שלח נתונים.',
     'Sample data: the data store is not available in this view.': 'נתוני דוגמה: מאגר הנתונים לא זמין בתצוגה הזו.',
@@ -218,7 +222,7 @@
     return p;
   }
   function tr(s) {
-    if (s && !LAT.test(s) && /^\s*[+−-]\d/.test(s)) return s.replace(/[+−-]\d[\d.:,]*/, iso); // "+87", "−3"
+    if (s && !LAT.test(s) && /^\s*[~+−-]\d/.test(s)) return s.replace(/[~+−-]\d[\d.:,]*/, x => inSvg ? '\u200E' + x : '\u202D' + x + '\u202C'); // "+87", "−3", "~12:55"
     if (!s || !LAT.test(s)) return s;
     const a = s.match(/^\s*/)[0], b = s.match(/\s*$/)[0], core = s.trim();
     if (!core) return s;
