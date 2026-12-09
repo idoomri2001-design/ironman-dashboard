@@ -192,20 +192,6 @@ textarea{width:100%;min-height:180px;background:var(--panel2);color:var(--ink);b
 .btn.ghost{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
 .rf{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
 .rfb{flex:none;display:flex;align-items:center;gap:6px;min-height:40px;margin-top:6px;padding:0 14px;border-radius:99px;background:var(--panel);border:1px solid var(--line);font-size:14px;font-weight:600;color:var(--ink)}
-.rfr{flex:none;display:flex;gap:8px}
-.rfb.lng{min-height:44px;margin-top:4px}
-/* Hebrew: right-to-left layout; charts and number pairs stay left-to-right */
-[dir=rtl] .fig,[dir=rtl] .fig svg{direction:ltr}
-[dir=rtl] .tip{direction:rtl}
-[dir=rtl] .meter i,[dir=rtl] .track i{inset:0 0 0 auto}
-[dir=rtl] .flag .n,[dir=rtl] .flag .n small,[dir=rtl] .srow .n,[dir=rtl] .meal em,[dir=rtl] .mica,[dir=rtl] .prl .prv,[dir=rtl] .mich span:last-child{text-align:left}
-[dir=rtl] .wk,[dir=rtl] th{text-align:right}
-[dir=rtl] .log{border-left:0;padding-left:0;margin-left:0;border-right:2px solid var(--line);padding-right:16px;margin-right:6px}
-[dir=rtl] .log li::before{left:auto;right:-23px}
-[lang=he] .wk.cur .wn::after{content:' עכשיו'}
-[dir=rtl] .nt b span,[dir=rtl] .meal b span{margin-left:0;margin-right:4px}
-/* text the coach writes in English stays left-to-right; each paragraph picks its own direction */
-[dir=rtl] p,[dir=rtl] .note,[dir=rtl] .sub,[dir=rtl] h3,[dir=rtl] .ttl{unicode-bidi:plaintext;text-align:start}
 .rfb .ic{font-size:18px;line-height:1;display:inline-block}
 .rfb.on .ic{animation:spin 1s linear infinite}
 .rfb:disabled{opacity:.7;cursor:default}
@@ -409,9 +395,8 @@ nav.tabs a[aria-current=page] svg{stroke:var(--tint)}
 <a href="#food"><svg viewBox="0 0 24 24"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 8h3"/></svg>Nutrition</a>
 <a href="#plan"><svg viewBox="0 0 24 24"><path d="M4 20V10M9 20V6M14 20v-8M19 20V4"/></svg>Plan</a>
 </div></nav>
-<script src="config.js?v=202612091226"></script>
-<script src="sample.js?v=202612091226"></script>
-<script src="i18n.js?v=202612091226"></script>
-<script src="app.js?v=202612091226"></script>
+<script src="config.js?v=202612091555"></script>
+<script src="sample.js?v=202612091555"></script>
+<script src="app.js?v=202612091555"></script>
 </body>
 </html>
