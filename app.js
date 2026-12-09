@@ -1303,7 +1303,7 @@ function ddDraw(keep) {
 }
 // ---------- editing my own data ----------
 // Edits go to the same Google Sheet the coach bot writes to, with the write key (entered once, kept on this phone).
-// A planned session (name, date, time, length), a done session's results, and the race. All are a full write of fresh data.
+// A planned session (name, date, time, length), a done session's results, a day's nutrition, and the race. All are a full write of fresh data.
 // An edited session is marked edited_by: 'ido' so the coach keeps it. All screens recompute from the saved data.
 const WKK = 'im_wk', canEdit = () => !!API && SRC !== 'sample';
 const editBtn = (key, label = 'Edit') => canEdit() ? `<button class="btn ghost edb"${ddA('ed:' + key)}>${label}</button>` : '';
@@ -1338,6 +1338,15 @@ const EDIT = {
         const old = t.actual || {}, ks = ['min', 'km', 'avg_hr', 'avg_power', 'rpe'], ch = ks.filter(k => v[k] !== (old[k] ?? null));
         t.actual = Object.assign({}, old, v); edMark(t);
         if (ch.length) addLog(R, `Ido corrected the results of ${t.title || t.sport} on ${t.date} in the app: ${ch.map(k => `${k} ${old[k] ?? '—'} → ${v[k] ?? '—'}`).join(', ')}.`); return R; } }; },
+  // Nutrition for a day: calories eaten and macros. Burned stays from Garmin; the balance and status are worked out again.
+  food: date => { const n = D.daily.find(d => d.date === date)?.nutrition || {};
+    return { title: 'Edit nutrition', sub: fd(date, { weekday: 'long', day: 'numeric', month: 'long' }),
+      fields: [['kcal_in', 'Eaten (kcal)', 'int', n.kcal_in], ['protein_g', 'Protein (g)', 'int', n.protein_g], ['carbs_g', 'Carbs (g)', 'int', n.carbs_g], ['fat_g', 'Fat (g)', 'int', n.fat_g]],
+      mode: 'full', apply: (R, v) => { R.daily = arr(R.daily); let t = R.daily.find(o => o.date === date); if (!t) { t = { date }; R.daily.push(t); }
+        const old = t.nutrition || {}, ch = Object.keys(v).filter(k => v[k] !== (old[k] ?? null)), m = Object.assign({}, old, v);
+        delete m.status; if (isNum(m.kcal_in) && isNum(m.kcal_out)) m.balance_kcal = m.kcal_in - m.kcal_out; else delete m.balance_kcal;
+        t.nutrition = edMark(m);
+        if (ch.length) addLog(R, `Ido edited nutrition for ${date} in the app: ${ch.map(k => `${k} ${old[k] ?? '—'} → ${v[k] ?? '—'}`).join(', ')}.`); return R; } }; },
   race: () => { const r0 = D.plan?.race, r = typeof r0 === 'string' ? { date: r0.slice(0, 10) } : r0 || {};
     return { title: 'Edit race', sub: '', fields: [['name', 'Race name', 'text', r.name || ''], ['date', 'Race date', 'date', r.date || '']],
       mode: 'full', apply: (R, v) => { R.plan = R.plan || {}; R.plan.race = v.date ? { ...(typeof R.plan.race === 'object' ? R.plan.race : {}), name: v.name || 'Ironman', date: v.date } : null; addLog(R, `Ido set the race in the app: ${v.name || 'Ironman'}, ${v.date || 'no date'}.`); return R; } }; },
@@ -1695,7 +1704,7 @@ function microWeek(ds, endDate) {
 function scrFood() {
   const ds = nutDays();
   const head = `<h1>Nutrition</h1><p class="h1s">What you ate vs what you burned</p>`;
-  if (!ds.length) return head + `<div class="card nempty"><div class="ne">🍽️</div><b>No nutrition data yet</b><p>At the end of each day, tell the coach what you ate. He compares it with the calories Garmin says you burned and the day shows up here.</p></div>`;
+  if (!ds.length) return head + `<div class="card nempty"><div class="ne">🍽️</div><b>No nutrition data yet</b><p>At the end of each day, tell the coach what you ate. He compares it with the calories Garmin says you burned and the day shows up here.</p>${canEdit() ? `<div class="edrow" style="justify-content:center">${editBtn('food:' + today(), 'Add today yourself')}</div>` : ''}</div>`;
   if (!ds.some(x => x.date === nutSel)) nutSel = ds[ds.length - 1].date;
   const i = ds.findIndex(x => x.date === nutSel), x = ds[i], n = x.nutrition, t = n.targets || {};
   const b = nutBal(n), S = nutState(n), mxK = Math.max(n.kcal_in || 0, n.kcal_out || 0, 1);
@@ -1709,7 +1718,8 @@ function scrFood() {
   const meals = arr(n.meals).filter(m => m && typeof m === 'object');
   const last = ds.slice(-14), wk = ds.slice(-7);
   const avgB = avg(wk.map(d => nutBal(d.nutrition))), defD = wk.filter(d => nutState(d.nutrition)?.st === 'deficit').length, avgP = avg(wk.map(d => d.nutrition.protein_g));
-  return head + `
+  const addT = canEdit() && !ds.some(d => d.date === today()) ? `<div class="edrow">${editBtn('food:' + today(), 'Add today’s nutrition')}</div>` : '';
+  return head + addT + `
   <div class="wnav"><button data-nmove="-1" aria-label="Previous day"${i <= 0 ? ' disabled' : ''}>‹</button><div class="mid"><b>${esc(fd(x.date, { weekday: 'long' }))}</b><span class="sub">${esc(fd(x.date, { day: 'numeric', month: 'long' }))}</span></div><button data-nmove="1" aria-label="Next day"${i >= ds.length - 1 ? ' disabled' : ''}>›</button></div>
   <section class="card nh">
     <div class="nst"><span class="pill" style="--pc:${S?.col || 'var(--faint)'}">${S ? S.label : 'No balance'}</span>${vsT ? `<span class="nvt" style="color:${vsT[1]}">${vsT[0]}</span>` : ''}</div>
@@ -1718,7 +1728,8 @@ function scrFood() {
     ${bar('Eaten', n.kcal_in, 'var(--tint)')}
     ${bar('Burned', n.kcal_out, 'var(--bike)', outSub)}
     ${n.note ? `<p class="note">${esc(n.note)}</p>` : ''}
-    ${n.estimated ? '<div class="nsub">Food calories are estimates.</div>' : ''}
+    ${n.estimated ? '<div class="nsub">Food calories are estimates.</div>' : ''}${n.edited_by === 'ido' ? '<div class="nsub">Edited by you.</div>' : ''}
+    ${canEdit() ? `<div class="edrow">${editBtn('food:' + x.date, 'Edit nutrition')}</div>` : ''}
   </section>
   ${hasMac ? `<h2>Macros</h2><section class="card"><div class="mrs">${MAC.map(ring).join('')}</div></section>` : ''}
   ${meals.length ? `<h2>Meals</h2><div class="lgrp">${meals.map(m => `<div class="meal"><div><b>${esc(m.name || 'Meal')}${m.time ? ` <span>${esc(m.time)}</span>` : ''}</b>${m.items ? `<p>${esc(m.items)}</p>` : ''}</div>${isNum(m.kcal) ? `<em>${kc(m.kcal)}<small> kcal</small></em>` : ''}</div>`).join('')}</div>` : ''}
@@ -1892,7 +1903,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612091910';
+const APP_V = '202612091911';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
