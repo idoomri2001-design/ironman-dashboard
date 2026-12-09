@@ -96,7 +96,11 @@ function curWeekNo() {
 const phaseById = id => D.phases.find(p => p.id === id) || null;
 const phaseIdx = id => Math.max(0, D.phases.findIndex(p => p.id === id));
 const PH_COL = ['#64748b', '#93a4ba', '#c8d3e0', '#f1f5f9', '#cbd5e1', '#94a3b8'];
-const phCol = id => PH_COL[phaseIdx(id) % PH_COL.length];
+// Light mode: the same order of phases, but dark enough to read on white (with white text on the phase strip).
+const PH_COL_L = ['#64748b', '#4b5a70', '#334155', '#1e293b', '#3f4c60', '#56657b'];
+const LIGHT = window.matchMedia?.('(prefers-color-scheme: light)');
+LIGHT?.addEventListener?.('change', () => { if (D) render(); });
+const phCol = id => (LIGHT?.matches ? PH_COL_L : PH_COL)[phaseIdx(id) % PH_COL.length];
 const sesIn = (a, b) => D.sessions.filter(s => s.date >= a && s.date <= b);
 const doneMin = s => s.status === 'done' ? (isNum(s.actual?.min) ? s.actual.min : (isNum(s.planned_min) ? s.planned_min : 0)) : 0;
 const lastDaily = () => { const t = today(); for (let i = D.daily.length - 1; i >= 0; i--) if (D.daily[i].date <= t) return D.daily[i]; return null; };
@@ -724,7 +728,7 @@ function smoothPath(p) {
 // Fitness and Fatigue lines, Form shaded around zero (green above, blue below). Direct labels at the right end.
 // fut (optional): index from which the lines are a projection (drawn dashed).
 function formSvg(W, H, xs, fit, fat, form, fut) {
-  const L = 6, R = 78, T = 12, B = 22, iw = W - L - R, ih = H - T - B, n = xs.length;
+  const L = 6, R = 84, T = 12, B = 22, iw = W - L - R, ih = H - T - B, n = xs.length;
   const all = [...fit, ...fat, ...form, 0].filter(isNum); if (n < 2 || all.length < 3) return `<text x="${W / 2}" y="${H / 2}" fill="var(--mute)" text-anchor="middle" font-size="14">Not enough data in this range</text>`;
   const lo = Math.min(...all) - 4, hi = Math.max(...all) + 4;
   const X = i => L + i / (n - 1) * iw, Y = v => T + ih - (v - lo) / (hi - lo) * ih, y0 = Y(0);
@@ -740,13 +744,13 @@ function formSvg(W, H, xs, fit, fat, form, fut) {
     g += `<path d="${seg(v, 0, cut - 1)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round"/>`;
     if (cut < n) g += `<path d="${seg(v, cut - 1, n - 1)}" fill="none" stroke="${col}" stroke-width="${w}" stroke-dasharray="3 5" stroke-linecap="round" opacity=".85"/>`;
   }
-  if (cut < n) g += `<line x1="${X(cut - 1)}" x2="${X(cut - 1)}" y1="${T}" y2="${T + ih}" stroke="var(--mute)" stroke-dasharray="2 4"/><text x="${X(cut - 1) + 4}" y="${T + 2}" fill="var(--mute)" font-size="12">Plan →</text>`;
+  if (cut < n) g += `<line x1="${X(cut - 1)}" x2="${X(cut - 1)}" y1="${T}" y2="${T + ih}" stroke="var(--mute)" stroke-dasharray="2 4"/><text x="${X(cut - 1) + 4}" y="${T + 4}" fill="var(--mute)" font-size="13">Plan →</text>`;
   // direct labels, nudged apart so they never overlap
   const lab = [['Fitness', fit, 'var(--st-build)'], ['Fatigue', fat, 'var(--st-tired)'], ['Form', form, 'var(--ink)']].map(([t, v, c]) => { let k = v.length - 1; while (k >= 0 && !isNum(v[k])) k--; return k < 0 ? null : { t: `${t} ${t === 'Form' ? sgn1(v[k]) : Math.round(v[k])}`, y: Y(v[k]), c }; }).filter(Boolean).sort((a, b) => a.y - b.y);
   for (let i = 1; i < lab.length; i++) if (lab[i].y - lab[i - 1].y < 16) lab[i].y = lab[i - 1].y + 16;
   const over = lab.length ? lab[lab.length - 1].y - (T + ih) : 0; if (over > 0) lab.forEach(l => l.y -= over);
-  g += lab.map(l => `<text x="${L + iw + 8}" y="${l.y + 4}" fill="${l.c}" font-size="13" font-weight="600">${esc(l.t)}</text>`).join('');
-  for (const i of [0, Math.round((n - 1) / 2), n - 1]) g += `<text x="${X(i)}" y="${H - 4}" fill="var(--mute)" font-size="12" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${esc(fd(xs[i], { day: 'numeric', month: 'short' }))}</text>`;
+  g += lab.map(l => `<text x="${L + iw + 8}" y="${l.y + 5}" fill="${l.c}" font-size="14" font-weight="600">${esc(l.t)}</text>`).join('');
+  for (const i of [0, Math.round((n - 1) / 2), n - 1]) g += `<text x="${X(i)}" y="${H - 4}" fill="var(--mute)" font-size="13" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${esc(fd(xs[i], { day: 'numeric', month: 'short' }))}</text>`;
   HIT = { T, B: T + ih, x: xs.map((_, i) => X(i)), rows: xs.map((d, i) => ({ t: fd(d, { weekday: 'short', day: 'numeric', month: 'short' }) + (i >= cut ? ' · planned' : ''), dd: 'fit',
     v: [isNum(fit[i]) && { c: 'var(--st-build)', l: 'Fitness', v: Math.round(fit[i]), y: Y(fit[i]) }, isNum(fat[i]) && { c: 'var(--st-tired)', l: 'Fatigue', v: Math.round(fat[i]), y: Y(fat[i]) }, isNum(form[i]) && { c: 'var(--ink)', l: 'Form', v: sgn1(form[i]), y: null }].filter(Boolean) })) };
   return g;
@@ -839,9 +843,9 @@ function ddPred() {
   const rg = (a, b) => `${hm(Math.round(a))}–${hm(Math.round(b))}`;
   if (p.ok) h += `<div class="prt" style="margin-top:4px">~${hm(roundTo(p.mid, M.roundTo))}</div><p class="sub" style="margin:0 0 8px">Range ${rg(p.lo, p.hi)}, optimistic to conservative</p>`;
   else h += `<p class="fmt">Not enough data to predict yet.</p>`;
-  const L = p.legs, leg = (name, x, what, need) => `<div class="prl"><b>${name}</b>${x ? `<span class="prv">${hm(Math.round((x.lo + x.hi) / 2))}</span><span class="sub">${rg(x.lo, x.hi)} · ${what}</span>` : `<span class="sub">${need}</span>`}</div>`;
+  const L = p.legs, leg = (name, x, what, need) => `<div class="prl"><b>${name}</b>${x ? `<span class="prv">${hm(Math.round((x.lo + x.hi) / 2))}</span><span class="sub">${what}</span>` : `<span class="sub">${need}</span>`}</div>`;
   h += h3('Leg by leg')
-    + leg('Swim 3.8 km', L.swim, L.swim ? `${mss(L.swim.base)}/100 m before open-water slowdown` : '', MISSING_TXT.swim)
+    + leg('Swim 3.8 km', L.swim, L.swim ? `${mss(L.swim.base)} /100 m in the pool, slower in open water` : '', MISSING_TXT.swim)
     + `<div class="prl"><b>Transition 1</b><span class="prv">${hm(M.t1)}</span></div>`
     + leg('Bike 180 km', L.bike, L.bike ? `${Math.round(L.bike.P[1])}–${Math.round(L.bike.P[0])} W, ${r1(L.bike.v[1])}–${r1(L.bike.v[0])} km/h` : '', MISSING_TXT[p.missing.find(x => x === 'ftp' || x === 'rides')] || '')
     + `<div class="prl"><b>Transition 2</b><span class="prv">${hm(M.t2)}</span></div>`
@@ -930,9 +934,9 @@ function heatSvg(W, H, p, f) {
   const xs = p.map(q => q.x).concat(HEAT.hot), ys = p.map(q => q.y);
   const x0 = Math.floor(Math.min(...xs) / 5) * 5, x1 = Math.ceil(Math.max(...xs) / 5) * 5, y0 = Math.min(...ys) - 4, y1 = Math.max(...ys) + 4;
   const X = v => L + (v - x0) / (x1 - x0 || 1) * iw, Y = v => T + ih - (v - y0) / (y1 - y0 || 1) * ih;
-  let g = niceTicks(y0, y1, 3).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--mute)" font-size="12" text-anchor="end">${v}</text>`).join('');
-  for (let v = x0; v <= x1; v += 5) g += `<text x="${X(v)}" y="${H - 6}" fill="var(--mute)" font-size="12" text-anchor="middle">${v}°</text>`;
-  g += `<line x1="${X(HEAT.hot)}" x2="${X(HEAT.hot)}" y1="${T}" y2="${T + ih}" stroke="var(--st-tired)" stroke-dasharray="3 4"/><text x="${X(HEAT.hot) + 4}" y="${T + 10}" fill="var(--st-tired)" font-size="12">Hot</text>`;
+  let g = niceTicks(y0, y1, 3).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--mute)" font-size="13" text-anchor="end">${v}</text>`).join('');
+  for (let v = x0; v <= x1; v += 5) g += `<text x="${X(v)}" y="${H - 6}" fill="var(--mute)" font-size="13" text-anchor="middle">${v}°</text>`;
+  g += `<line x1="${X(HEAT.hot)}" x2="${X(HEAT.hot)}" y1="${T}" y2="${T + ih}" stroke="var(--st-tired)" stroke-dasharray="3 4"/><text x="${X(HEAT.hot) + 4}" y="${T + 10}" fill="var(--st-tired)" font-size="13">Hot</text>`;
   if (f) g += `<line x1="${X(x0)}" x2="${X(x1)}" y1="${Y(f.c + f.k * x0)}" y2="${Y(f.c + f.k * x1)}" stroke="var(--run)" stroke-width="2" opacity=".8"/>`;
   g += p.map(q => `<circle cx="${X(q.x)}" cy="${Y(q.y)}" r="4" fill="${q.x >= HEAT.hot ? 'var(--st-tired)' : 'var(--run)'}" opacity=".85"/>`).join('');
   return g;
@@ -1531,7 +1535,7 @@ const MIC = [
   ['fiber_g', 'Fiber', 'g', 30, 'Vegetables, legumes, whole grains, fruit'],
   ['sodium_mg', 'Sodium', 'mg', 2300, 'Salt lost in sweat: more on long or hot sessions', 'info'],
 ];
-const micCol = p => !isNum(p) ? 'rgba(255,255,255,.08)' : p < 50 ? 'var(--red)' : p < 80 ? 'var(--yellow)' : 'var(--green)';
+const micCol = p => !isNum(p) ? 'var(--fill)' : p < 50 ? 'var(--red)' : p < 80 ? 'var(--yellow)' : 'var(--green)';
 function microWeek(ds, endDate) {
   const days = []; for (let k = 6; k >= 0; k--) { const d = ymd(addD(pd(endDate), -k)); days.push([d, ds.find(x => x.date === d)?.nutrition || null]); }
   const logged = days.filter(([, n]) => n?.micros && typeof n.micros === 'object');
@@ -1550,7 +1554,7 @@ function microWeek(ds, endDate) {
   <section class="card mic">
     <div class="mich"><span></span><div class="micd">${days.map(([d]) => `<i>${esc(fd(d, { weekday: 'narrow' }))}</i>`).join('')}</div><span>avg</span></div>
     ${rows.map(r => `<div class="micr"><span class="micl">${esc(r.l)}</span><div class="micd">${r.pcts.map(p => `<i style="background:${r.info && isNum(p) ? 'var(--moved)' : micCol(p)};opacity:${isNum(p) ? 1 : 1}"></i>`).join('')}</div><span class="mica" style="color:${r.info ? 'var(--mute)' : micCol(r.ap)}">${isNum(r.ap) ? Math.round(r.ap) + '%' : '—'}</span></div>`).join('')}
-    <div class="lg">${lgd('var(--green)', '80%+ of target')}${lgd('var(--yellow)', '50–80%')}${lgd('var(--red)', 'under 50%')}${lgd('rgba(255,255,255,.15)', 'not logged')}${rows.some(r => r.info) ? lgd('var(--moved)', 'info only (sodium)') : ''}</div>
+    <div class="lg">${lgd('var(--green)', '80%+ of target')}${lgd('var(--yellow)', '50–80%')}${lgd('var(--red)', 'under 50%')}${lgd('var(--fill)', 'not logged')}${rows.some(r => r.info) ? lgd('var(--moved)', 'info only (sodium)') : ''}</div>
   </section>
   ${low.length ? `<h2>Add this week</h2><div class="lgrp">${low.map(r => `<div class="meal"><div><b>${esc(r.l)} <span>${fmtA(r.a)} of ${fmtA(r.t)} ${esc(r.u)} a day</span></b><p>${esc(r.food)}</p></div><em style="color:${micCol(r.ap)}">${Math.round(r.ap)}%</em></div>`).join('')}</div>` : `<div class="card nsub2" style="margin-top:10px">✓ Everything at 80% of target or more this week. Nicely balanced.</div>`}
   ${rows.some(r => r.info) ? `<p class="sub" style="margin:12px 2px 0">Sodium is shown for information only: on long or hot sessions you need more, not less.</p>` : ''}`;
@@ -1755,7 +1759,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612091005';
+const APP_V = '202612091009';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

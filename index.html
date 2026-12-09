@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Road to Ironman</title>
 <meta name="claude:search" content="A personal triathlon training dashboard for an Ironman build. It shows today's readiness, sleep, HRV and resting heart rate, this week's planned and completed sessions by sport, the full year plan by phase, trend charts, test results and zones, and a coach change log. Dark, mobile-first app with a bottom tab bar, similar to a training log or Garmin-style coaching view.">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ironman">
@@ -19,12 +20,11 @@
    PICTURE: the readiness flag as a full-width colour field; sport-coloured week ledger; SVG trend lines.
    COLOUR and TYPE: always-dark graphite, six fixed sport hues, green/yellow/gray status. Barlow Condensed figures, Inter text.
    LAYOUT: one column up to 760px, sticky top bar, bottom tab bar in the thumb zone, safe-area padding. */
-:root{color-scheme:dark;--bg:#000;--panel:#1c1c1e;--panel2:#2c2c2e;--line:#38383a;--ink:#f5f5f7;--mute:#98989f;--faint:#636366;
+:root{color-scheme:light dark;--fill:rgba(255,255,255,.08);--ink2:#d1d1d6;--bg:#000;--panel:#1c1c1e;--panel2:#2c2c2e;--line:#38383a;--ink:#f5f5f7;--mute:#98989f;--faint:#636366;
 --swim:#64d2ff;--bike:#ff9f0a;--run:#ff375f;--strength:#bf5af2;--rings:#da8fff;--mobility:#66d4cf;
 --done:#30d158;--planned:#ffd60a;--skipped:#8e8e93;--moved:#0a84ff;--green:#30d158;--yellow:#ffd60a;--red:#ff453a;--accent:#f5f5f7;--tint:#30d158;
 --st-fresh:#30d158;--st-build:#409cff;--st-steady:#f5f5f7;--st-tired:#ffb340;--st-over:#ff6961;
 --f:-apple-system,BlinkMacSystemFont,'SF Pro Text','Helvetica Neue',system-ui,sans-serif;--c:ui-rounded,'SF Pro Rounded',-apple-system,BlinkMacSystemFont,system-ui,sans-serif;--h:-apple-system,BlinkMacSystemFont,'SF Pro Display','Helvetica Neue',system-ui,sans-serif}
-:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--f);overflow-x:clip;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
@@ -382,6 +382,31 @@ nav.tabs a[aria-current=page] svg{stroke:var(--tint)}
 .wx.hot{color:var(--st-tired)}
 .hotl{display:flex;align-items:center;gap:6px;margin:0;font-size:.9375rem;color:var(--ink)}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* ---------- light mode (follows the phone's setting) ---------- */
+@media(prefers-color-scheme:light){
+:root{--bg:#f2f2f7;--panel:#fff;--panel2:#e5e5ea;--line:#d1d1d6;--ink:#1c1c1e;--ink2:#3a3a3c;--mute:#636366;--faint:#6e6e73;--fill:rgba(0,0,0,.07);
+--swim:#0a84c6;--bike:#e07800;--run:#e0204a;--strength:#9b3fd0;--rings:#a84fd6;--mobility:#1f97ad;
+--done:#1e7b34;--planned:#8f5a00;--skipped:#636366;--moved:#0040dd;--green:#1e7b34;--yellow:#8f5a00;--red:#c4001a;--accent:#1c1c1e;--tint:#1e7b34;
+--st-fresh:#1e7b34;--st-build:#0040dd;--st-steady:#1c1c1e;--st-tired:#8f5a00;--st-over:#c4001a}
+.top{background:rgba(242,242,247,.82);border-bottom-color:rgba(0,0,0,.12)}
+nav.tabs{background:rgba(249,249,249,.9);border-top-color:rgba(0,0,0,.12)}
+.tip{background:#fff;border-color:#d1d1d6;box-shadow:0 10px 28px rgba(0,0,0,.16)}
+.ses.isq{box-shadow:inset 0 0 0 1.5px rgba(0,0,0,.14)}
+.q{background:rgba(0,0,0,.08);color:var(--ink)}
+.sc,.ses .stp .sc{background:var(--fill)}
+.seg button[aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.16)}
+.btn{color:#fff}
+.rd .ring,.mr .ring{background:conic-gradient(var(--c) calc(var(--p)*1%),rgba(0,0,0,.08) 0)}
+.rd .note,.nh .note,.rv p,.rv ul,.ses .rvs,.ses .desc,.stp .sm,.gm b,.ddesc,.rs{color:var(--ink2)}
+.rec{color:#0040dd}.pva .p{color:#636366}
+.banner{background:#fff4d6;color:#5c4300;border-color:#f0d78a}
+.msg.err{color:#c4001a}.msg.ok{color:#1e7b34}
+#dd .pn,#dd .bar{background:var(--bg)}
+.day.today{background:linear-gradient(90deg,rgba(0,0,0,.05),transparent)}
+.card[data-dd]:hover,.ses[data-dd]:hover,.st[data-dd]:hover{border-color:#c7c7cc}
+.ses .act span.lk{border-bottom-color:#c7c7cc}
+.phases div{color:#fff}
+}
 </style>
 </head>
 <body>
@@ -395,8 +420,8 @@ nav.tabs a[aria-current=page] svg{stroke:var(--tint)}
 <a href="#food"><svg viewBox="0 0 24 24"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 8h3"/></svg>Nutrition</a>
 <a href="#plan"><svg viewBox="0 0 24 24"><path d="M4 20V10M9 20V6M14 20v-8M19 20V4"/></svg>Plan</a>
 </div></nav>
-<script src="config.js?v=202612091005"></script>
-<script src="sample.js?v=202612091005"></script>
-<script src="app.js?v=202612091005"></script>
+<script src="config.js?v=202612091009"></script>
+<script src="sample.js?v=202612091009"></script>
+<script src="app.js?v=202612091009"></script>
 </body>
 </html>
