@@ -117,7 +117,7 @@ window.makeSample = function () {
     },
     tests: [
       { test: 'CSS', week: 2, done: '2026-12-02', result: '1:52/100m (400 in 7:22, 200 in 3:30)' },
-      { test: 'FTP', week: 3, done: null, result: null },
+      { test: 'FTP', week: 1, done: '2026-11-26', result: '235 W (20 min at 247 W)' },
       { test: 'LTHR', week: 4, done: null, result: null },
       { test: 'CSS', week: 12, done: null, result: null },
       { test: 'FTP', week: 13, done: null, result: null },

@@ -37,6 +37,20 @@ const FORM = {
   raceLineDays: 112,    // show the race-day line on the main screens only in the last 16 weeks
   loadPerMin: { run: 1.2, bike: 0.9, swim: 0.6, strength: 0.6, rings: 0.6, mobility: 0.2 }, // when my own history has too few sessions with load
 };
+// Race-time prediction. Optimistic and conservative ends of each factor; the headline is the middle, rounded.
+const RACE_MODEL = {
+  weeksBack: 6,                         // use sessions from the last 6 weeks
+  swim: { slower: [0.05, 0.08],         // open water + 3.8 km: 5–8% slower than recent steady pool pace
+          cssToSteady: 1.05,            // no steady swims yet: CSS pace + 5% stands in for steady pace
+          minSwims: 2, minMin: 15 },
+  bike: { ftpFrac: [0.75, 0.68],        // Ironman power = 68–75% of latest FTP
+          minRides: 3, minMin: 30,      // rides with power used to learn my speed-vs-power (speed ∝ power^⅓)
+          indoor: /indoor|trainer|turbo|zwift|rollers/i },
+  run: { fade: [0.10, 0.15],            // marathon after 180 km: 10–15% slower than recent long/easy pace
+         minRuns: 2, minMin: 30, longest: 3 },
+  t1: 5, t2: 3,                         // transition minutes
+  roundTo: 5,                           // headline rounded to 5 min; legs to the minute
+};
 
 // ---------- state ----------
 let D = null, SRC = 'loading', NOTE = '', DB = null, META = null, SES = {}, DAY = {}, HIST = [], UPD = [];
@@ -768,6 +782,67 @@ function ddForm() {
   return h;
 }
 
+// ---------- race-time prediction ----------
+// From my own recent sessions (see RACE_MODEL at the top). Needs swims, rides with power + an FTP, and runs; otherwise says what's missing.
+const median = a => { const v = a.filter(isNum).sort((x, y) => x - y); return v.length ? v[Math.floor(v.length / 2)] : null; };
+function ftpAt(d) {
+  const T = arr(D.tests).filter(x => x && /ftp/i.test(x.test || '') && x.done && x.done <= d && x.result).map(x => ({ d: x.done, w: +(String(x.result).match(/(\d{2,3})\s*w/i)?.[1]) })).filter(x => isNum(x.w)).sort((a, b) => a.d.localeCompare(b.d));
+  if (T.length) return { w: T[T.length - 1].w, src: `FTP test ${fd(T[T.length - 1].d, { day: 'numeric', month: 'short' })}` };
+  return isNum(D.zones?.bike?.ftp_w) ? { w: D.zones.bike.ftp_w, src: 'FTP in your zones' } : null;
+}
+function predictAt(d) {
+  const M = RACE_MODEL, from = ymd(addD(pd(d), -M.weeksBack * 7));
+  const done = sp => D.sessions.filter(s => s.sport === sp && s.status === 'done' && s.date > from && s.date <= d && s.actual && isNum(s.actual.min) && isNum(s.actual.km) && s.actual.km > 0);
+  const out = { legs: {}, missing: [] };
+  // swim: steady pace per 100 m
+  const sw = done('swim').filter(s => !isQ(s) && s.actual.min >= M.swim.minMin), css = D.zones?.swim?.css_s_per_100;
+  const swBase = sw.length >= M.swim.minSwims ? sw.reduce((a, s) => a + s.actual.min * 60, 0) / sw.reduce((a, s) => a + s.actual.km * 10, 0) : isNum(css) ? css * M.swim.cssToSteady : null;
+  if (isNum(swBase)) out.legs.swim = { base: swBase, lo: RACE_KM.swim * 10 * swBase * (1 + M.swim.slower[0]) / 60, hi: RACE_KM.swim * 10 * swBase * (1 + M.swim.slower[1]) / 60, n: sw.length, src: sw.length >= M.swim.minSwims ? `${sw.length} steady swims` : 'your CSS' };
+  else out.missing.push('swim');
+  // bike: target power from FTP, speed from my own speed-vs-power
+  const ftp = ftpAt(d), rides = done('bike').filter(s => s.actual.min >= M.bike.minMin && isNum(s.actual.avg_power) && s.actual.avg_power > 0 && !M.bike.indoor.test(s.title || ''));
+  const k = rides.length >= M.bike.minRides ? median(rides.map(s => (s.actual.km / (s.actual.min / 60)) / Math.cbrt(s.actual.avg_power))) : null;
+  if (ftp && k) { const P = M.bike.ftpFrac.map(f => f * ftp.w), v = P.map(p => k * Math.cbrt(p)); out.legs.bike = { ftp, P, v, lo: RACE_KM.bike / v[0] * 60, hi: RACE_KM.bike / v[1] * 60, n: rides.length }; }
+  else out.missing.push(!ftp ? 'ftp' : 'rides');
+  // run: longest recent easy runs, plus Ironman fade
+  const rn = done('run').filter(s => !isQ(s) && s.actual.min >= M.run.minMin).sort((a, b) => b.actual.km - a.actual.km).slice(0, M.run.longest);
+  if (rn.length >= M.run.minRuns) { const pace = rn.reduce((a, s) => a + s.actual.min * 60, 0) / rn.reduce((a, s) => a + s.actual.km, 0), hr = avg(rn.map(s => s.actual.avg_hr));
+    out.legs.run = { pace, hr, lo: RACE_KM.run * pace * (1 + M.run.fade[0]) / 60, hi: RACE_KM.run * pace * (1 + M.run.fade[1]) / 60, n: rn.length }; }
+  else out.missing.push('run');
+  out.ok = !out.missing.length;
+  if (out.ok) { const L = out.legs; out.lo = L.swim.lo + L.bike.lo + L.run.lo + M.t1 + M.t2; out.hi = L.swim.hi + L.bike.hi + L.run.hi + M.t1 + M.t2; out.mid = (out.lo + out.hi) / 2; }
+  return out;
+}
+const MISSING_TXT = { ftp: 'Do an FTP test to unlock this.', rides: 'Needs a few rides with power.', swim: 'Needs a couple of recent swims.', run: 'Needs a few runs of 30+ minutes.' };
+const roundTo = (m, k) => Math.round(m / k) * k;
+function predCard() {
+  const t = today(), p = predictAt(t);
+  if (!p.ok) return `<section class="card pr"${ddA('pred')} aria-label="Race-time prediction: not enough data yet. ${esc(MISSING_TXT[p.missing[0]])} Tap for details."><div class="prk">Predicted Ironman time</div><p class="fmt">Not enough data to predict yet.</p><p class="sub" style="margin:2px 0 0">${MISSING_TXT[p.missing[0]]}</p></section>`;
+  const q = predictAt(ymd(addD(pd(t), -28)));
+  const dm = q.ok ? Math.round(p.mid - q.mid) : null;
+  const chg = dm == null ? '' : Math.abs(dm) < 3 ? 'About the same as last month.' : `${Math.abs(dm)} min ${dm < 0 ? 'faster' : 'slower'} than last month.`;
+  const big = hm(roundTo(p.mid, RACE_MODEL.roundTo));
+  return `<section class="card pr"${ddA('pred')} aria-label="${esc(`Predicted Ironman time about ${big.replace(':', ' hours ')} minutes. ${chg ? chg + ' ' : ''}Tap for details.`)}">
+    <div class="prk">Predicted Ironman time</div><div class="prt">~${big}</div>${chg ? `<p class="sub" style="margin:0">${chg}</p>` : ''}</section>`;
+}
+function ddPred() {
+  const t = today(), p = predictAt(t), M = RACE_MODEL, rd = raceDate();
+  let h = ddH('Race prediction', rd ? `${esc(D.plan?.race?.name || 'Race')} · ${esc(fd(rd, { day: 'numeric', month: 'long', year: 'numeric' }))}` : 'Full Ironman distance');
+  const rg = (a, b) => `${hm(Math.round(a))}–${hm(Math.round(b))}`;
+  if (p.ok) h += `<div class="prt" style="margin-top:4px">~${hm(roundTo(p.mid, M.roundTo))}</div><p class="sub" style="margin:0 0 8px">Range ${rg(p.lo, p.hi)}, optimistic to conservative</p>`;
+  else h += `<p class="fmt">Not enough data to predict yet.</p>`;
+  const L = p.legs, leg = (name, x, what, need) => `<div class="prl"><b>${name}</b>${x ? `<span class="prv">${hm(Math.round((x.lo + x.hi) / 2))}</span><span class="sub">${rg(x.lo, x.hi)} · ${what}</span>` : `<span class="sub">${need}</span>`}</div>`;
+  h += h3('Leg by leg')
+    + leg('Swim 3.8 km', L.swim, L.swim ? `${mss(L.swim.base)}/100 m before open-water slowdown` : '', MISSING_TXT.swim)
+    + `<div class="prl"><b>Transition 1</b><span class="prv">${hm(M.t1)}</span></div>`
+    + leg('Bike 180 km', L.bike, L.bike ? `${Math.round(L.bike.P[1])}–${Math.round(L.bike.P[0])} W, ${r1(L.bike.v[1])}–${r1(L.bike.v[0])} km/h` : '', MISSING_TXT[p.missing.find(x => x === 'ftp' || x === 'rides')] || '')
+    + `<div class="prl"><b>Transition 2</b><span class="prv">${hm(M.t2)}</span></div>`
+    + leg('Run 42.2 km', L.run, L.run ? `${mss(L.run.pace * (1 + M.run.fade[0]))}–${mss(L.run.pace * (1 + M.run.fade[1]))} /km` : '', MISSING_TXT.run);
+  h += h3('Based on') + `<p class="sub">${[L.swim && `Swim: ${L.swim.src}, ${mss(L.swim.base)}/100 m.`, L.bike && `Bike: ${L.bike.ftp.src} (${L.bike.ftp.w} W) and ${L.bike.n} rides with power.`, L.run && `Run: your ${L.run.n} longest easy runs, ${mss(L.run.pace)} /km${isNum(L.run.hr) ? ` at ${Math.round(L.run.hr)} bpm` : ''}.`].filter(Boolean).join('<br>') || 'No recent sessions yet.'}<br>Last ${M.weeksBack} weeks only.</p>`;
+  h += h3('Assumptions') + `<p class="sub">Swim ${Math.round(M.swim.slower[0] * 100)}–${Math.round(M.swim.slower[1] * 100)}% slower in open water. Bike at ${Math.round(M.bike.ftpFrac[1] * 100)}–${Math.round(M.bike.ftpFrac[0] * 100)}% of FTP, with speed from your own rides. Run ${Math.round(M.run.fade[0] * 100)}–${Math.round(M.run.fade[1] * 100)}% slower than your long-run pace. Transitions ${M.t1} + ${M.t2} min. Flat course, normal weather.</p>`;
+  return h;
+}
+
 // ---------- performance (the Trends tab) ----------
 // Analyses Garmin does not give: efficiency trends, distance vs race distance, plan adherence, easy-HR discipline.
 // Everything comes from the session data the coach already sends. Recovery charts sit in a fold at the bottom.
@@ -889,6 +964,7 @@ function scrTrends() {
   <div class="seg" role="group" aria-label="Range">${['4w', '12w', '1y', 'all'].map(r => `<button data-range="${r}" aria-pressed="${range === r}">${r === 'all' ? 'All' : r}</button>`).join('')}</div>
   ${formTrendsCard(from, t)}
   <h2>Ironman distance</h2>
+  ${predCard()}
   ${raceCard()}
   ${multiBox('Longest session each week', '', ['swim', 'bike', 'run'].map(sp => ({ id: 'cLong_' + sp, label: `<span class="dot" style="background:${sc(sp)}"></span>${SPORT_NAME[sp]} <span class="sub">% of ${RACE_KM[sp]} km</span>`, val: (() => { const k = longKm(sp).filter(isNum).pop(); return isNum(k) ? `${Math.round(k / RACE_KM[sp] * 100)}% <span class="sub">· ${k.toFixed(1)} km</span>` : ''; })() })), '', null)}
   ${note('Your longest swim, ride and run of each week, as a share of the race distance. 100% = race distance.')}
@@ -1084,7 +1160,7 @@ function ddDraw(keep) {
 }
 function ddBody(key) {
   const i = key.indexOf(':'), t = i < 0 ? key : key.slice(0, i), a = i < 0 ? '' : key.slice(i + 1);
-  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm }[t];
+  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred }[t];
   return F ? F(a) : '<div class="empty">Nothing to show.</div>';
 }
 const ddc = (fn, h = 180) => { const id = 'ddc' + ddCharts.length; ddCharts.push([id, fn]); return `<div class="fig" id="${id}" style="height:${h}px"><svg></svg></div>`; };
@@ -1573,7 +1649,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612091001';
+const APP_V = '202612091002';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
