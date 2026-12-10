@@ -2,10 +2,12 @@
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const SPORTS = ['swim', 'bike', 'run', 'strength', 'rings', 'mobility'];
+const SPORTS = ['swim', 'bike', 'run', 'rings', 'mobility']; // old 'strength' sessions are shown as rings (one "Strength" sport)
 const STATUS = ['planned', 'done', 'skipped', 'moved'];
 const FLAGS = ['green', 'yellow', 'red'];
-const SPORT_NAME = { swim: 'Swim', bike: 'Bike', run: 'Run', strength: 'Strength', rings: 'Rings', mobility: 'Mobility' };
+const SPORT_WORD = { swim: 'Swim', bike: 'Bike', run: 'Run', strength: 'Strength', rings: 'Strength', mobility: 'Mobility' };
+const SPORT_ICON = { swim: '🏊‍♂️', bike: '🚴‍♂️', run: '🏃‍♂️', strength: '🏋🏽‍♂️', rings: '🏋🏽‍♂️', mobility: '🧘‍♂️' };
+const SPORT_NAME = Object.fromEntries(Object.keys(SPORT_WORD).map(k => [k, SPORT_ICON[k] + ' ' + SPORT_WORD[k]]));
 const sc = s => SPORTS.includes(s) ? `var(--${s})` : 'var(--mute)';
 const pd = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -23,7 +25,7 @@ const QUAL = /interval|tempo|threshold|vo2|ftp|css|test|sweet ?spot|race pace|hi
 const isQ = s => s.quality === true || (s.quality !== false && QUAL.test(`${s.title || ''}`));
 const arr = v => Array.isArray(v) ? v : [];
 // slot_minutes keys are slot names (long_run, swim1, midweek_ride, strength_each…): map them to a sport.
-const slotSport = k => /swim/i.test(k) ? 'swim' : /ride|bike/i.test(k) ? 'bike' : /run/i.test(k) ? 'run' : /strength/i.test(k) ? 'strength' : /ring/i.test(k) ? 'rings' : /mobil/i.test(k) ? 'mobility' : null;
+const slotSport = k => /swim/i.test(k) ? 'swim' : /ride|bike/i.test(k) ? 'bike' : /run/i.test(k) ? 'run' : /strength|ring/i.test(k) ? 'rings' : /mobil/i.test(k) ? 'mobility' : null;
 const slotName = k => String(k).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 
 // ---------- models (tune here) ----------
@@ -72,7 +74,7 @@ function assemble() {
   norm();
 }
 function norm() {
-  D.sessions = arr(D.sessions).filter(s => s && pd(s.date)).sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
+  D.sessions = arr(D.sessions).filter(s => s && pd(s.date)).map(s => s.sport === 'strength' ? { ...s, sport: 'rings' } : s).sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
   D.daily = arr(D.daily).filter(x => x && pd(x.date)).sort((a, b) => a.date.localeCompare(b.date));
   D.weeks = arr(D.weeks).filter(w => w && isNum(w.week)).sort((a, b) => a.week - b.week);
   D.phases = arr(D.phases).filter(Boolean);
@@ -492,7 +494,7 @@ function scrWeek() {
   </div>
   <h2>Days</h2>
   ${days.map(dd => { const ds = ss.filter(s => s.date === dd), d = pd(dd); return `<div class="day${dd === t ? ' today' : ''}"><div class="dl lk"${ddA('day:' + dd)}>${d.getDate()}<small>${d.toLocaleDateString('en-GB', { weekday: 'short' })}</small></div>
-    <div>${ds.length ? ds.map(s => `<div class="mini lk"${ddA('s:' + sesId(s))}><span class="dot" style="background:${sc(s.sport)}"></span><span class="tt">${esc(s.title || SPORT_NAME[s.sport] || 'Session')}${isQ(s) ? ' <span class="pill q">Quality</span>' : ''}</span><span class="mm">${hm(s.status === 'done' && isNum(s.actual?.min) ? s.actual.min : s.planned_min) ?? ''}</span><span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span></div>`).join('') : '<span class="nd">Rest</span>'}</div></div>`; }).join('')}`;
+    <div>${ds.length ? ds.map(s => `<div class="mini lk"${ddA('s:' + sesId(s))}><span class="dot" style="background:${sc(s.sport)}"></span><span class="tt">${esc(s.title ? (SPORT_ICON[s.sport] ? SPORT_ICON[s.sport] + ' ' : '') + s.title : SPORT_NAME[s.sport] || 'Session')}${isQ(s) ? ' <span class="pill q">Quality</span>' : ''}</span><span class="mm">${hm(s.status === 'done' && isNum(s.actual?.min) ? s.actual.min : s.planned_min) ?? ''}</span><span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span></div>`).join('') : '<span class="nd">Rest</span>'}</div></div>`; }).join('')}`;
 }
 
 function scrPlan() {
@@ -1311,7 +1313,7 @@ const st = (k, v, dd, sub) => `<div class="st"${dd ? ddA(dd) : ''}><div class="k
 const sts = cells => `<div class="sts">${cells.join('')}</div>`;
 const h3 = t => `<h3>${t}</h3>`;
 const dlt = (v, ref, fmt, goodUp) => { if (!isNum(v) || !isNum(ref)) return ''; const d = v - ref; if (Math.abs(d) < 1e-9) return '<span class="eq">same</span>'; const cls = goodUp == null ? 'eq' : (d > 0) === goodUp ? 'up' : 'dn'; return `<span class="${cls}">${d > 0 ? '+' : '−'}${esc(fmt(Math.abs(d)))}</span>`; };
-const sesRow = (s, right) => `<div class="mini lk"${ddA('s:' + sesId(s))}><span class="dot" style="background:${sc(s.sport)}"></span><span class="mm">${esc(fd(s.date, { day: 'numeric', month: 'short', year: '2-digit' }))}</span><span class="tt">${esc(s.title || SPORT_NAME[s.sport] || 'Session')}${isQ(s) ? ' <span class="pill q">Quality</span>' : ''}</span>${right != null ? `<span class="mm">${esc(right)}</span>` : `<span class="mm">${hm(s.status === 'done' && isNum(s.actual?.min) ? s.actual.min : s.planned_min) ?? ''}</span><span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span>`}</div>`;
+const sesRow = (s, right) => `<div class="mini lk"${ddA('s:' + sesId(s))}><span class="dot" style="background:${sc(s.sport)}"></span><span class="mm">${esc(fd(s.date, { day: 'numeric', month: 'short', year: '2-digit' }))}</span><span class="tt">${esc(s.title ? (SPORT_ICON[s.sport] ? SPORT_ICON[s.sport] + ' ' : '') + s.title : SPORT_NAME[s.sport] || 'Session')}${isQ(s) ? ' <span class="pill q">Quality</span>' : ''}</span>${right != null ? `<span class="mm">${esc(right)}</span>` : `<span class="mm">${hm(s.status === 'done' && isNum(s.actual?.min) ? s.actual.min : s.planned_min) ?? ''}</span><span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span>`}</div>`;
 const dayXs = (a, b) => { const xs = []; for (let d = pd(a); ymd(d) <= b; d = addD(d, 1)) xs.push(ymd(d)); return xs; };
 
 function ddMetric(k) {
@@ -1372,7 +1374,7 @@ function ddSes(id) {
   const cmp = keys.filter(k => k !== 'load').map(k => { const pv = avg(prev.map(o => smVal(o, k))); return [k, pv]; });
   const wn = weekOf(s.date), dy = D.daily.find(d => d.date === s.date);
   const pl = isNum(s.planned_min) && isNum(a.min) ? Math.round(a.min / s.planned_min * 100) : null;
-  return ddH(esc(s.title || SPORT_NAME[sp] || 'Session'), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${s.start ? ' · ' + esc(s.start) + (s.end ? '–' + esc(s.end) : '') : ''}`, sc(sp))
+  return ddH(esc(s.title ? (SPORT_ICON[sp] ? SPORT_ICON[sp] + ' ' : '') + s.title : SPORT_NAME[sp] || 'Session'), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${s.start ? ' · ' + esc(s.start) + (s.end ? '–' + esc(s.end) : '') : ''}`, sc(sp))
     + `<p style="display:flex;gap:6px;flex-wrap:wrap"><span class="chip lk"${ddA('sp:' + sp)} style="--c0:${sc(sp)}"><span class="dot"></span>${esc(SPORT_NAME[sp] || sp || 'Session')} ›</span><span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span>${isQ(s) ? '<span class="pill q">Quality</span>' : ''}${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>`
     + (s.review ? `<div class="ddrv">${reviewView(s)}</div>` : '')
     + (isNum(s.planned_min) || isNum(a.min) ? sts([st('Planned', hm(s.planned_min)), st('Done', hm(a.min), null, pl != null ? `<span class="${pl >= 90 ? 'up' : 'eq'}">${pl}% of plan</span>` : '')]) : '')
@@ -1381,7 +1383,7 @@ function ddSes(id) {
     + wxBlock(s)
     + (s.status === 'done' && !s.workout && s.description ? (s.review ? `<details class="dfull"><summary>Coach's notes</summary><div class="desc ddesc">${esc(s.description)}</div></details>` : h3("Coach's notes") + `<div class="desc ddesc">${esc(s.description)}</div>`) : '')
     + ((s.status !== 'done' || s.workout) && (s.description || s.workout) ? h3(s.status === 'done' ? 'What was planned' : 'Workout') + `<div class="ddwo">${wkView(s)}</div>` + (s.description && (s.workout || wkOf(s).steps.length || wkOf(s).tg.length) ? `<details class="dfull"><summary>Coach's full text</summary><div class="desc ddesc">${esc(s.description)}</div></details>` : '') : '')
-    + (prev.length && cmp.length ? h3(prev.length === 1 ? `Compared with your previous ${esc((SPORT_NAME[sp] || sp).toLowerCase())} session` : `Compared with your last ${prev.length} ${esc((SPORT_NAME[sp] || sp).toLowerCase())} sessions`) + sts(cmp.map(([k, pv]) => st(smLbl(sp, k) + ' avg', smFmt(sp, k, pv), null, dlt(smVal(s, k), pv, v => smFmt(sp, k, v) ?? '', higherBetter(sp, k)) ? dlt(smVal(s, k), pv, v => smFmt(sp, k, v) ?? '', higherBetter(sp, k)) + ' this one' : ''))) : '')
+    + (prev.length && cmp.length ? h3(prev.length === 1 ? `Compared with your previous ${esc((SPORT_WORD[sp] || sp).toLowerCase())} session` : `Compared with your last ${prev.length} ${esc((SPORT_WORD[sp] || sp).toLowerCase())} sessions`) + sts(cmp.map(([k, pv]) => st(smLbl(sp, k) + ' avg', smFmt(sp, k, pv), null, dlt(smVal(s, k), pv, v => smFmt(sp, k, v) ?? '', higherBetter(sp, k)) ? dlt(smVal(s, k), pv, v => smFmt(sp, k, v) ?? '', higherBetter(sp, k)) + ' this one' : ''))) : '')
     + (dy ? h3('That morning') + sts(['training_readiness', 'sleep_hours', 'hrv_overnight_ms', 'rhr_bpm'].map(k => st(MET[k].l, mFmt(k, dy[k]), 'day:' + s.date))) : '')
     + (prev.length ? h3('Previous sessions') + prev.slice().reverse().map(o => sesRow(o)).join('') : '');
 }
@@ -1793,7 +1795,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612100734';
+const APP_V = '202612102012';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
