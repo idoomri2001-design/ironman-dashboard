@@ -1289,7 +1289,6 @@ function mount(list, ros, root) {
   }
 }
 function ddDraw(keep) {
-  if (keep && String(DDS[DDS.length - 1] || '').startsWith('ed:') && $('#dd form.edf')) return; // keep what is being typed
   ddROs.forEach(r => r.disconnect()); ddROs.length = 0; ddCharts.length = 0;
   const el = $('#dd'); if (!el) return;
   if (!DDS.length || !D) { el.hidden = true; el.innerHTML = ''; document.body.style.overflow = ''; return; }
@@ -1301,114 +1300,9 @@ function ddDraw(keep) {
   mount(ddCharts, ddROs, el);
   if (!keep) el.querySelector('.ib')?.focus({ preventScroll: true });
 }
-// ---------- editing my own data ----------
-// Edits go to the same Google Sheet the coach bot writes to, with the write key (entered once, kept on this phone).
-// A planned session (name, date, time, length), a done session's results, a day's nutrition, and the race. All are a full write of fresh data.
-// An edited session is marked edited_by: 'ido' so the coach keeps it. All screens recompute from the saved data.
-const WKK = 'im_wk', canEdit = () => !!API && SRC !== 'sample';
-const editBtn = (key, label = 'Edit') => canEdit() ? `<button class="btn ghost edb"${ddA('ed:' + key)}>${label}</button>` : '';
-const edMark = x => { x.edited_by = 'ido'; x.edited_at = new Date().toISOString(); return x; };
-// One field: [name, label, kind, value, extra]. kind: int | text | date | time
-function edField([n, l, k, v, x = {}]) {
-  const id = 'ef_' + n.replace(/\W/g, '_'), hint = x.hint ? `<span class="sub">${esc(x.hint)}</span>` : '';
-  const val = v ?? '';
-  const type = k === 'date' ? 'date' : k === 'time' ? 'time' : 'text';
-  const im = k === 'num' ? ' inputmode="decimal"' : k === 'int' ? ' inputmode="numeric"' : '';
-  return `<label class="edl" for="${id}">${esc(l)}</label><input id="${id}" name="${esc(n)}" type="${type}"${im} value="${esc(val)}" autocomplete="off"${x.req ? ' required' : ''}>${hint}`;
-}
-// Planned session: name, date, start time and length. Moving it to another day changes its key in the Sheet,
-// so this is a full write of fresh data (the old entry is replaced, not duplicated).
-const EDIT = {
-  plan: id => { const s = findSes(id); if (!s || s.status !== 'planned') return null;
-    const E = { title: 'Edit planned session', sub: `${SPORT_NAME[s.sport] || 'Session'}`,
-      fields: [['title', 'Name', 'text', s.title || ''], ['date', 'Date', 'date', s.date, { req: true }], ['start', 'Start time', 'time', s.start || ''], ['planned_min', 'Length (minutes)', 'int', s.planned_min]],
-      mode: 'full', apply: (R, v) => { const t = arr(R.sessions).find(o => sesId(o) === id); if (!t) throw new Error('This session is no longer in the data.');
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(v.date)) throw new Error('Pick a date.');
-        if (arr(R.sessions).some(o => o !== t && o.date === v.date && (o.start || '') === (v.start || '') && o.sport === t.sport)) throw new Error(`There is already a ${(SPORT_NAME[t.sport] || 'session').toLowerCase()} session at that time that day.`);
-        const was = `${t.title || ''} ${t.date}${t.start ? ' ' + t.start : ''}`;
-        Object.assign(t, { title: v.title || t.title, date: v.date, start: v.start || null, planned_min: v.planned_min });
-        if (v.start && isNum(v.planned_min)) { const [h, m] = v.start.split(':').map(Number), e = h * 60 + m + v.planned_min; t.end = `${String(Math.floor(e / 60) % 24).padStart(2, '0')}:${String(e % 60).padStart(2, '0')}`; } else delete t.end;
-        E.newKey = 's:' + sesId(t); edMark(t); addLog(R, `Ido changed a planned session in the app: ${was} → ${t.date}${t.start ? ' ' + t.start : ''}, ${isNum(t.planned_min) ? t.planned_min + ' min' : 'no length'}.`); return R; } }; return E; },
-  // Done session: its results. The app recalculates pace, form, the prediction and the rest from these.
-  done: id => { const s = findSes(id); if (!s || s.status !== 'done') return null; const a = s.actual || {};
-    return { title: 'Edit results', sub: `${s.title || SPORT_NAME[s.sport] || 'Session'} · ${fd(s.date, { day: 'numeric', month: 'short' })}`,
-      fields: [['min', 'Time (minutes)', 'num', a.min], ['km', 'Distance (km)', 'num', a.km], ['avg_hr', 'Average heart rate (bpm)', 'int', a.avg_hr], ['avg_power', 'Average power (W)', 'int', a.avg_power], ['rpe', 'Effort (RPE 1–10)', 'num', a.rpe]],
-      mode: 'full', apply: (R, v) => { const t = arr(R.sessions).find(o => sesId(o) === id); if (!t) throw new Error('This session is no longer in the data.');
-        if (isNum(v.rpe) && v.rpe > 10) throw new Error('Effort is 1 to 10.');
-        const old = t.actual || {}, ks = ['min', 'km', 'avg_hr', 'avg_power', 'rpe'], ch = ks.filter(k => v[k] !== (old[k] ?? null));
-        t.actual = Object.assign({}, old, v); edMark(t);
-        if (ch.length) addLog(R, `Ido corrected the results of ${t.title || t.sport} on ${t.date} in the app: ${ch.map(k => `${k} ${old[k] ?? '—'} → ${v[k] ?? '—'}`).join(', ')}.`); return R; } }; },
-  // Nutrition for a day: calories eaten and macros. Burned stays from Garmin; the balance and status are worked out again.
-  food: date => { const n = D.daily.find(d => d.date === date)?.nutrition || {};
-    return { title: 'Edit nutrition', sub: fd(date, { weekday: 'long', day: 'numeric', month: 'long' }),
-      fields: [['kcal_in', 'Eaten (kcal)', 'int', n.kcal_in], ['protein_g', 'Protein (g)', 'int', n.protein_g], ['carbs_g', 'Carbs (g)', 'int', n.carbs_g], ['fat_g', 'Fat (g)', 'int', n.fat_g]],
-      mode: 'full', apply: (R, v) => { R.daily = arr(R.daily); let t = R.daily.find(o => o.date === date); if (!t) { t = { date }; R.daily.push(t); }
-        const old = t.nutrition || {}, ch = Object.keys(v).filter(k => v[k] !== (old[k] ?? null)), m = Object.assign({}, old, v);
-        delete m.status; if (isNum(m.kcal_in) && isNum(m.kcal_out)) m.balance_kcal = m.kcal_in - m.kcal_out; else delete m.balance_kcal;
-        t.nutrition = edMark(m);
-        if (ch.length) addLog(R, `Ido edited nutrition for ${date} in the app: ${ch.map(k => `${k} ${old[k] ?? '—'} → ${v[k] ?? '—'}`).join(', ')}.`); return R; } }; },
-  race: () => { const r0 = D.plan?.race, r = typeof r0 === 'string' ? { date: r0.slice(0, 10) } : r0 || {};
-    return { title: 'Edit race', sub: '', fields: [['name', 'Race name', 'text', r.name || ''], ['date', 'Race date', 'date', r.date || '']],
-      mode: 'full', apply: (R, v) => { R.plan = R.plan || {}; R.plan.race = v.date ? { ...(typeof R.plan.race === 'object' ? R.plan.race : {}), name: v.name || 'Ironman', date: v.date } : null; addLog(R, `Ido set the race in the app: ${v.name || 'Ironman'}, ${v.date || 'no date'}.`); return R; } }; },
-};
-const pick = (v, ks) => Object.fromEntries(ks.filter(k => k in v).map(k => [k, v[k]]));
-const addLog = (R, change) => { R.coach_log = arr(R.coach_log).concat({ date: today(), change }); };
-function ddEdit(arg) {
-  const i = arg.indexOf(':'), t = i < 0 ? arg : arg.slice(0, i), a = i < 0 ? '' : arg.slice(i + 1), E = EDIT[t]?.(a);
-  if (!E) return '<div class="empty">This can no longer be edited.</div>';
-  const kinds = Object.fromEntries(E.fields.map(f => [f[0], f[2]]));
-  return ddH(esc(E.title), esc(E.sub)) + `<form class="edf" data-edit="${esc(arg)}" data-kinds="${esc(JSON.stringify(kinds))}" novalidate>
-    ${E.fields.map(edField).join('')}
-    <p class="sub">Leave a box empty to clear it. The app recalculates everything from what you save.</p>
-    ${localStorage.getItem(WKK) ? '' : `<label class="edl" for="ef_key">Write key</label><input id="ef_key" type="password" autocomplete="off" required><span class="sub">Needed once: the same write key the coach bot uses. It stays on this phone.</span>`}
-    <p class="msg" id="edMsg" role="status" aria-live="polite"></p>
-    <div class="edbar"><button class="btn" type="submit">Save</button><button class="btn ghost" type="button" data-ddback>Cancel</button></div></form>`;
-}
-// Reads the form: empty = null, numbers checked.
-function edValues(f) {
-  const kinds = JSON.parse(f.dataset.kinds), v = {}, bad = [];
-  for (const [n, k] of Object.entries(kinds)) {
-    const raw = (f.elements[n]?.value ?? '').trim();
-    if (k === 'num' || k === 'int') { if (raw === '') v[n] = null; else { const x = +raw.replace(',', '.'); if (!isFinite(x) || x < 0) bad.push(n); else v[n] = k === 'int' ? Math.round(x) : x; } }
-    else v[n] = raw;
-  }
-  return { v, bad };
-}
-async function edPost(body) {
-  const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
-  const j = await r.json(); if (!j.ok) { const e = new Error((j.details && j.details[0]) || j.error); e.code = j.error; throw e; } return j;
-}
-async function edSave(f) {
-  const m = $('#edMsg'), btn = f.querySelector('[type=submit]'), arg = f.dataset.edit, i = arg.indexOf(':');
-  const E = EDIT[i < 0 ? arg : arg.slice(0, i)]?.(i < 0 ? '' : arg.slice(i + 1));
-  const { v, bad } = edValues(f);
-  if (bad.length) { m.className = 'msg err'; m.textContent = 'Check: ' + bad.map(n => f.querySelector(`label[for="ef_${n.replace(/\W/g, '_')}"]`)?.textContent || n).join(', ') + '.'; f.elements[bad[0]]?.focus(); return; }
-  const kIn = $('#ef_key'), key = kIn ? kIn.value.trim() : localStorage.getItem(WKK);
-  if (!key) { m.className = 'msg err'; m.textContent = 'Enter the write key.'; kIn?.focus(); return; }
-  btn.disabled = true; m.className = 'msg'; m.textContent = 'Saving…';
-  try {
-    const fresh = (await edPost({ action: 'read', password: localStorage.getItem(PWK) })).data; // edit the latest copy, not an old one
-    if (!fresh) throw new Error('The Sheet has no data yet.');
-    const out = E.apply(fresh, v);
-    out.updated = new Date().toISOString(); await edPost({ action: 'write', key, mode: 'full', data: out });
-    if (kIn) localStorage.setItem(WKK, key);
-    m.className = 'msg ok'; m.textContent = 'Saved.';
-    await apiLoad();
-    if (E.newKey) { DDS.pop(); if (String(DDS[DDS.length - 1] || '').startsWith('s:')) DDS[DDS.length - 1] = E.newKey; ddDraw(); try { history.back(); } catch {} } // the session may have moved
-    else ddBack();
-  } catch (e) {
-    if (e.code === 'unauthorized' && /write key/i.test(e.message)) { localStorage.removeItem(WKK);
-      if (!$('#ef_key')) m.insertAdjacentHTML('beforebegin', '<label class="edl" for="ef_key">Write key</label><input id="ef_key" type="password" autocomplete="off" required><span class="sub">The same write key the coach bot uses. It stays on this phone.</span>'); }
-    m.className = 'msg err'; m.textContent = 'Not saved: ' + (e.message || e) + (e.code === 'unauthorized' && /write key/i.test(e.message) ? ' Enter the key again.' : '');
-    btn.disabled = false;
-  }
-}
-document.addEventListener('submit', e => { const f = e.target.closest?.('form.edf'); if (!f) return; e.preventDefault(); edSave(f); });
-const edited = x => x?.edited_by === 'ido' ? `<p class="sub edn">Edited by you${x.edited_at ? ' · ' + esc(fd(x.edited_at.slice(0, 10), { day: 'numeric', month: 'short' })) : ''}.</p>` : '';
-
 function ddBody(key) {
   const i = key.indexOf(':'), t = i < 0 ? key : key.slice(0, i), a = i < 0 ? '' : key.slice(i + 1);
-  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat, sleep: ddSleep, ed: ddEdit }[t];
+  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat, sleep: ddSleep }[t];
   return F ? F(a) : '<div class="empty">Nothing to show.</div>';
 }
 const ddc = (fn, h = 180) => { const id = 'ddc' + ddCharts.length; ddCharts.push([id, fn]); return `<div class="fig" id="${id}" style="height:${h}px"><svg></svg></div>`; };
@@ -1480,7 +1374,6 @@ function ddSes(id) {
   const pl = isNum(s.planned_min) && isNum(a.min) ? Math.round(a.min / s.planned_min * 100) : null;
   return ddH(esc(s.title || SPORT_NAME[sp] || 'Session'), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${s.start ? ' · ' + esc(s.start) + (s.end ? '–' + esc(s.end) : '') : ''}`, sc(sp))
     + `<p style="display:flex;gap:6px;flex-wrap:wrap"><span class="chip lk"${ddA('sp:' + sp)} style="--c0:${sc(sp)}"><span class="dot"></span>${esc(SPORT_NAME[sp] || sp || 'Session')} ›</span><span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span>${isQ(s) ? '<span class="pill q">Quality</span>' : ''}${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>`
-    + (canEdit() && (s.status === 'planned' || s.status === 'done') ? `<div class="edrow">${editBtn((s.status === 'done' ? 'done:' : 'plan:') + id, s.status === 'done' ? 'Edit results' : 'Edit')}</div>` : '') + edited(s)
     + (s.review ? `<div class="ddrv">${reviewView(s)}</div>` : '')
     + (isNum(s.planned_min) || isNum(a.min) ? sts([st('Planned', hm(s.planned_min)), st('Done', hm(a.min), null, pl != null ? `<span class="${pl >= 90 ? 'up' : 'eq'}">${pl}% of plan</span>` : '')]) : '')
     + (keys.length ? h3('Activity · tap for history') + sts(keys.map(k => st(smLbl(sp, k), smFmt(sp, k, smVal(s, k)), 'sm:' + sp + ':' + k))) : (s.status === 'done' ? '<div class="nd">No activity data synced.</div>' : ''))
@@ -1620,7 +1513,6 @@ function ddRace() {
     + sts([st('Days to race', days != null ? `${days}` : null), st('Weeks to race', days != null ? `${Math.ceil(days / 7)}` : null), st('Plan week', `${curWeekNo()}`, 'wk:' + curWeekNo(), D.weeks.length ? `of ${D.weeks.length}` : ''), st('Plan elapsed', el != null ? `${el}%` : null),
       st('Hours planned · whole plan', tgt ? hm(tgt) : null), st('Done so far', past.length ? hm(done) : null, null, tgtP ? `${Math.round(done / tgtP * 100)}% of target to date` : '')])
     + (el != null ? `<div class="meter" style="margin:6px 0 4px"><i style="width:${el}%;background:var(--accent)"></i></div><div class="lg"><span>${esc(fd(st0, { day: 'numeric', month: 'short', year: 'numeric' }))}</span><span style="margin-inline-start:auto">${esc(fd(end, { day: 'numeric', month: 'short', year: 'numeric' }))}</span></div>` : '')
-    + (canEdit() ? `<div class="edrow">${editBtn('race', r?.date ? 'Edit race' : 'Set race')}</div>` : '')
     + h3('Phases') + (D.phases.map(p => `<div class="mini lk"${ddA('ph:' + p.id)}><span class="dot" style="background:${phCol(p.id)}"></span><span class="tt">${esc(p.name)}</span><span class="mm">W${esc(p.week_from)}–${esc(p.week_to)}</span><span class="mm">${esc(fd(p.start, { day: 'numeric', month: 'short' }))}</span></div>`).join('') || '<div class="nd">No phases yet.</div>');
 }
 
@@ -1704,7 +1596,7 @@ function microWeek(ds, endDate) {
 function scrFood() {
   const ds = nutDays();
   const head = `<h1>Nutrition</h1><p class="h1s">What you ate vs what you burned</p>`;
-  if (!ds.length) return head + `<div class="card nempty"><div class="ne">🍽️</div><b>No nutrition data yet</b><p>At the end of each day, tell the coach what you ate. He compares it with the calories Garmin says you burned and the day shows up here.</p>${canEdit() ? `<div class="edrow" style="justify-content:center">${editBtn('food:' + today(), 'Add today yourself')}</div>` : ''}</div>`;
+  if (!ds.length) return head + `<div class="card nempty"><div class="ne">🍽️</div><b>No nutrition data yet</b><p>At the end of each day, tell the coach what you ate. He compares it with the calories Garmin says you burned and the day shows up here.</p></div>`;
   if (!ds.some(x => x.date === nutSel)) nutSel = ds[ds.length - 1].date;
   const i = ds.findIndex(x => x.date === nutSel), x = ds[i], n = x.nutrition, t = n.targets || {};
   const b = nutBal(n), S = nutState(n), mxK = Math.max(n.kcal_in || 0, n.kcal_out || 0, 1);
@@ -1718,8 +1610,7 @@ function scrFood() {
   const meals = arr(n.meals).filter(m => m && typeof m === 'object');
   const last = ds.slice(-14), wk = ds.slice(-7);
   const avgB = avg(wk.map(d => nutBal(d.nutrition))), defD = wk.filter(d => nutState(d.nutrition)?.st === 'deficit').length, avgP = avg(wk.map(d => d.nutrition.protein_g));
-  const addT = canEdit() && !ds.some(d => d.date === today()) ? `<div class="edrow">${editBtn('food:' + today(), 'Add today’s nutrition')}</div>` : '';
-  return head + addT + `
+  return head + `
   <div class="wnav"><button data-nmove="-1" aria-label="Previous day"${i <= 0 ? ' disabled' : ''}>‹</button><div class="mid"><b>${esc(fd(x.date, { weekday: 'long' }))}</b><span class="sub">${esc(fd(x.date, { day: 'numeric', month: 'long' }))}</span></div><button data-nmove="1" aria-label="Next day"${i >= ds.length - 1 ? ' disabled' : ''}>›</button></div>
   <section class="card nh">
     <div class="nst"><span class="pill" style="--pc:${S?.col || 'var(--faint)'}">${S ? S.label : 'No balance'}</span>${vsT ? `<span class="nvt" style="color:${vsT[1]}">${vsT[0]}</span>` : ''}</div>
@@ -1728,8 +1619,7 @@ function scrFood() {
     ${bar('Eaten', n.kcal_in, 'var(--tint)')}
     ${bar('Burned', n.kcal_out, 'var(--bike)', outSub)}
     ${n.note ? `<p class="note">${esc(n.note)}</p>` : ''}
-    ${n.estimated ? '<div class="nsub">Food calories are estimates.</div>' : ''}${n.edited_by === 'ido' ? '<div class="nsub">Edited by you.</div>' : ''}
-    ${canEdit() ? `<div class="edrow">${editBtn('food:' + x.date, 'Edit nutrition')}</div>` : ''}
+    ${n.estimated ? '<div class="nsub">Food calories are estimates.</div>' : ''}
   </section>
   ${hasMac ? `<h2>Macros</h2><section class="card"><div class="mrs">${MAC.map(ring).join('')}</div></section>` : ''}
   ${meals.length ? `<h2>Meals</h2><div class="lgrp">${meals.map(m => `<div class="meal"><div><b>${esc(m.name || 'Meal')}${m.time ? ` <span>${esc(m.time)}</span>` : ''}</b>${m.items ? `<p>${esc(m.items)}</p>` : ''}</div>${isNum(m.kcal) ? `<em>${kc(m.kcal)}<small> kcal</small></em>` : ''}</div>`).join('')}</div>` : ''}
@@ -1903,7 +1793,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612091911';
+const APP_V = '202612100734';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
