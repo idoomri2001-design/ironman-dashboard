@@ -1152,7 +1152,8 @@ function scrTests() {
 
 function scrLog() {
   const L = arr(D.coach_log).filter(x => x && (x.change || x.date)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-  const upd = D.updated ? new Date(D.updated) : null;
+  // The last write to the Sheet: a merge does not change D.updated, so take the newest of it and the write log.
+  const upd = [D.updated, ...UPD.map(u => u.received_at)].map(x => x ? new Date(x) : null).filter(x => x && !isNaN(x)).sort((x, y) => y - x)[0] || null;
   return `<p style="margin:0"><a class="sub" href="#plan" style="color:var(--tint);text-decoration:none">‹ Plan</a></p><h1>Coach log</h1>
   ${L.length ? `<ol class="log">${L.map(x => `<li><time>${esc(fd(x.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</time><p>${esc(x.change || '')}</p></li>`).join('')}</ol>` : '<div class="empty">No plan changes logged yet.</div>'}
   <h2>Data</h2>
@@ -1795,7 +1796,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612102033';
+const APP_V = '202612110940';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
