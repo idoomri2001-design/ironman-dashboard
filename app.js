@@ -17,6 +17,9 @@ const fd = (s, o = { weekday: 'short', day: 'numeric', month: 'short' }) => { co
 const isNum = v => typeof v === 'number' && isFinite(v);
 const ND = '<span class="nd">No data</span>';
 // All durations show as H:MM (4:45), never as decimal hours.
+// Exact duration in seconds: actual.sec if synced, else the sum of all laps (rests included) when it matches actual.min.
+const durSec = a => { if (!a) return null; if (isNum(a.sec) && a.sec > 0) return a.sec; const L = arr(a.laps).filter(l => isNum(l?.sec)); if (!L.length || !isNum(a.min)) return null; const t = L.reduce((x, l) => x + l.sec, 0); return Math.abs(t - a.min * 60) <= Math.max(90, a.min * 6) ? t : null; };
+const hms = sec => { const t = Math.round(sec); return `${Math.floor(t / 3600)}:${String(Math.floor(t / 60) % 60).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
 const hm = m => { if (!isNum(m)) return null; const t = Math.round(m); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
 const hh = h => isNum(h) ? hm(h * 60) : null;
 const hrs = m => hm(m);
@@ -391,7 +394,7 @@ function lapsBlock(s) {
 }
 function sesCard(s, full = true) {
   const a = s.actual || null, q = isQ(s);
-  const bits = a ? [['Time', hm(a.min), 'min'], ['Distance', isNum(a.km) ? `${a.km} km` : null, 'km'], [paceLbl(s.sport), smFmt(s.sport, 'pace', paceOf(s)), 'pace'], ['Avg HR', isNum(a.avg_hr) ? `${a.avg_hr} bpm` : null, 'avg_hr'], ['Power', isNum(a.avg_power) ? `${a.avg_power} W` : null, 'avg_power'], ['Load', isNum(a.load) ? a.load : null, 'load']].filter(x => x[1] != null) : [];
+  const bits = a ? [['Time', isNum(durSec(a)) ? hms(durSec(a)) : hm(a.min), 'min'], ['Distance', isNum(a.km) ? `${a.km} km` : null, 'km'], [paceLbl(s.sport), smFmt(s.sport, 'pace', paceOf(s)), 'pace'], ['Avg HR', isNum(a.avg_hr) ? `${a.avg_hr} bpm` : null, 'avg_hr'], ['Power', isNum(a.avg_power) ? `${a.avg_power} W` : null, 'avg_power'], ['Load', isNum(a.load) ? a.load : null, 'load']].filter(x => x[1] != null) : [];
   return `<article class="ses${q ? ' isq' : ''}"${ddA('s:' + sesId(s))}>
     <div class="h"><span class="chip" style="--c0:${sc(s.sport)}"><span class="dot"></span>${esc(SPORT_NAME[s.sport] || s.sport || 'Session')}</span>
       <span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(s.status || 'planned')}</span>${q ? '<span class="pill q">Quality</span>' : ''}
@@ -998,7 +1001,8 @@ const runEf = s => { const a = s.actual; return !isQ(s) && okAct(a, 15) && isNum
 const bikeEf = s => { const a = s.actual; return !isQ(s) && okAct(a, 20) && isNum(a.avg_power) && a.avg_power > 0 ? a.avg_power / a.avg_hr : null; };
 // Time-weighted weekly average of a per-session value.
 const wkAvg = (w, sp, fn) => { let n = 0, d = 0; for (const s of doneIn(w, sp)) { const v = fn(s); if (isNum(v)) { n += v * s.actual.min; d += s.actual.min; } } return d ? n / d : null; };
-const swimPace = w => { let sec = 0, km = 0; for (const s of doneIn(w, 'swim')) { const a = s.actual; if (isNum(a.min) && isNum(a.km) && a.km > 0) { sec += a.min * 60; km += a.km; } } return km ? sec / (km * 10) : null; };
+// Weekly swim pace: moving pace from work laps where a swim has them, else total time / distance.
+const swimPace = w => { let sec = 0, km = 0; for (const s of doneIn(w, 'swim')) { const a = s.actual, n = swimNet(a); if (n) { sec += n.sec; km += n.m / 1000; } else if (isNum(a.min) && isNum(a.km) && a.km > 0) { sec += a.min * 60; km += a.km; } } return km ? sec / (km * 10) : null; };
 // "+3.1% vs the 4 weeks before", from the last 4 weeks that have data against the 4 before them.
 function trendTxt(vals, goodUp) {
   const v = vals.filter(isNum); if (v.length < 2) return '';
@@ -1238,9 +1242,26 @@ const r1 = v => isNum(v) ? Math.round(v * 10) / 10 : null;
 const avg = a => { const v = a.filter(isNum); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
 const sesId = s => [s.date, s.start || '', s.sport || '', s.title || ''].join('|');
 const findSes = id => D.sessions.find(s => sesId(s) === id) || null;
+// Swim work laps only (rest laps and laps with no distance left out): total seconds and metres, or null.
+// Older swims store lap distance in m, newer ones in km.
+function swimNet(a) {
+  let sec = 0, m = 0;
+  for (const l of arr(a?.laps)) {
+    const lm = isNum(l?.m) ? l.m : (isNum(l?.km) ? l.km : 0) * 1000;
+    if (!l || l.kind === 'rest' || !(lm > 0) || !isNum(l.sec)) continue;
+    sec += l.sec; m += lm;
+  }
+  return sec > 0 && m > 0 ? { sec, m } : null;
+}
 // Pace is worked out from the synced time and distance: s/km (run), s/100 m (swim), km/h (bike).
+// Swim: Garmin's pace if synced, else moving pace from the work laps, else total time / distance (includes rests).
 function paceOf(s) {
-  const a = s.actual || {}; if (!isNum(a.min) || !isNum(a.km) || a.km <= 0 || a.min <= 0) return null;
+  const a = s.actual || {};
+  if (s.sport === 'swim') {
+    if (isNum(a.pace_s_per_100m) && a.pace_s_per_100m > 0) return a.pace_s_per_100m;
+    const n = swimNet(a); if (n) return Math.round(n.sec / (n.m / 100));
+  }
+  if (!isNum(a.min) || !isNum(a.km) || a.km <= 0 || a.min <= 0) return null;
   return s.sport === 'run' ? a.min * 60 / a.km : s.sport === 'swim' ? a.min * 60 / (a.km * 10) : s.sport === 'bike' ? a.km / (a.min / 60) : null;
 }
 const paceLbl = sp => sp === 'bike' ? 'Speed' : 'Pace';
@@ -1796,7 +1817,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612110940';
+const APP_V = '202612121404';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
