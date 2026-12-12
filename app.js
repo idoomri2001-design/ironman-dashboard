@@ -1694,7 +1694,20 @@ function ddRace() {
 
 // ---------- nutrition ----------
 // daily[].nutrition, written by the coach each evening: food in vs Garmin calories out.
-let nutSel = null;
+// The day picked on the Nutrition screen. It opens on today; a picked day is forgotten when you leave the tab or the date changes.
+let nutSel = null, nutSelOn = null;
+const nutPick = d => { nutSel = d; nutSelOn = today(); render(); };
+// Days the screen can show: every day with nutrition data, plus today even before anything is logged (with the latest targets).
+function nutView() {
+  const ds = nutDays(), t = today(); if (!ds.length || ds.some(x => x.date >= t)) return ds;
+  return [...ds, { date: t, empty: true, nutrition: { targets: ds[ds.length - 1].nutrition.targets || {} } }];
+}
+// Today with food logged but no Garmin total yet: there is no balance to show, only what was eaten so far.
+const nutSoFar = x => x.date === today() && isNum(x.nutrition?.kcal_in) && nutBal(x.nutrition) == null;
+function nutCur(ds) {
+  const want = nutSel && nutSelOn === today() ? nutSel : today(), i = ds.findIndex(x => x.date === want);
+  return i >= 0 ? i : ds.length - 1;
+}
 const kc = v => isNum(v) ? Math.round(v).toLocaleString('en-US') : null;
 const sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(Math.round(v)).toLocaleString('en-US');
 const nutDays = () => D.daily.filter(x => x.nutrition && typeof x.nutrition === 'object');
@@ -1717,6 +1730,8 @@ const MAC = [['protein_g', 'Protein', '#ff6b81'], ['carbs_g', 'Carbs', '#ffd60a'
 function nutTodayCard() {
   const ds = nutDays(); if (!ds.length) return '';
   const x = ds[ds.length - 1], n = x.nutrition, b = nutBal(n), S = nutState(n);
+  if (x.date < today()) return `<a class="card nt" href="#food"><div><small>Nutrition · today</small><b>Nothing logged yet</b><small>${esc(cap1(dayAgo(x.date)))}: ${S ? S.label.toLowerCase() : 'logged'}${b != null ? ` ${sgn(b)} kcal${nutAssumed(n) ? ' (estimate)' : ''}` : ''}</small></div><i>›</i></a>`;
+  if (nutSoFar(x)) return `<a class="card nt" href="#food"><div><small>Nutrition · today so far</small><b>${kc(n.kcal_in)} <span>kcal eaten${isNum(n.protein_g) ? ` · ${Math.round(n.protein_g)} g protein` : ''}</span></b></div><i>›</i></a>`;
   return `<a class="card nt" href="#food"><div><small>Nutrition · ${esc(dayAgo(x.date))}</small><b style="color:${S?.col || 'var(--ink)'}">${S ? S.label : 'Logged'}${b != null ? ` <span>${sgn(b)} kcal${nutAssumed(n) ? ' · estimate' : ''}</span>` : S?.st === 'none' && isNum(n.kcal_out) ? ` <span>${kc(n.kcal_out)} kcal burned</span>` : ''}</b></div><i>›</i></a>`;
 }
 function dayAgo(d) { const t = today(); return d === t ? 'today' : d === ymd(addD(pd(t), -1)) ? 'yesterday' : fd(d); }
@@ -1774,11 +1789,10 @@ function microWeek(ds, endDate) {
   ${rows.some(r => r.info) ? `<p class="sub" style="margin:12px 2px 0">Sodium is shown for information only: on long or hot sessions you need more, not less.</p>` : ''}`;
 }
 function scrFood() {
-  const ds = nutDays();
+  const ds = nutView();
   const head = `<h1>Nutrition</h1><p class="h1s">What you ate vs what you burned</p>`;
   if (!ds.length) return head + `<div class="card nempty"><div class="ne">🍽️</div><b>No nutrition data yet</b><p>At the end of each day, tell the coach what you ate. He compares it with the calories Garmin says you burned and the day shows up here.</p></div>`;
-  if (!ds.some(x => x.date === nutSel)) nutSel = ds[ds.length - 1].date;
-  const i = ds.findIndex(x => x.date === nutSel), x = ds[i], n = x.nutrition, t = n.targets || {};
+  const i = nutCur(ds), x = ds[i], n = x.nutrition, t = n.targets || {};
   const b = nutBal(n), S = nutState(n), unl = nutUnlogged(n), mxK = Math.max(unl ? 0 : n.kcal_in || 0, n.kcal_out || 0, 1);
   const tgtB = isNum(t.balance_kcal) ? t.balance_kcal : null;
   const vsT = b != null && tgtB != null ? (Math.abs(b - tgtB) <= 200 ? ['On target', 'var(--green)'] : b < tgtB ? ['Bigger deficit than target', 'var(--yellow)'] : ['Above target', 'var(--yellow)']) : null;
@@ -1788,20 +1802,20 @@ function scrFood() {
     return `<div class="mr"><div class="ring" style="--p:${p};--c:${c}"><b>${isNum(v) ? Math.round(v) : '—'}<small>g</small></b></div><div class="ml2">${l}</div><div class="ms">${isNum(tg) ? `of ${Math.round(tg)} g` : '&nbsp;'}</div></div>`; };
   const hasMac = MAC.some(([k]) => isNum(n[k]));
   const meals = arr(n.meals).filter(m => m && typeof m === 'object');
-  const last = ds.slice(-14), wk = ds.filter(d => !nutUnlogged(d.nutrition)).slice(-7), asm = nutAssumed(n);
+  const last = ds.slice(-14), wk = ds.filter(d => !nutUnlogged(d.nutrition)).slice(-7), asm = nutAssumed(n), sof = nutSoFar(x);
   const avgB = avg(wk.map(d => nutBal(d.nutrition))), defD = wk.filter(d => nutState(d.nutrition)?.st === 'deficit').length, avgP = avg(wk.map(d => d.nutrition.protein_g));
   return head + `
-  <div class="wnav"><button data-nmove="-1" aria-label="Previous day"${i <= 0 ? ' disabled' : ''}>‹</button><div class="mid"><b>${esc(fd(x.date, { weekday: 'long' }))}</b><span class="sub">${esc(fd(x.date, { day: 'numeric', month: 'long' }))}</span></div><button data-nmove="1" aria-label="Next day"${i >= ds.length - 1 ? ' disabled' : ''}>›</button></div>
-  <section class="card nh">
-    <div class="nst"><span class="pill" style="--pc:${S?.col || 'var(--faint)'}">${S ? S.label : 'No balance'}</span>${vsT ? `<span class="nvt" style="color:${vsT[1]}">${vsT[0]}</span>` : ''}${asm ? '<span class="nvt" style="color:var(--mute)">estimate</span>' : ''}</div>
-    <div class="nbig" style="color:${S?.col || 'var(--ink)'}">${b != null ? sgn(b) : '—'}<small> kcal</small></div>
-    ${tgtB != null ? `<div class="nsub">Target ${sgn(tgtB)} kcal</div>` : ''}
+  <div class="wnav"><button data-nmove="-1" aria-label="Previous day"${i <= 0 ? ' disabled' : ''}>‹</button><div class="mid"><b>${x.date === today() ? 'Today' : esc(fd(x.date, { weekday: 'long' }))}</b><span class="sub">${esc(fd(x.date, { day: 'numeric', month: 'long' }))}</span></div><button data-nmove="1" aria-label="Next day"${i >= ds.length - 1 ? ' disabled' : ''}>›</button></div>
+  ${x.empty ? `<section class="card nh"><div class="nst"><span class="pill" style="--pc:var(--mute)">Nothing logged yet</span></div><p class="note">Send the coach what you eat during the day. Your meals, calories and balance show up here.</p></section>` : `<section class="card nh">
+    <div class="nst"><span class="pill" style="--pc:${S?.col || (sof ? 'var(--ink)' : 'var(--faint)')}">${S ? S.label : sof ? 'So far today' : 'No balance'}</span>${vsT ? `<span class="nvt" style="color:${vsT[1]}">${vsT[0]}</span>` : ''}${asm ? '<span class="nvt" style="color:var(--mute)">estimate</span>' : ''}</div>
+    ${sof ? '' : `<div class="nbig" style="color:${S?.col || 'var(--ink)'}">${b != null ? sgn(b) : '—'}<small> kcal</small></div>`}
+    ${tgtB != null && !sof ? `<div class="nsub">Target ${sgn(tgtB)} kcal</div>` : ''}
     ${bar('Eaten', unl ? null : n.kcal_in, 'var(--tint)', unl ? 'Not logged. Send meals as you eat to see your balance.' : asm ? 'Average day, estimated by the coach. No food was logged.' : '')}
-    ${bar('Burned', n.kcal_out, 'var(--bike)', outSub)}
+    ${bar('Burned', n.kcal_out, 'var(--bike)', outSub || (sof ? 'Comes from Garmin when the day is over. Then you get your balance.' : ''))}
     ${n.note ? `<p class="note">${esc(n.note)}</p>` : ''}
     ${n.estimated && !unl && !asm ? '<div class="nsub">Food calories are estimates.</div>' : ''}
-  </section>
-  ${hasMac || MAC.some(([k]) => isNum(t[k])) ? `<h2>Macros</h2><section class="card"><div class="mrs">${MAC.map(ring).join('')}</div>${hasMac ? '' : '<div class="nsub" style="margin-top:10px">No food logged this day, so there are only targets.</div>'}</section>` : ''}
+  </section>`}
+  ${hasMac || MAC.some(([k]) => isNum(t[k])) ? `<h2>Macros</h2><section class="card"><div class="mrs">${MAC.map(ring).join('')}</div>${hasMac ? '' : `<div class="nsub" style="margin-top:10px">${x.empty ? 'Your targets for the day.' : 'No food logged this day, so there are only targets.'}</div>`}</section>` : ''}
   ${meals.length ? `<h2>Meals</h2><div class="lgrp">${meals.map(m => `<div class="meal"><div><b>${esc(m.name || 'Meal')}${m.time ? ` <span>${esc(m.time)}</span>` : ''}</b>${m.items ? `<p>${esc(m.items)}</p>` : ''}</div>${isNum(m.kcal) ? `<em>${kc(m.kcal)}<small> kcal</small></em>` : ''}</div>`).join('')}</div>` : ''}
   ${microWeek(ds, x.date)}
   <h2>Last ${last.length} days</h2>
@@ -1833,7 +1847,7 @@ function render() {
   if (DDS.length) ddDraw(true); // new data: refresh the open detail in place
 }
 let pendingWeek = null;
-window.addEventListener('hashchange', () => { weekSel = pendingWeek; pendingWeek = null; render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { weekSel = pendingWeek; pendingWeek = null; nutSel = null; render(); window.scrollTo(0, 0); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && DDS.length) return ddClose();
   const dd = e.target.closest?.('[data-dd]');
@@ -1847,9 +1861,9 @@ document.addEventListener('click', async e => {
   if (e.target.closest('[data-ddback]')) return ddBack();
   const dd = e.target.closest('[data-dd]'), bt = e.target.closest('button');
   if (dd && !(bt && bt !== dd && dd.contains(bt))) return ddOpen(dd.dataset.dd);
-  const nd = e.target.closest('[data-nday]'); if (nd) { nutSel = nd.dataset.nday; return render(); }
+  const nd = e.target.closest('[data-nday]'); if (nd) return nutPick(nd.dataset.nday);
   const t = bt; if (!t) return;
-  if (t.dataset.nmove) { const ds = nutDays(), k = ds.findIndex(x => x.date === nutSel) + +t.dataset.nmove; if (ds[k]) { nutSel = ds[k].date; render(); } }
+  if (t.dataset.nmove) { const ds = nutView(), k = nutCur(ds) + +t.dataset.nmove; if (ds[k]) nutPick(ds[k].date); }
   else if (t.dataset.wk) { weekSel = +t.dataset.wk; render(); }
   else if (t.dataset.pw) { const n = +t.dataset.pw; planOpen = planOpen === n ? null : n; render(); }
   else if (t.dataset.goweek) { pendingWeek = +t.dataset.goweek; location.hash = 'week'; }
@@ -1973,7 +1987,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612121826';
+const APP_V = '202612121905';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
