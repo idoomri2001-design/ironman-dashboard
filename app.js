@@ -493,7 +493,8 @@ function adjustBox(s) {
   return `<div class="adj" style="--fc:var(--${a.flag})"><b>${esc(a.head)}</b><p>${esc(a.why)}${a.twice ? ' Second red morning in a row: rest is the better choice.' : ''}</p><small>${a.own ? 'From the coach’s conditions for this session.' : 'From the plan’s rules.'} The coach has the last word.</small></div>`;
 }
 // Workouts you can run from the phone: today's, with steps, and not in the pool.
-const canGo = s => s.status === 'planned' && s.date === today() && s.sport !== 'swim' && !adjustOf(s)?.skip && Coach.segments(s).length > 0;
+// Workout mode is off: the watch runs the session and the app gets no live data from it.
+const canGo = () => false;
 function actions(s) {
   if (s.date !== today() || s.review || !['planned', 'done'].includes(s.status || 'planned')) return '';
   const id = sesId(s), go = canGo(s), on = go && goSaved()?.id === id, told = toldAt(id);
@@ -583,7 +584,6 @@ const FLAG = '<path d="M5 21V4M5 4c5-2.5 8 2.5 14 0v10c-6 2.5-9-2.5-14 0"/>';
 // What is new, once per release that changes how things work. Closing it is remembered on this phone.
 const NEWS = { id: '2026-12-12', until: '2026-12-31', title: 'What’s new in the app', items: [
   ['Today adapts', 'On a yellow or red morning each session shows what to change.'],
-  ['Start workout', 'A timer walks you through the sets, rests and targets.'],
   ['Tell the coach', 'A few taps write the message. Copy it and send.'],
   ['What stands out', 'Progress opens with what your data says and what to do.'],
   ['History', 'A calendar, your records and a search over every session.'],
@@ -2369,7 +2369,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612122105';
+const APP_V = '202612122117';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
