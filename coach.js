@@ -1,0 +1,487 @@
+/* Road to Ironman: the coach's rules, worked out on the phone.
+   Pure functions only: no page, no network, no storage. That is what makes them testable (../tests/run.sh).
+   The coach stays in charge: nothing here overrides what the coach wrote for that day or that session.
+   Every function takes the data (D) and today's date (t), so the same input always gives the same answer. */
+const Coach = (() => {
+  // ---------- small helpers (app.js uses these too) ----------
+  const isNum = v => typeof v === 'number' && isFinite(v);
+  const arr = v => Array.isArray(v) ? v : [];
+  const pd = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
+  const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+  const shift = (s, n) => ymd(addD(pd(s), n));
+  const avg = a => { const v = a.filter(isNum); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+  const median = a => { const v = a.filter(isNum).sort((x, y) => x - y), n = v.length; return n ? (n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2) : null; };
+  const cap1 = x => x ? x[0].toUpperCase() + x.slice(1) : x;
+  const r1 = v => isNum(v) ? Math.round(v * 10) / 10 : null;
+  const hm = m => { if (!isNum(m)) return null; const t = Math.round(m); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+  const mss = s => { if (!isNum(s)) return null; const t = Math.round(s); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+  const toMin = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
+  const toClock = m => { const x = ((Math.round(m) % 1440) + 1440) % 1440; return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; };
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  // ---------- sessions ----------
+  const QUAL = /interval|tempo|threshold|vo2|ftp|css|test|sweet ?spot|race pace|hill|fartlek|quality|brick|max/i;
+  const isQ = s => s.quality === true || (s.quality !== false && QUAL.test(`${s.title || ''}`));
+  const isTest = s => /\btest\b/i.test(s.title || '');
+  const isLong = s => (s.sport === 'run' || s.sport === 'bike') && /\blong\b/i.test(s.title || '');
+  const isStrength = s => s.sport === 'rings' || s.sport === 'strength';
+  // What a session is, for the rules: test, quality, long, strength, swim, or easy.
+  const kindOf = s => isStrength(s) ? 'strength' : isTest(s) ? 'test' : isQ(s) ? 'quality' : isLong(s) ? 'long' : s.sport === 'swim' ? 'swim' : 'easy';
+  // The sessions that decide a week: hard runs and rides, the long run, the long ride, tests. Swims and strength are not key.
+  const isKey = s => { const k = kindOf(s); return k === 'test' || k === 'long' || (k === 'quality' && s.sport !== 'swim'); };
+  const sesId = s => [s.date, s.start || '', s.sport || '', s.title || ''].join('|');
+  const sesMin = s => isNum(s.actual?.min) ? s.actual.min : null;
+  const doneMin = s => s.status === 'done' ? (sesMin(s) ?? (isNum(s.planned_min) ? s.planned_min : 0)) : 0;
+  const isDone = s => s.status === 'done' && !!s.actual;
+  const indoorRun = s => /treadmill/i.test(s.title || '') || (s.status === 'done' && /\bon (?:a|the) (?:\w+ )?treadmill\b|treadmill pace/i.test(s.description || '')), trail = s => /trail|mountain|\bmtb\b/i.test(s.title || '');
+
+  // ---------- weeks ----------
+  function weekRange(D, n) {
+    const w = arr(D.weeks).find(x => x.week === n);
+    if (w && pd(w.start)) return [w.start, w.end || shift(w.start, 6)];
+    const s = D.plan?.start_date; if (!pd(s)) return [null, null];
+    return [shift(s, (n - 1) * 7), shift(s, n * 7 - 1)];
+  }
+  const weekOf = (D, date) => arr(D.weeks).find(w => w.start && w.end && w.start <= date && date <= w.end)?.week ?? null;
+  // The plan week a session counts toward: session.week when the coach sets it (a session moved over the weekend), else its date.
+  const weekOfSes = (D, s) => isNum(s.week) ? s.week : weekOf(D, s.date);
+  const weekSes = (D, n) => { const [a, b] = weekRange(D, n); return a ? arr(D.sessions).filter(s => isNum(s.week) ? s.week === n : s.date >= a && s.date <= b) : []; };
+
+  // ---------- laps, pace, drift ----------
+  const lapSec = l => isNum(l.sec) ? l.sec : isNum(l.min) ? l.min * 60 : null;
+  const lapKm = l => isNum(l.km) ? l.km : isNum(l.m) ? l.m / 1000 : null;
+  function lapPace(sp, l) { // s per km (run), s per 100 m (swim), km/h (bike)
+    if (sp === 'run' && isNum(l.pace_s_per_km)) return l.pace_s_per_km;
+    if (sp === 'swim' && isNum(l.pace_s_per_100m)) return l.pace_s_per_100m;
+    const t = lapSec(l), k = lapKm(l); if (!t || !k) return null;
+    return sp === 'bike' ? k / (t / 3600) : sp === 'swim' ? t / (k * 10) : t / k;
+  }
+  // Swim work laps only (rest laps and laps with no distance left out): total seconds and metres, or null.
+  // Older swims store lap distance in m, newer ones in km.
+  function swimNet(a) {
+    let sec = 0, m = 0;
+    for (const l of arr(a?.laps)) {
+      const lm = isNum(l?.m) ? l.m : (isNum(l?.km) ? l.km : 0) * 1000;
+      if (!l || l.kind === 'rest' || !(lm > 0) || !isNum(l.sec)) continue;
+      sec += l.sec; m += lm;
+    }
+    return sec > 0 && m > 0 ? { sec, m } : null;
+  }
+  // Pace is worked out from the synced time and distance: s/km (run), s/100 m (swim), km/h (bike).
+  // Swim: Garmin's pace if synced, else moving pace from the work laps, else total time / distance (includes rests).
+  function paceOf(s) {
+    const a = s.actual || {};
+    if (s.sport === 'swim') {
+      if (isNum(a.pace_s_per_100m) && a.pace_s_per_100m > 0) return a.pace_s_per_100m;
+      const n = swimNet(a); if (n) return Math.round(n.sec / (n.m / 100));
+    }
+    if (!isNum(a.min) || !isNum(a.km) || a.km <= 0 || a.min <= 0) return null;
+    return s.sport === 'run' ? a.min * 60 / a.km : s.sport === 'swim' ? a.min * 60 / (a.km * 10) : s.sport === 'bike' ? a.km / (a.min / 60) : null;
+  }
+  // Heart-rate drift (aerobic decoupling) of a steady run or ride: output per heartbeat, first half against second half.
+  // Laps in the first 8 minutes are warm-up. Returns null when the laps can't answer it (too short, too coarse, intervals).
+  const DRIFT = { warm: 480, min: 1800, maxLap: .45, spread: .15, good: 5 };
+  function driftOf(s) {
+    if ((s.sport !== 'run' && s.sport !== 'bike') || s.status !== 'done' || isQ(s)) return null;
+    let L = arr(s.actual?.laps).filter(Boolean); const W = arr(s.workout?.steps), km = s.actual?.km;
+    if (L.length < 3 || L.some(l => l.kind === 'rest' || l.kind === 'recovery')) return null;
+    // Run laps saved without a distance: when there is one lap per kilometre, they are the watch's 1 km laps.
+    if (s.sport === 'run' && isNum(km) && Math.abs(km - L.length) < .3 && L.every(l => lapKm(l) == null && !isNum(l.pace_s_per_km))) L = L.map(l => ({ ...l, km: 1 }));
+    let el = 0; const use = [];
+    for (const l of L) {
+      const t = lapSec(l), k = isNum(l.step) ? W[l.step - 1]?.kind : null; if (!t) return null;
+      const warm = el < DRIFT.warm || k === 'warmup' || k === 'cooldown'; el += t;
+      if (warm) continue;
+      const pc = lapPace(s.sport, l), out = s.sport === 'bike' ? l.avg_power : pc ? 1000 / pc : null;
+      if (!isNum(out) || !isNum(l.avg_hr) || !out || !l.avg_hr) return null;
+      use.push({ t, out, hr: l.avg_hr });
+    }
+    const T = use.reduce((a, l) => a + l.t, 0), outs = use.map(l => l.out);
+    if (use.length < 3 || T < DRIFT.min || Math.max(...use.map(l => l.t)) > T * DRIFT.maxLap || (Math.max(...outs) - Math.min(...outs)) / avg(outs) > DRIFT.spread) return null;
+    const h = [[0, 0], [0, 0]]; let at = 0;
+    for (const l of use) { const a = Math.max(0, Math.min(l.t, T / 2 - at)), b = l.t - a; h[0][0] += l.out * a; h[0][1] += l.hr * a; h[1][0] += l.out * b; h[1][1] += l.hr * b; at += l.t; }
+    const e1 = h[0][0] / h[0][1], e2 = h[1][0] / h[1][1];
+    return Math.round((e1 - e2) / e1 * 1000) / 10;
+  }
+
+  // ---------- fitness at a fixed heart rate ----------
+  // "How fast do I run at 150 bpm?" is a fairer question than metres per heartbeat, which rises just by running harder.
+  // Speed and power grow in step with heart-rate reserve (heart rate above resting), so a steady session is moved
+  // along that line to one reference heart rate. Only sessions near the reference count; treadmill pace and trails are left out.
+  const STEADY = { run: { hr: 150, near: 20, min: 20 }, bike: { hr: 130, near: 20, min: 20 } };
+  function atHr(D, s) { // run: seconds per km at 150 bpm · bike: watts at 130 bpm
+    const c = STEADY[s.sport], a = s.actual;
+    if (!c || !isDone(s) || isQ(s) || indoorRun(s) || trail(s) || !isNum(a.avg_hr) || !isNum(a.min) || a.min < c.min || Math.abs(a.avg_hr - c.hr) > c.near) return null;
+    const rest = isNum(D.baselines?.rhr_28d) ? D.baselines.rhr_28d : 50, f = (c.hr - rest) / (a.avg_hr - rest);
+    if (s.sport === 'run') return isNum(a.km) && a.km > 0 ? a.min * 60 / a.km / f : null;
+    return isNum(a.avg_power) && a.avg_power > 0 ? a.avg_power * f : null;
+  }
+  // The last 4 weeks against the 8 weeks before them. pct > 0 always means fitter.
+  function steadyTrend(D, sp, t) {
+    const at = (from, to) => arr(D.sessions).filter(s => s.sport === sp && s.date > shift(t, -from) && s.date <= shift(t, -to)).map(s => atHr(D, s)).filter(isNum);
+    const now = at(28, 0), before = at(84, 28);
+    if (now.length < 2 || before.length < 2) return null;
+    const a = avg(now), b = avg(before), ch = (a - b) / b * 100;
+    return { now: a, before: b, pct: r1(sp === 'run' ? -ch : ch), n: now.length, nb: before.length };
+  }
+
+  // ---------- morning readiness ----------
+  // The coach's thresholds, checked per metric. A rule set in D.readiness_rules overrides these key by key.
+  const READY_DEF = { sleep_score: [60, 70], sleep_h: [5, 6], rhr_red: 53, rhr_yellow: 52, rhr_above_14d: 3, readiness: [35, 50], bedtime_after: '01:00' };
+  const worst = (...l) => l.includes('bad') ? 'bad' : l.includes('warn') ? 'warn' : l.includes('ok') ? 'ok' : null;
+  function checks(D, m) {
+    const R = Object.assign({}, READY_DEF, D.readiness_rules || {});
+    const prev = arr(D.daily).filter(x => x.date < m.date && x.date >= shift(m.date, -14) && isNum(x.rhr_bpm)).map(x => x.rhr_bpm);
+    const rhr14 = prev.length >= 5 ? avg(prev) : null, hs = String(m.hrv_status || '').toLowerCase();
+    const low = (v, [bad, warn]) => !isNum(v) ? null : v < bad ? 'bad' : v < warn ? 'warn' : 'ok';
+    const bt = typeof m.bedtime === 'string' && /^\d{1,2}:\d{2}$/.test(m.bedtime) ? m.bedtime.padStart(5, '0') : null;
+    return {
+      rhr14, bt,
+      sleep: worst(low(m.sleep_score, R.sleep_score), low(m.sleep_hours, R.sleep_h)),
+      hrv: /low|poor/.test(hs) ? 'bad' : /unbalanced/.test(hs) ? 'warn' : /balanced/.test(hs) ? 'ok' : null,
+      rhr: !isNum(m.rhr_bpm) ? null : m.rhr_bpm >= R.rhr_red ? 'bad' : m.rhr_bpm >= R.rhr_yellow || (isNum(rhr14) && m.rhr_bpm - rhr14 >= R.rhr_above_14d) ? 'warn' : 'ok',
+      ready: low(m.training_readiness, R.readiness),
+      bed: bt ? (bt >= R.bedtime_after && bt < '12:00' ? 'warn' : 'ok') : null
+    };
+  }
+  // What pushed the mornings off green: how often each measure was flagged on yellow and red mornings.
+  const CAUSE = { hrv: 'HRV off balance', bed: 'late bedtime', rhr: 'high resting HR', sleep: 'short or poor sleep', ready: 'low training readiness' };
+  function flagCauses(D, from, t) {
+    const days = arr(D.daily).filter(x => x.date >= from && x.date <= t && ['green', 'yellow', 'red'].includes(x.readiness_flag));
+    const off = days.filter(x => x.readiness_flag !== 'green'), n = {};
+    for (const x of off) { const c = checks(D, x); for (const k of Object.keys(CAUSE)) if (c[k] === 'warn' || c[k] === 'bad') n[k] = (n[k] || 0) + 1; }
+    return { days: days.length, off: off.length, red: off.filter(x => x.readiness_flag === 'red').length, causes: Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, c]) => [CAUSE[k], c]) };
+  }
+
+  // ---------- today's session against this morning ----------
+  // The coach's own conditions on a session ("Red morning: long session -25%."), read for one colour.
+  function condFor(conds, flag) {
+    const out = [];
+    for (const raw of arr(conds)) {
+      const t = String(raw || '').trim().replace(/\.$/, '');
+      if (!/\b(green|yellow|red)\b/i.test(t)) continue;
+      if (!/\bnot green\b/i.test(t) && /\bgreen\b[^;,.]*\bonly\b|\bonly\b[^;,.]*\bgreen\b/i.test(t)) { out.push({ text: t, only: true, pct: null }); continue; }
+      for (const p of t.split(/[;,]\s*(?=[^;,]*\b(?:green|yellow|red)\b)/i)) {
+        const hits = /\b(?:not|isn.t|no) green\b/i.test(p) ? ['yellow', 'red'] : ['green', 'yellow', 'red'].filter(c => new RegExp(`\\b${c}\\b`, 'i').test(p));
+        if (!hits.includes(flag)) continue;
+        const pc = p.match(/[-−–]\s*(\d{1,2})\s*%/) || p.match(/(\d{1,2})\s*%\s*(?:less|shorter|off)/i);
+        // "Red morning: long session -25%" -> "Long session -25%" · "not green = keep HR low" -> "Keep HR low"
+        out.push({ text: cap1(p.replace(/^.*?\b(?:not green|green|yellow|red)(?:\s+(?:morning|day|flag))?\s*[:=]\s*/i, '').trim()), only: false, pct: pc ? +pc[1] : null });
+      }
+    }
+    return out;
+  }
+  const capOf = (D, sp) => sp === 'bike' ? D.zones?.bike?.z2_hr_cap_bpm ?? null : sp === 'run' ? (Array.isArray(D.zones?.run?.easy_hr_range_bpm) ? D.zones.run.easy_hr_range_bpm[1] : null) ?? D.zones?.run?.easy_cap_bpm ?? null : null;
+  const lowHr = D => isNum(D.zones?.run?.z3_floor_bpm) ? D.zones.run.z3_floor_bpm : isNum(D.zones?.run?.hr_max_bpm) ? Math.round(D.zones.run.hr_max_bpm * .7) : null;
+  // What the plan's rules do to a session on a yellow or red morning. Returns null when there is nothing to change:
+  // a green morning, a session the coach already adapted, or a day the coach already decided on (plan_change).
+  function adjust(D, s, flag, o = {}) {
+    if (!s || s.status !== 'planned' || !['yellow', 'red'].includes(flag) || o.planChange) return null;
+    if (/\bcut\b|shorten|reduced|low hr|\blight\b/i.test(s.title || '')) return null;
+    const own = condFor(s.workout?.conditions, flag), only = own.find(c => c.only), cut = own.find(c => isNum(c.pct)), said = own.filter(c => !c.only).map(c => c.text);
+    const was = isNum(s.planned_min) ? s.planned_min : null, k = kindOf(s), red = flag === 'red', cap = capOf(D, s.sport), lo = lowHr(D);
+    const R = (head, why, min = null, x = {}) => ({ flag, head, why, min, was, own: !!own.length, twice: red && !!o.redBefore, ...x }); // x.skip: don't do it today · x.easy: an easy session instead of the planned one
+    if (only || k === 'test') return R('Not today. This one needs a green morning', only ? only.text : 'Tests move 2 to 4 days. The coach sets the new day.', null, { skip: true });
+    if (cut && was) { const m = Math.round(was * (1 - cut.pct / 100)); return R(`About ${m} min instead of ${was}`, `The coach's rule for this session: ${said.join('; ')}.`, m); }
+    const tail = said.length ? ` The coach adds: ${said.join('; ')}.` : '';
+    if (k === 'quality') return red ? R(`Easy only, up to ${Math.min(40, was || 40)} min`, 'Red morning: no hard work today.' + tail, Math.min(40, was || 40), { easy: true })
+      : R('Move it to your next green day', 'No green day left this week? Do it with one rep less.' + tail, null, { skip: true });
+    if (k === 'long') { if (!was) return R('Shorter and easy today', tail.trim() || 'Long sessions get shorter after a hard morning.');
+      const m = red ? Math.min(45, Math.round(was * .55)) : Math.round(was * .8);
+      return red ? R(`Up to ${m} min easy, or rest`, 'Red morning: long sessions drop to about half, 45 min at most.' + tail, m) : R(`About ${m} min instead of ${was}`, 'Yellow morning: long sessions get 20% shorter, same easy effort.' + tail, m); }
+    if (k === 'strength') return R(red ? 'Keep it light, or skip it' : 'Keep it light', (lo ? `Average heart rate under ${lo}.` : 'Low heart rate, no grinding.') + tail);
+    if (red) return R(`Up to ${Math.min(40, was || 40)} min easy, or rest`, 'Red morning: nothing hard today.' + tail, Math.min(40, was || 40));
+    if (k === 'swim') return R('Keep it, calm', 'Focus on technique, about 5 s per 100 m slower than your CSS pace.' + tail);
+    return R('Keep it, easy', (cap ? `Heart rate up to ${cap}.` : 'Same easy effort.') + tail);
+  }
+
+  // ---------- tonight ----------
+  const SLEEP_NEED = 480, FREE_HOUR = 60, LATEST = 1440 + 45; // 8 h of sleep, 1 free hour before the first session, and never a plan that ends after 00:45
+  const bedMin = t => { const m = toMin(t); return m == null ? null : m < 720 ? m + 1440 : m; }; // after midnight counts as the same night
+  function bedStats(D, t, n = 14) {
+    const v = arr(D.daily).filter(x => x.date > shift(t, -n) && x.date <= t).map(x => bedMin(x.bedtime)).filter(isNum);
+    if (v.length < 4) return null;
+    const mid = median(v);
+    return { n: v.length, mid, text: toClock(mid), late: v.filter(m => m >= 1500).length, lo: Math.min(...v), hi: Math.max(...v), dev: avg(v.map(m => Math.abs(m - mid))) };
+  }
+  // When to be in bed tonight: 8 hours before waking, where waking is an hour before a morning session, else the usual time.
+  // After midnight (until 04:00) "tonight" is still the night that started yesterday.
+  function tonight(D, now) {
+    const late = now.getHours() < 4, day = late ? ymd(now) : ymd(addD(now, 1)), t = ymd(now);
+    const ss = arr(D.sessions).filter(s => s.date === day && s.status === 'planned').sort((a, b) => String(a.start || '99').localeCompare(String(b.start || '99')));
+    const first = ss.find(s => toMin(s.start) != null) || null, st = first ? toMin(first.start) : null;
+    const usual = median(arr(D.daily).filter(x => x.date > shift(t, -14) && x.date <= t).map(x => toMin(x.wake_time)).filter(m => isNum(m) && m >= 300)) ?? 450;
+    const tied = st != null && st < 720 && st >= 240, wake = tied ? st - FREE_HOUR : usual;
+    const bed = Math.min(wake + 1440 - SLEEP_NEED, LATEST);
+    // The coach's own word about an early night, written on today's or tomorrow's sessions.
+    const early = arr(D.sessions).filter(s => s.date === t || s.date === day).flatMap(s => arr(s.workout?.conditions)).find(c => /early night/i.test(c)) || null;
+    return { day, late, first, tied, wake: toClock(wake), bed: toClock(bed), hours: (wake + 1440 - bed) / 60, early, usual: bedStats(D, t) };
+  }
+
+  // ---------- the week ----------
+  const WEEK = { hold: 80, step: 90, offDays: 3, keyMissed: 2 };
+  function weekTotals(D, n) {
+    const w = arr(D.weeks).find(x => x.week === n) || null, ss = weekSes(D, n);
+    const done = ss.reduce((a, s) => a + doneMin(s), 0), planned = ss.reduce((a, s) => a + (isNum(s.planned_min) ? s.planned_min : 0), 0);
+    const target = isNum(w?.target_hours) ? w.target_hours * 60 : null, ref = target || planned || 0;
+    return { w, ss, done, planned, target, ref, pct: ref ? Math.round(done / ref * 100) : null };
+  }
+  // The week close-out the coach does on Saturday: hold the volume, follow the plan, or step up, and why.
+  function weekCheck(D, n, t) {
+    const [a, b] = weekRange(D, n); if (!a || a > t) return null;
+    const T = weekTotals(D, n), past = s => s.status === 'planned' && s.date < t;
+    const left = T.ss.filter(s => s.status === 'planned' && !past(s)).length, over = t > b || (t === b && !left);
+    const days = arr(D.daily).filter(x => x.date >= a && x.date <= b && x.date <= t), red = days.filter(x => x.readiness_flag === 'red').length, yellow = days.filter(x => x.readiness_flag === 'yellow').length;
+    const key = T.ss.filter(isKey), miss = key.filter(s => s.status === 'skipped' || past(s)), cut = key.filter(s => s.status === 'done' && !isTest(s) && isNum(s.planned_min) && isNum(sesMin(s)) && sesMin(s) < s.planned_min * .8);
+    const drifts = T.ss.filter(s => kindOf(s) === 'long' || doneMin(s) >= 45).map(driftOf).filter(isNum), drift = drifts.length ? Math.max(...drifts) : null;
+    const rows = [];
+    if (T.pct != null) rows.push({ k: 'Time done', v: `${T.pct}%`, need: `${WEEK.hold}% or more`, ok: T.pct >= WEEK.hold ? true : over ? false : null });
+    if (key.length) rows.push({ k: 'Key sessions', v: `${key.filter(s => s.status === 'done').length} of ${key.length}`, need: 'at most 1 missed or cut short', ok: miss.length + cut.length < WEEK.keyMissed ? (over || !left ? true : null) : false });
+    if (days.length) rows.push({ k: 'Yellow and red mornings', v: `${yellow + red}`, need: `at most ${WEEK.offDays - 1}`, ok: yellow + red < WEEK.offDays ? (over ? true : null) : false });
+    if (drift != null) rows.push({ k: 'Heart-rate drift, long sessions', v: `${drift}%`, need: `under ${DRIFT.good}%`, ok: drift < DRIFT.good });
+    const bad = rows.filter(r => r.ok === false);
+    const verdict = bad.length ? 'hold' : !over ? 'open' : T.pct >= WEEK.step && !red && !miss.length ? 'step' : 'plan';
+    const nx = arr(D.weeks).find(x => x.week === n + 1) || null;
+    return { n, a, b, over, left, rows, bad, verdict, key, miss, cut, red, yellow, drift, next: nx ? { week: nx.week, recovery: !!nx.recovery_week, hours: nx.target_hours ?? null } : null, ...T };
+  }
+
+  // ---------- easy against hard ----------
+  // Minutes of run and ride by effort: easy = up to the coach's cap, hard = from zone 4 up, steady = between.
+  // From the laps when a session has them, else from its average heart rate.
+  function effortSplit(D, from, t) {
+    const out = { easy: 0, steady: 0, hard: 0, n: 0, laps: 0 };
+    for (const s of arr(D.sessions)) {
+      if ((s.sport !== 'run' && s.sport !== 'bike') || !isDone(s) || s.date < from || s.date > t) continue;
+      const cap = capOf(D, s.sport), z4 = (s.sport === 'bike' ? D.zones?.bike : D.zones?.run)?.hr_zones_bpm?.z4?.[0]; if (!isNum(cap) || !isNum(z4)) continue;
+      const put = (hr, m) => { if (isNum(hr) && isNum(m)) out[hr <= cap ? 'easy' : hr >= z4 ? 'hard' : 'steady'] += m; };
+      const L = arr(s.actual.laps).filter(l => l && isNum(l.avg_hr) && lapSec(l)), lm = L.reduce((a, l) => a + lapSec(l) / 60, 0);
+      if (L.length >= 2 && isNum(s.actual.min) && lm > s.actual.min * .8) { L.forEach(l => put(l.avg_hr, lapSec(l) / 60)); out.laps++; } else if (isNum(s.actual.avg_hr) && isNum(s.actual.min)) put(s.actual.avg_hr, s.actual.min); else continue;
+      out.n++;
+    }
+    const tot = out.easy + out.steady + out.hard;
+    return tot && out.n >= 3 ? { ...out, tot, pct: { easy: Math.round(out.easy / tot * 100), steady: Math.round(out.steady / tot * 100), hard: Math.round(out.hard / tot * 100) } } : null;
+  }
+
+  // ---------- sessions like this one ----------
+  // Same sport, same kind of work, same setting (treadmill, trail, open water) and about the same length; newest first.
+  const group = s => { const k = kindOf(s); return k === 'long' || k === 'easy' || k === 'swim' ? 'steady' : k; };
+  const setting = s => indoorRun(s) ? 'treadmill' : trail(s) ? 'trail' : s.sport === 'swim' && /open.?water|sea|lake|ocean/i.test(s.title || '') ? 'open' : '';
+  function similar(D, s, max = 6) {
+    const ref = sesMin(s) ?? s.planned_min; if (!isNum(ref)) return [];
+    const key = x => x.date + (x.start || ''), from = shift(s.date, -365);
+    return arr(D.sessions).filter(o => o !== s && o.sport === s.sport && isDone(o) && o.date >= from && key(o) < key(s) && group(o) === group(s) && setting(o) === setting(s)
+      && isNum(sesMin(o)) && Math.abs(sesMin(o) - ref) <= ref * .35).slice(-max).reverse();
+  }
+  // The longest session of a sport in the 8 weeks before this one, so the app can say "your longest in 8 weeks".
+  function longestBefore(D, s, days = 56) {
+    const L = arr(D.sessions).filter(o => o.sport === s.sport && isDone(o) && o.date < s.date && o.date >= shift(s.date, -days) && isNum(sesMin(o)));
+    return L.length ? L.reduce((m, o) => sesMin(o) > sesMin(m) ? o : m) : null;
+  }
+
+  // ---------- records ----------
+  // Best average power over about this long: whole sessions, or neighbouring laps inside one (a 20-minute test in a 40-minute ride).
+  function bestPower(s, sec) {
+    const a = s.actual, L = arr(a.laps), v = isNum(a.avg_power) && a.min * 60 >= sec - 30 ? [a.avg_power, a.min * 60] : [null, 0]; let best = v;
+    for (let i = 0; i < L.length; i++) for (let j = i, t = 0, w = 0; j < L.length; j++) {
+      const x = lapSec(L[j]); if (!x || !isNum(L[j].avg_power)) break;
+      t += x; w += x * L[j].avg_power; if (t >= sec - 10) { if (best[0] == null || w / t > best[0]) best = [w / t, t]; break; }
+    }
+    return best[0] == null ? null : best;
+  }
+  // From whole sessions (no GPS splits), so "fastest 10 km" is the best average pace over a run of at least 10 km.
+  function records(D) {
+    const done = arr(D.sessions).filter(isDone), out = [];
+    const best = (list, val, up) => list.reduce((m, s) => { const v = val(s); return isNum(v) && (m == null || (up ? v > m.v : v < m.v)) ? { v, s } : m; }, null);
+    const add = (sport, label, r, fmt) => { if (r) out.push({ sport, label, text: fmt(r.v, r.s), s: r.s }); };
+    const runs = done.filter(s => s.sport === 'run'), road = runs.filter(s => !indoorRun(s) && isNum(s.actual.km)), rides = done.filter(s => s.sport === 'bike'), swims = done.filter(s => s.sport === 'swim');
+    const pace = v => `${mss(v)} /km`, okPace = s => { const p = paceOf(s); return isNum(p) && p >= 165 && p <= 720 ? p : null; };
+    add('run', 'Longest run', best(runs, s => s.actual.km, true), (v, s) => `${r1(v)} km · ${hm(s.actual.min)}`);
+    for (const [km, l] of [[5, '5 km or more'], [10, '10 km or more'], [21.1, 'half marathon or more']]) add('run', `Fastest run, ${l}`, best(road.filter(s => s.actual.km >= km - .01), okPace, false), (v, s) => `${pace(v)} · ${r1(s.actual.km)} km`);
+    add('bike', 'Longest ride', best(rides, s => s.actual.min, true), (v, s) => `${hm(v)}${isNum(s.actual.km) ? ` · ${r1(s.actual.km)} km` : ''}`);
+    for (const [m, l] of [[20, '20 min or more'], [60, '1 hour or more']]) add('bike', `Highest power, ${l}`, best(rides, s => bestPower(s, m * 60)?.[0], true), (v, s) => `${Math.round(v)} W · ${hm(bestPower(s, m * 60)[1] / 60)}`);
+    add('swim', 'Longest swim', best(swims, s => s.actual.km, true), (v, s) => `${Math.round(v * 1000).toLocaleString('en-US')} m · ${hm(s.actual.min)}`);
+    add('swim', 'Fastest swim, 1,000 m or more', best(swims.filter(s => isNum(s.actual.km) && s.actual.km >= .999), s => { const p = paceOf(s); return isNum(p) && p >= 60 && p <= 240 ? p : null; }, false), (v, s) => `${mss(v)} /100m · ${Math.round(s.actual.km * 1000).toLocaleString('en-US')} m`);
+    const wk = {}; for (const s of done) { const d = pd(s.date), k = ymd(addD(d, -d.getDay())); wk[k] = (wk[k] || 0) + doneMin(s); }
+    const top = Object.entries(wk).sort((a, b) => b[1] - a[1])[0];
+    return { list: out, week: top ? { start: top[0], min: top[1] } : null };
+  }
+
+  // ---------- fuel ----------
+  // Before, during and after, by length and effort. During: Jeukendrup 2014 (PMC4008807). After: ISSN position stand 2017 (PMC5596471).
+  // Before: the coach's own rule, fasted sessions are easy only.
+  function fuel(s) {
+    const m = isNum(s.planned_min) ? s.planned_min : sesMin(s); if (!isNum(m) || isStrength(s) || s.sport === 'mobility') return null;
+    const k = kindOf(s), hard = k === 'quality' || k === 'test';
+    const before = hard ? 'Eat carbs 2 to 3 hours before. Not a session to do fasted.' : m >= 90 ? 'A meal with carbs 2 to 3 hours before.' : m >= 60 ? 'A light snack with carbs helps. Fasted is fine only if you keep it easy.' : 'Nothing special. Fasted is fine at easy effort.';
+    const during = m > 150 ? '60 to 90 g of carbs an hour, from mixed sources (glucose and fructose). Start in the first half hour.' : hard && m >= 60 ? '30 to 60 g of carbs an hour, and water.' : m >= 75 ? '30 to 60 g of carbs an hour. At easy effort the low end is enough.' : hard && m >= 45 ? 'Water. A gel halfway is optional.' : 'Water is enough.';
+    const after = hard || m >= 60 ? '20 to 40 g of protein and a meal with carbs within 2 hours.' : 'Your next normal meal is enough.';
+    return { before, during, after, big: m >= 75 || (hard && m >= 60) }; // big: worth a line on the Today card
+  }
+
+  // ---------- nutrition ----------
+  const MACROS = [['protein_g', 'Protein', 4], ['carbs_g', 'Carbs', 4], ['fat_g', 'Fat', 9]];
+  // What is still left to eat against the coach's targets. The calorie target is the coach's, else the sum of the three macros.
+  function leftToEat(n, tg) {
+    const t = tg || n?.targets || {}, eaten = k => isNum(n?.[k]) ? n[k] : 0;
+    const macros = MACROS.filter(([k]) => isNum(t[k])).map(([k, l]) => ({ k, l, t: t[k], v: eaten(k), left: Math.round(t[k] - eaten(k)) }));
+    const sum = MACROS.every(([k]) => isNum(t[k])) ? MACROS.reduce((a, [k, , c]) => a + t[k] * c, 0) : null, kcal = isNum(t.kcal) ? t.kcal : sum;
+    return macros.length ? { macros, kcal, kcalLeft: isNum(kcal) ? Math.round(kcal - eaten('kcal_in')) : null, fromMacros: !isNum(t.kcal) && sum != null } : null;
+  }
+  // Fish, eggs, dairy and plants. Protein and fat in grams for a normal portion (rounded food-table values).
+  const FOODS = [['a can of tuna in water', 26, 1], ['250 g cottage cheese', 27, 12], ['a protein shake', 24, 2], ['200 g Greek yogurt', 18, 4], ['150 g white fish', 30, 2], ['150 g salmon', 33, 20], ['200 g tofu', 28, 16], ['3 eggs', 19, 15], ['a can of sardines', 22, 12], ['a bowl of lentils', 18, 1]];
+  // Two ideas that close the protein gap without passing the fat that is left.
+  function proteinIdeas(left, fatLeft) {
+    if (!isNum(left) || left < 15) return [];
+    const lean = isNum(fatLeft) && fatLeft < 15, ok = FOODS.filter(f => !lean || f[2] <= 4);
+    return ok.sort((a, b) => Math.abs(left / 2 - a[1]) - Math.abs(left / 2 - b[1])).slice(0, 3).map(f => ({ food: f[0], p: f[1] }));
+  }
+
+  // ---------- what stands out ----------
+  // Short, ranked findings for the Progress screen. Each one says what the numbers show and one thing to do about it.
+  // w ranks them; 'good' ones are kept apart so there is always something to build on.
+  const dShort = s => { const d = pd(s); return d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''; };
+  const times = n => n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
+  const list = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
+  function insights(D, t) {
+    const out = [], add = (id, lvl, w, title, text, act, dd) => out.push({ id, lvl, w, title, text, act: act || '', dd: dd || null });
+    const p0 = D.plan?.start_date || arr(D.weeks)[0]?.start || t;
+    // 1. planned time done in the last three finished weeks
+    const wk = arr(D.weeks).filter(w => w.start && w.end && w.start <= t).map(w => weekCheck(D, w.week, t)).filter(k => k && k.over && k.pct != null).slice(-3);
+    if (wk.length >= 2) {
+      const m = Math.round(avg(wk.map(k => k.pct))), txt = list(wk.map(k => `week ${k.n} ${k.pct}%`));
+      if (m < WEEK.hold) add('time', 'warn', 90, `${m}% of your target hours done`, `${cap1(txt)}. The plan steps up from ${WEEK.step}%.`, 'Protect the long run, the long ride and the hard session first. They count most.', 'wk:' + wk[wk.length - 1].n);
+      else if (m >= WEEK.step) add('time', 'good', 60, `${m}% of your target hours done`, `${cap1(txt)}. This is what moves the plan forward.`, '', 'wk:' + wk[wk.length - 1].n);
+    }
+    // 2. which planned sessions keep getting skipped (last 4 weeks)
+    const seen = arr(D.sessions).filter(s => s.date > shift(t, -28) && s.date >= p0 && s.date <= t && (s.status === 'done' || s.status === 'skipped'));
+    const TYPES = [['Long run', s => s.sport === 'run' && kindOf(s) === 'long', 82], ['Long ride', s => s.sport === 'bike' && kindOf(s) === 'long', 81], ['Hard session', s => kindOf(s) === 'quality' && s.sport !== 'swim', 80], ['Swim', s => s.sport === 'swim', 58]];
+    for (const [l, f, w] of TYPES) {
+      const a = seen.filter(f), sk = a.filter(s => s.status === 'skipped');
+      if (a.length >= 3 && sk.length / a.length >= .5) add('skip-' + l, 'warn', w, `${l}: ${a.length - sk.length} of ${a.length} done`, `Skipped on ${list(sk.map(s => dShort(s.date)))}.`, l === 'Swim' ? 'One swim a week is enough to keep the feel for the water.' : 'Next week, choose its day first and fit the rest around it.', 'sp:' + (a[0].sport));
+    }
+    // 3. yellow and red mornings, and why
+    const F = flagCauses(D, shift(t, -13), t), bed = bedStats(D, t);
+    if (F.days >= 7 && F.off >= 5) add('mornings', 'warn', 70, `${F.off} of ${F.days} mornings were yellow or red`, `${list([F.red ? `${F.red} red` : '', F.off - F.red ? `${F.off - F.red} yellow` : ''].filter(Boolean))}.${F.causes.length ? ` Most often: ${list(F.causes.slice(0, 2).map(([c, n]) => `${c} ${times(n)}`))}.` : ''}`, bed && bed.late >= 2 ? `${cap1(times(bed.late))} you went to bed after 01:00. That is the easiest one to fix.` : 'Keep the easy days easy until it settles.', 'm:training_readiness');
+    else if (F.days >= 7 && F.off <= 2) add('mornings', 'good', 45, `${F.days - F.off} of ${F.days} mornings were green`, 'Your body keeps up with the training.', '', 'm:training_readiness');
+    if (bed && F.off < 5 && bed.late >= 3) add('bed', 'warn', 60, `${bed.late} of ${bed.n} nights started after 01:00`, `Your usual bedtime is ${bed.text}, between ${toClock(bed.lo)} and ${toClock(bed.hi)}.`, 'Each one starts the next morning on yellow.', 'm:sleep_hours');
+    // 4. fitness at the same heart rate
+    for (const [sp, l] of [['run', 'Run'], ['bike', 'Bike']]) {
+      const x = steadyTrend(D, sp, t); if (!x || x.n < 3 || x.nb < 3) continue;
+      const f = v => sp === 'run' ? `${mss(v)} /km` : `${Math.round(v)} W`, hr = STEADY[sp].hr, word = sp === 'run' ? ['faster', 'slower'] : ['more power', 'less power'];
+      const txt = `${f(x.now)} at ${hr} bpm in the last 4 weeks, ${f(x.before)} in the 8 weeks before.`;
+      if (x.pct <= -4) add('fit-' + sp, 'warn', 65, `${l}: ${Math.abs(x.pct)}% ${word[1]} at the same heart rate`, txt, 'Often it is tiredness, heat or less training. Check again after the next recovery week.', 'steady:' + sp);
+      else if (x.pct >= 3) add('fit-' + sp, 'good', 55, `${l}: ${x.pct}% ${word[0]} at the same heart rate`, txt, '', 'steady:' + sp);
+    }
+    // 5. easy against hard
+    const E = effortSplit(D, shift(t, -27), t);
+    if (E && E.n >= 5) {
+      const easySkipped = seen.some(s => s.status === 'skipped' && ['easy', 'long'].includes(kindOf(s)) && s.sport !== 'swim');
+      if (E.pct.easy < 75) add('effort', 'warn', 62, `${E.pct.easy}% of run and ride time was easy`, `The plan aims for about 80%. ${E.pct.hard}% was hard, in ${plural(E.n, 'session')} over 4 weeks.`, easySkipped ? 'The skipped sessions were mostly easy ones. Doing them fixes the balance.' : 'Slow down on the easy days.', 'effort');
+      else add('effort', 'good', 40, `${E.pct.easy}% of run and ride time was easy`, 'Right where the plan wants it: about 80%.', '', 'effort');
+    }
+    // 6. heart-rate drift of the last steady session that can be measured
+    const dr = arr(D.sessions).filter(s => s.date > shift(t, -21) && s.date <= t && isDone(s)).map(s => [s, driftOf(s)]).filter(x => isNum(x[1])).sort((a, b) => (doneMin(b[0]) - doneMin(a[0])) || b[0].date.localeCompare(a[0].date))[0];
+    if (dr) dr[1] < DRIFT.good ? add('drift', 'good', 50, `Your heart rate holds for ${Math.round(doneMin(dr[0]))} min`, `${dr[1] > 0 ? dr[1] : 0}% drift in ${dr[0].title || 'the last steady session'}, ${dShort(dr[0].date)}. Under ${DRIFT.good}% means your endurance covers that length.`, '', 's:' + sesId(dr[0]))
+      : add('drift', 'warn', 55, `Heart rate drifted ${dr[1]}% late in the session`, `${dr[0].title || 'Last steady session'}, ${dShort(dr[0].date)}, ${Math.round(doneMin(dr[0]))} min.`, 'Keep the long session at this length until the drift is under 5%.', 's:' + sesId(dr[0]));
+    // 7. resting heart rate against the baseline
+    const rh = arr(D.daily).filter(x => x.date > shift(t, -14) && x.date <= t).map(x => x.rhr_bpm).filter(isNum), base = D.baselines?.rhr_28d;
+    if (rh.length >= 7 && isNum(base) && avg(rh) - base >= 2) add('rhr', 'warn', 75, `Resting heart rate is ${Math.round(avg(rh) - base)} bpm above normal`, `${Math.round(avg(rh))} over the last two weeks, your baseline is ${Math.round(base)}.`, 'A sign of tiredness or a cold coming. Keep it easy and sleep more.', 'm:rhr_bpm');
+    // 8. protein on logged days
+    const nu = arr(D.daily).filter(x => x.date > shift(t, -10) && x.date < t && isNum(x.nutrition?.protein_g) && isNum(x.nutrition?.targets?.protein_g)).map(x => x.nutrition);
+    if (nu.length >= 3) { const p = avg(nu.map(n => n.protein_g)), g = avg(nu.map(n => n.targets.protein_g)); if (p < g * .8) add('protein', 'warn', 45, `Protein: ${Math.round(p)} g a day, the target is ${Math.round(g)} g`, `Average of the last ${nu.length} logged days.`, 'A shake or a can of tuna on training days closes most of the gap.', null); }
+    return out.sort((a, b) => b.w - a.w);
+  }
+
+  // ---------- data check ----------
+  // Slips in the data that make the app show something wrong. Each one can go to the coach as a fix request.
+  const HARD = /\bmax\b|all.?out|time trial|\bTT\b/i;
+  const hardStep = x => { const z = String(x.zone || '').match(/Z\s*([1-5])/i); return (z && +z[1] >= 4) || HARD.test(`${x.zone || ''} ${x.text || ''}`); };
+  // A hard step that carries the same pace as the easy steps around it: the pace is a copy slip, not a target.
+  function wrongPace(steps, x) {
+    if (!x.pace || !hardStep(x)) return false;
+    const n = v => String(v || '').replace(/[^\d:–-]/g, '').replace(/–/g, '-');
+    return arr(steps).some(o => o !== x && ['warmup', 'cooldown', 'recovery', 'steady'].includes(o.kind) && o.pace && n(o.pace) === n(x.pace));
+  }
+  function dataCheck(D, t) {
+    const out = [], add = (s, text) => out.push({ id: s ? sesId(s) : null, text: s ? `${s.title || s.sport} (${s.date}): ${text}` : text });
+    const ss = arr(D.sessions);
+    for (const s of ss) {
+      if (s.status === 'planned' && s.date < t) add(s, 'the day has passed but it is still marked planned');
+      if (s.status === 'planned' && s.date >= t && s.date <= shift(t, 7)) {
+        const st = arr(s.workout?.steps).filter(Boolean);
+        if (!st.length) add(s, 'no workout steps yet');
+        st.forEach((x, i) => { if (wrongPace(st, x)) add(s, `step ${i + 1} is a hard effort but has the easy pace ${x.pace}`); });
+        const tm = st.map(x => (isNum(x.min) ? x.min : isNum(x.sec) ? x.sec / 60 : null)), reps = x => isNum(x.reps) && x.reps > 1 ? x.reps : 1;
+        if (st.length && tm.every(isNum) && isNum(s.planned_min)) { const tot = st.reduce((a, x, i) => a + tm[i] * reps(x) + (isNum(x.rest_sec) ? x.rest_sec / 60 * reps(x) : 0), 0); if (Math.abs(tot - s.planned_min) > Math.max(6, s.planned_min * .2)) add(s, `the steps add up to ${Math.round(tot)} min, the session says ${s.planned_min}`); }
+      }
+      if (isDone(s) && s.date > shift(t, -14) && s.date < t) {
+        if (!s.review) add(s, 'no coach review');
+        if (!isNum(s.actual.avg_hr)) add(s, 'no average heart rate');
+      }
+    }
+    for (let i = 1; i <= 3; i++) { const d = shift(t, -i); if (d >= (D.plan?.start_date || d) && !arr(D.daily).some(x => x.date === d)) add(null, `No Garmin morning data for ${d}`); }
+    for (const x of arr(D.tests)) if (x && x.done && !x.result) add(null, `${x.test} test of ${x.done}: done but no result`);
+    return out;
+  }
+
+  // ---------- workout mode ----------
+  // Turns the planned steps into one line of timed pieces. sec null = no clock, you tap when it is done (a strength set, a distance).
+  const secOf = t => { if (isNum(t)) return t; const m = String(t || '').match(/(\d+(?:\.\d+)?)(?:\s*[-–]\s*(\d+(?:\.\d+)?))?\s*(min|m(?![a-z])|s|sec)\b/i); if (!m) return null; const v = m[2] ? (+m[1] + +m[2]) / 2 : +m[1]; return Math.round(v * (/^m/i.test(m[3]) ? 60 : 1)); };
+  const KIND = { warmup: 'Warm-up', work: 'Main set', drills: 'Drills', recovery: 'Easy', steady: 'Steady', set: 'Set', cooldown: 'Cool-down' };
+  function segments(s, o = {}) {
+    if (o.easy && isNum(o.min)) return [{ k: 'steady', step: -1, label: 'Easy', sub: '', text: 'Easy the whole way. You should be able to talk in full sentences', dist: '', sec: o.min * 60 }];
+    const W = s.workout || {}, st = arr(W.steps).filter(Boolean), T = W.targets || {}, out = [];
+    st.forEach((x, i) => {
+      const label = x.label || KIND[x.kind] || 'Main set', last = i === st.length - 1;
+      if (x.kind === 'set' || isStrength(s)) {
+        const n = isNum(T.rounds) ? T.rounds : +((String(x.text || '').match(/(\d+)\s*rounds?/i) || [])[1] || 3), rest = secOf(x.rest_sec) ?? secOf(x.rest) ?? 90, gap = secOf(T.rest) ?? 150;
+        const text = cap1(String(x.text || '').split(';')[0].trim()), reps = x.reps || T.reps;
+        for (let r = 1; r <= n; r++) {
+          out.push({ k: 'set', step: i, label, sub: `Round ${r} of ${n}`, text, reps: reps ? `${String(reps).replace(/-/g, '–')} reps each` : '', sec: null });
+          if (r < n) out.push({ k: 'rest', step: i, label: 'Rest', sub: `${label} · round ${r + 1} is next`, sec: rest }); else if (!last) out.push({ k: 'rest', step: i, label: 'Rest', sub: `${st[i + 1].label || 'The next set'} is next`, sec: gap });
+        }
+        return;
+      }
+      const one = isNum(x.min) ? x.min * 60 : isNum(x.sec) ? x.sec : null, n = isNum(x.reps) && x.reps > 1 ? x.reps : 1, rest = isNum(x.rest_sec) ? x.rest_sec : secOf(x.rest);
+      const dist = isNum(x.m) ? `${x.m} m` : isNum(x.km) ? `${x.km} km` : '';
+      for (let r = 1; r <= n; r++) {
+        out.push({ k: KIND[x.kind] ? x.kind : 'work', step: i, label, sub: n > 1 ? `${r} of ${n}` : '', text: x.text || '', dist, sec: one });
+        if (n > 1 && rest && r < n) out.push({ k: 'rest', step: i, label: 'Easy', sub: `${label} ${r + 1} of ${n} is next`, sec: rest });
+      }
+    });
+    // A shortened day: the longest single piece gives up the minutes, warm-up and cool-down stay.
+    const tot = out.reduce((a, x) => a + (x.sec || 0), 0), want = isNum(o.min) ? o.min * 60 : null;
+    if (want && want < tot) { const big = out.filter(x => x.sec && x.k !== 'rest' && x.k !== 'warmup' && x.k !== 'cooldown').sort((a, b) => b.sec - a.sec)[0]; if (big) big.sec = Math.max(300, big.sec - (tot - want)); }
+    return out;
+  }
+
+  // ---------- messages to the coach ----------
+  // Plain English lines built from a few taps, so the coach gets everything it needs in one short message.
+  const dLong = s => { const d = pd(s); return d ? d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : ''; };
+  function tellText(kind, f, s) {
+    const P = [], end = [], note = String(f.note || '').trim();
+    const pain = arr(f.pain).length ? `Pain: ${arr(f.pain).join(', ').toLowerCase()}${f.painLevel ? ` (${f.painLevel.toLowerCase()})` : ''}.` : f.noPain ? 'No pain.' : '';
+    if (kind === 'morning') {
+      P.push('Good morning.'); if (f.energy) P.push(`Energy ${f.energy}/5.`); if (f.sick) P.push(f.sick === 'No' ? 'Not sick.' : `Sick: ${f.sick.toLowerCase()}.`); if (pain) P.push(pain);
+      end.push('Please do my morning check-in from Garmin and say if today\'s session changes.');
+    } else if (kind === 'session' && s) {
+      const what = `${s.title || s.sport} (${dLong(s.date)}${s.start ? ' ' + s.start : ''})`;
+      if (f.done === 'Skipped') { P.push(`I skipped ${what}${f.why ? `. Reason: ${String(f.why).toLowerCase()}` : ''}.`); if (pain) P.push(pain); end.push('Please update the Sheet and adjust the rest of the week if needed.'); }
+      else { P.push(`I finished ${what}${f.done === 'Part of it' ? ', but only part of it' : ''}.`); if (isNum(f.rpe)) P.push(`Effort ${f.rpe}/10.`); if (f.feel) P.push(`Felt ${f.feel.toLowerCase()}.`); if (pain) P.push(pain); end.push('Please read it from Garmin, write the review and update the Sheet.'); }
+    } else if (kind === 'race') { P.push(`My race: ${f.race || '…'}${f.date ? `, on ${f.date}` : ''}.`); end.push('Please set plan.race (name and date) in the Sheet and tell me what it changes in the plan.'); }
+    else if (kind === 'food') { P.push(`Food log${f.time ? `, ${f.time}` : ''}:`); arr(f.items).forEach(x => P.push(`- ${x}`)); end.push('Please add it to today\'s nutrition.'); }
+    else if (kind === 'fix') { P.push('Please fix these in the Sheet:'); arr(f.items).forEach(x => P.push(`- ${x}`)); }
+    const sep = kind === 'food' || kind === 'fix' ? '\n' : ' ';
+    return [...P, ...(note ? [kind === 'food' ? `- ${note}` : `Note: ${note}${/[.!?]$/.test(note) ? '' : '.'}`] : []), ...end].join(sep);
+  }
+
+  return {
+    isNum, arr, pd, ymd, addD, shift, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
+    QUAL, isQ, isTest, isLong, isKey, isStrength, kindOf, sesId, sesMin, doneMin, isDone,
+    weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
+    STEADY, atHr, steadyTrend, checks, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
+    WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, bestPower, records, fuel, MACROS, leftToEat, proteinIdeas,
+    insights, wrongPace, dataCheck, secOf, segments, tellText
+  };
+})();
