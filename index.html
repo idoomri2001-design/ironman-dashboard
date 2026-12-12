@@ -142,7 +142,7 @@ h2{font:600 24px/1.1 var(--c);margin:28px 0 12px}
 .mini{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:15px;flex-wrap:wrap}
 .mini .tt{flex:1 1 160px}
 .mini .mm{font:600 15px var(--c);color:var(--mute);white-space:nowrap}
-.phases{display:flex;border-radius:12px;overflow:hidden;height:56px;margin-bottom:8px}
+.phases{display:flex;border-radius:8px;overflow:hidden;height:18px;margin-bottom:10px}
 .phases div{display:flex;flex-direction:column;justify-content:center;padding:0 10px;color:#0c0e11;font-size:12px;line-height:1.2;overflow:hidden;white-space:nowrap}
 .phases b{font:700 16px var(--c);overflow:hidden;text-overflow:ellipsis}
 .bars{display:flex;align-items:flex-end;gap:2px;height:110px;margin:10px 0 4px}
@@ -336,6 +336,23 @@ nav.tabs a[aria-current=page] svg{stroke:var(--tint)}
 .rd .rmore span{font-size:13px;color:var(--mute);background:var(--panel2);border-radius:999px;padding:5px 10px;border:1px solid var(--line)}
 .rd .rmore span[style]{border-color:var(--q)}
 .rd .rmore b{color:var(--ink);font-weight:600}
+.f-green{--q:var(--green)}.f-yellow{--q:var(--yellow)}.f-red{--q:var(--red)}.f-none{--q:var(--faint)}
+.rs14 .rsh{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-bottom:6px}
+.rs14 .rsg{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));gap:3px}
+.rs14 .rsg span{display:grid;justify-items:center;gap:2px;border-radius:7px;padding-bottom:2px}
+.rs14 .rsg i{width:100%;height:24px;border-radius:6px;display:grid;place-items:center;font:800 12px var(--c);color:#000;background:var(--q)}
+.rs14 .rsg .f-none i{background:var(--panel2);color:var(--mute)}
+.rs14 .rsg small{font-size:10px;color:var(--mute)}.rs14 .rsg .now small{color:var(--ink);font-weight:700}
+.day .rf1{display:grid;place-items:center;width:18px;height:18px;margin:5px auto 0;border-radius:50%;font:800 11px var(--c);font-style:normal;color:#000;background:var(--q)}
+.day .mini{flex-wrap:nowrap}.day .mini .tt{flex:1 1 0;min-width:0}.day .mini .pill{flex:none}
+.wtxt{font-size:15px;line-height:1.45;color:var(--ink2);margin:12px 0 0}
+.lapn{margin:0 0 8px}
+.phl{display:flex;flex-wrap:wrap;gap:8px 16px;margin:0 0 14px;font-size:14px}
+.phl span{display:inline-flex;align-items:center;gap:6px;min-height:28px}.phl i{width:10px;height:10px;border-radius:3px}.phl small{color:var(--mute);font-size:12px}
+.wk .hbx{position:relative;height:8px;margin-top:4px}.wk .hbx .hb{position:absolute;inset:0 auto 0 0;margin:0}
+.wk .hh small{font:500 13px var(--f);color:var(--mute)}.wk .tw{color:var(--ink2)}
+.fold>summary{display:block}.fold>summary .sub{display:block;margin-top:4px;font-size:14px;line-height:1.4}
+.fold>summary::after{content:'Show charts ›';display:block;font:500 13px var(--f);letter-spacing:0;color:var(--tint);margin-top:6px}.fold[open]>summary::after{content:'Hide charts'}
 .rd .rnote{margin:0}
 .rd .rnote summary{font-size:14px;color:var(--mute);min-height:32px}
 .rd .rnote p{font-size:14px;line-height:1.45;color:var(--ink2);margin:6px 0 0}
@@ -414,8 +431,8 @@ nav.tabs a[aria-current=page] svg{stroke:var(--tint)}
 <a href="#food"><svg viewBox="0 0 24 24"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 8h3"/></svg>Nutrition</a>
 <a href="#plan"><svg viewBox="0 0 24 24"><path d="M4 20V10M9 20V6M14 20v-8M19 20V4"/></svg>Plan</a>
 </div></nav>
-<script src="config.js?v=202612121423"></script>
-<script src="sample.js?v=202612121423"></script>
-<script src="app.js?v=202612121423"></script>
+<script src="config.js?v=202612121826"></script>
+<script src="sample.js?v=202612121826"></script>
+<script src="app.js?v=202612121826"></script>
 </body>
 </html>
