@@ -57,6 +57,40 @@ const Coach = (() => {
   const weekOfSes = (D, s) => isNum(s.week) ? s.week : weekOf(D, s.date);
   const weekSes = (D, n) => { const [a, b] = weekRange(D, n); return a ? arr(D.sessions).filter(s => isNum(s.week) ? s.week === n : s.date >= a && s.date <= b) : []; };
 
+  // ---------- zones by date ----------
+  // A test sets the zones from the day it was done. Older sessions keep the zones that were in effect on their own date,
+  // and before the first test the coach's own zones hold. So a new test never rewrites the past.
+  const TESTS = { LTHR: { key: 'lthr_bpm', re: /(\d{3})\s*bpm/i, lo: 120, hi: 210 }, FTP: { key: 'ftp_w', re: /(\d{2,3})\s*w/i, lo: 60, hi: 500 } };
+  // Done tests of one type with a usable number, oldest first. The number comes from its own field, else from the result text.
+  function testList(D, type) {
+    const c = TESTS[type];
+    return arr(D.tests).filter(x => x && String(x.test || '').toUpperCase().includes(type) && pd(x.done)).map(x => {
+      const own = x[c.key] == null || x[c.key] === '' ? NaN : +x[c.key];
+      return { date: x.done.slice(0, 10), v: Math.round(isNum(own) ? own : +(c.re.exec(String(x.result || ''))?.[1])) };
+    }).filter(x => isNum(x.v) && x.v >= c.lo && x.v <= c.hi).sort((a, b) => a.date.localeCompare(b.date));
+  }
+  // Friel's running zones from the threshold heart rate. z5 is everything from threshold up; z5a, z5b and z5c split it.
+  function friel(L, max) {
+    const p = x => Math.round(L * x), top = isNum(max) && max > p(1.06) ? max : null;
+    return { z1: [0, p(.85) - 1], z2: [p(.85), p(.9) - 1], z3: [p(.9), p(.95) - 1], z4: [p(.95), L - 1], z5: [L, top], z5a: [L, p(1.03) - 1], z5b: [p(1.03), p(1.06)], z5c: [p(1.06) + 1, top] };
+  }
+  // Coggan's power zones from FTP.
+  function coggan(F) { const p = [0, .55, .75, .9, 1.05, 1.2].map(x => Math.round(F * x)), o = {}; for (let i = 1; i < 6; i++) o['z' + i] = [i > 1 ? p[i - 1] + 1 : 0, p[i]]; return o; }
+  // The zones of a sport on a date: hr and power by zone, easy range, easy cap, threshold, and the test behind them (null = the coach's estimate).
+  function zonesAt(D, sp, date = '9999-12-31') {
+    const z = D.zones?.[sp] && typeof D.zones[sp] === 'object' ? D.zones[sp] : {}, rg = v => Array.isArray(v) ? v : null;
+    const all = sp === 'run' ? testList(D, 'LTHR') : sp === 'bike' ? testList(D, 'FTP') : [], T = all.filter(x => x.date <= date).pop() || null;
+    if (sp === 'run') {
+      const hr = T ? friel(T.v, z.hr_max_bpm) : z.hr_zones_bpm || null, easy = T ? hr.z2 : rg(z.easy_hr_range_bpm);
+      return { hr, easy, cap: easy?.[1] ?? (T ? null : z.easy_cap_bpm) ?? null, lthr: T ? T.v : null, pace: z.pace_zones || null, power: null, test: T };
+    }
+    if (sp !== 'bike') return { hr: z.hr_zones_bpm || null, easy: null, cap: null, pace: z.pace_zones || null, power: null, test: null };
+    // Before the first FTP test: the estimate the coach used then, if the zone notes still name it ("Replaces the NNN W estimate").
+    const was = !T && all.length ? +(/(\d{2,3})\s*W\s+estimate/i.exec(String(z.ftp_status || ''))?.[1]) || null : null, ftp = T ? T.v : all.length ? was : isNum(z.ftp_w) ? z.ftp_w : null;
+    const power = T || was ? coggan(ftp) : all.length ? null : z.power_zones_w || null;
+    return { hr: z.hr_zones_bpm || null, easy: null, cap: z.z2_hr_cap_bpm ?? null, pace: null, ftp, power, z2w: power?.z2 || (all.length ? null : rg(z.z2_w)), test: T };
+  }
+
   // ---------- laps, pace, drift ----------
   const lapSec = l => isNum(l.sec) ? l.sec : isNum(l.min) ? l.min * 60 : null;
   const lapKm = l => isNum(l.km) ? l.km : isNum(l.m) ? l.m / 1000 : null;
@@ -135,6 +169,56 @@ const Coach = (() => {
     return { now: a, before: b, pct: r1(sp === 'run' ? -ch : ch), n: now.length, nb: before.length };
   }
 
+  // ---------- efficiency ----------
+  // More for the same effort: swim pace with SWOLF and strokes, bike power per heartbeat (Efficiency Factor), run metres per heartbeat.
+  const EFF = { swimMin: .4, bikeMin: 40, runMin: 20, roll: 28, pool: 50 };
+  const openWater = s => /open.?water|sea|lake|ocean/i.test(s.title || '');
+  // Pool length in metres. Garmin's SWOLF is (seconds + strokes) per length, so the number of lengths follows from it.
+  function poolLen(s) {
+    const a = s.actual || {}; if (s.sport !== 'swim' || openWater(s) || !isNum(a.km) || !isNum(a.avg_swolf) || !a.avg_swolf || !isNum(a.total_strokes)) return null;
+    const pc = paceOf(s); if (!pc) return null;
+    const L = a.km * 1000 * a.avg_swolf / (pc * a.km * 10 + a.total_strokes);
+    return [25, 33.3, 50].find(p => Math.abs(L - p) / p < .06) ?? null;
+  }
+  // Pools differ in length, so SWOLF and strokes are counted per 50 m. In a 50 m pool these are Garmin's own numbers.
+  function swimEff(s) {
+    if (s.sport !== 'swim' || !isDone(s) || openWater(s) || !isNum(s.actual.km) || s.actual.km < EFF.swimMin) return null;
+    const a = s.actual, pace = paceOf(s), pool = poolLen(s), own = pool === EFF.pool, n = a.km * 1000 / EFF.pool; if (!isNum(pace)) return null;
+    const str = own && isNum(a.avg_strokes_per_length) ? a.avg_strokes_per_length : isNum(a.total_strokes) && a.total_strokes > 0 ? a.total_strokes / n : null;
+    return { pace, swolf: own ? a.avg_swolf : str != null ? pace * EFF.pool / 100 + str : null, strokes: str, pool };
+  }
+  const easyOn = (D, s, min) => { const a = s.actual, cap = capOf(D, s.sport, s.date); return isDone(s) && !isQ(s) && !isTest(s) && isNum(a.min) && a.min >= min && isNum(a.avg_hr) && a.avg_hr >= 80 && !(isNum(cap) && a.avg_hr > cap); };
+  // Watts per heartbeat of an easy ride. Warm-up and cool-down laps are left out when the laps are synced; older rides have no laps, so the whole ride counts.
+  function bikeEff(D, s) {
+    if (s.sport !== 'bike' || !easyOn(D, s, EFF.bikeMin) || !(s.actual.avg_power > 0)) return null;
+    const L = arr(s.actual.laps).filter(Boolean), W = arr(s.workout?.steps);
+    if (L.length > 1 && L.every(l => lapSec(l) && isNum(l.avg_power) && isNum(l.avg_hr) && l.avg_hr > 0)) {
+      const out = l => /warm|cool/i.test(`${l.kind || ''} ${l.label || ''} ${isNum(l.step) ? W[l.step - 1]?.kind || '' : ''}`), U = L.filter(l => !out(l)), sum = f => U.reduce((x, l) => x + f(l) * lapSec(l), 0);
+      if (sum(() => 1) >= 1200) return { v: sum(l => l.avg_power) / sum(l => l.avg_hr), laps: true, cut: U.length < L.length };
+    }
+    return { v: s.actual.avg_power / s.actual.avg_hr, laps: false, cut: false };
+  }
+  // Metres per heartbeat of an easy run. Treadmill pace is not measured by the watch, and hills make trail pace say nothing about fitness.
+  function runEff(D, s) {
+    if (s.sport !== 'run' || indoorRun(s) || trail(s) || !easyOn(D, s, EFF.runMin) || !(s.actual.km > 0)) return null;
+    return { v: s.actual.km * 1000 / s.actual.min / s.actual.avg_hr };
+  }
+  // Every session that counts, oldest first: { s, date, v } and for swims also swolf and strokes (v = pace).
+  // A swim where both the pace and the strokes are 25% above the usual: the watch was set to a shorter pool than the real one.
+  const oddSwims = P => { const p = median(P.map(x => x.v)), n = median(P.map(x => x.strokes)); return P.length < 5 ? [] : P.filter(x => x.v > p * 1.25 && x.strokes > n * 1.25); };
+  function effPoints(D, sp, t, all) {
+    const P = arr(D.sessions).filter(s => s.sport === sp && s.date <= t).map(s => { const e = sp === 'swim' ? swimEff(s) : sp === 'bike' ? bikeEff(D, s) : sp === 'run' ? runEff(D, s) : null; return e && { s, date: s.date, ...e, v: sp === 'swim' ? e.pace : e.v }; }).filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
+    const odd = sp === 'swim' && !all ? oddSwims(P) : []; return odd.length ? P.filter(p => !odd.includes(p)) : P;
+  }
+  // Average of the 4 weeks that end on this date.
+  const effAvg = (P, date, k = 'v', days = EFF.roll) => { const from = shift(date, -days); return avg(P.filter(p => p.date > from && p.date <= date).map(p => p[k])); };
+  // The last 4 weeks against the 8 weeks before. pct > 0 always means better.
+  function effTrend(P, sp, t, k = 'v') {
+    const a = shift(t, -28), b = shift(t, -84), N = P.filter(p => p.date > a && isNum(p[k])), O = P.filter(p => p.date > b && p.date <= a && isNum(p[k]));
+    const now = avg(N.map(p => p[k])), before = avg(O.map(p => p[k])), ch = N.length > 1 && O.length > 1 ? r1((now - before) / before * 100) : null;
+    return { now, before, n: N.length, nb: O.length, pct: ch == null ? null : sp === 'swim' ? -ch : ch };
+  }
+
   // ---------- morning readiness ----------
   // The coach's thresholds, checked per metric. A rule set in D.readiness_rules overrides these key by key.
   const READY_DEF = { sleep_score: [60, 70], sleep_h: [5, 6], rhr_red: 53, rhr_yellow: 52, rhr_above_14d: 3, readiness: [35, 50], bedtime_after: '01:00' };
@@ -181,7 +265,7 @@ const Coach = (() => {
     }
     return out;
   }
-  const capOf = (D, sp) => sp === 'bike' ? D.zones?.bike?.z2_hr_cap_bpm ?? null : sp === 'run' ? (Array.isArray(D.zones?.run?.easy_hr_range_bpm) ? D.zones.run.easy_hr_range_bpm[1] : null) ?? D.zones?.run?.easy_cap_bpm ?? null : null;
+  const capOf = (D, sp, date) => sp === 'bike' || sp === 'run' ? zonesAt(D, sp, date).cap : null; // the easy heart-rate cap on that date
   const lowHr = D => isNum(D.zones?.run?.z3_floor_bpm) ? D.zones.run.z3_floor_bpm : isNum(D.zones?.run?.hr_max_bpm) ? Math.round(D.zones.run.hr_max_bpm * .7) : null;
   // What the plan's rules do to a session on a yellow or red morning. Returns null when there is nothing to change:
   // a green morning, a session the coach already adapted, or a day the coach already decided on (plan_change).
@@ -189,7 +273,7 @@ const Coach = (() => {
     if (!s || s.status !== 'planned' || !['yellow', 'red'].includes(flag) || o.planChange) return null;
     if (/\bcut\b|shorten|reduced|low hr|\blight\b/i.test(s.title || '')) return null;
     const own = condFor(s.workout?.conditions, flag), only = own.find(c => c.only), cut = own.find(c => isNum(c.pct)), said = own.filter(c => !c.only).map(c => c.text);
-    const was = isNum(s.planned_min) ? s.planned_min : null, k = kindOf(s), red = flag === 'red', cap = capOf(D, s.sport), lo = lowHr(D);
+    const was = isNum(s.planned_min) ? s.planned_min : null, k = kindOf(s), red = flag === 'red', cap = capOf(D, s.sport, s.date), lo = lowHr(D);
     const R = (head, why, min = null, x = {}) => ({ flag, head, why, min, was, own: !!own.length, twice: red && !!o.redBefore, ...x }); // x.skip: don't do it today · x.easy: an easy session instead of the planned one
     if (only || k === 'test') return R('Not today. This one needs a green morning', only ? only.text : 'Tests move 2 to 4 days. The coach sets the new day.', null, { skip: true });
     if (cut && was) { const m = Math.round(was * (1 - cut.pct / 100)); return R(`About ${m} min instead of ${was}`, `The coach's rule for this session: ${said.join('; ')}.`, m); }
@@ -256,13 +340,14 @@ const Coach = (() => {
   }
 
   // ---------- easy against hard ----------
-  // Minutes of run and ride by effort: easy = up to the coach's cap, hard = from zone 4 up, steady = between.
+  // Minutes of run and ride by effort: easy = up to the easy cap, hard = from zone 4 up, steady = between.
+  // Each session is judged by the zones of its own date.
   // From the laps when a session has them, else from its average heart rate.
   function effortSplit(D, from, t) {
     const out = { easy: 0, steady: 0, hard: 0, n: 0, laps: 0 };
     for (const s of arr(D.sessions)) {
       if ((s.sport !== 'run' && s.sport !== 'bike') || !isDone(s) || s.date < from || s.date > t) continue;
-      const cap = capOf(D, s.sport), z4 = (s.sport === 'bike' ? D.zones?.bike : D.zones?.run)?.hr_zones_bpm?.z4?.[0]; if (!isNum(cap) || !isNum(z4)) continue;
+      const Z = zonesAt(D, s.sport, s.date), cap = Z.cap, z4 = Z.hr?.z4?.[0]; if (!isNum(cap) || !isNum(z4)) continue;
       const put = (hr, m) => { if (isNum(hr) && isNum(m)) out[hr <= cap ? 'easy' : hr >= z4 ? 'hard' : 'steady'] += m; };
       const L = arr(s.actual.laps).filter(l => l && isNum(l.avg_hr) && lapSec(l)), lm = L.reduce((a, l) => a + lapSec(l) / 60, 0);
       if (L.length >= 2 && isNum(s.actual.min) && lm > s.actual.min * .8) { L.forEach(l => put(l.avg_hr, lapSec(l) / 60)); out.laps++; } else if (isNum(s.actual.avg_hr) && isNum(s.actual.min)) put(s.actual.avg_hr, s.actual.min); else continue;
@@ -275,7 +360,7 @@ const Coach = (() => {
   // ---------- sessions like this one ----------
   // Same sport, same kind of work, same setting (treadmill, trail, open water) and about the same length; newest first.
   const group = s => { const k = kindOf(s); return k === 'long' || k === 'easy' || k === 'swim' ? 'steady' : k; };
-  const setting = s => indoorRun(s) ? 'treadmill' : trail(s) ? 'trail' : s.sport === 'swim' && /open.?water|sea|lake|ocean/i.test(s.title || '') ? 'open' : '';
+  const setting = s => indoorRun(s) ? 'treadmill' : trail(s) ? 'trail' : s.sport === 'swim' && openWater(s) ? 'open' : '';
   function similar(D, s, max = 6) {
     const ref = sesMin(s) ?? s.planned_min; if (!isNum(ref)) return [];
     const key = x => x.date + (x.start || ''), from = shift(s.date, -365);
@@ -430,7 +515,7 @@ const Coach = (() => {
       }
     }
     for (let i = 1; i <= 3; i++) { const d = shift(t, -i); if (d >= (D.plan?.start_date || d) && !arr(D.daily).some(x => x.date === d)) add(null, `No Garmin morning data for ${d}`); }
-    for (const x of arr(D.tests)) if (x && x.done && !x.result) add(null, `${x.test} test of ${x.done}: done but no result`);
+    for (const x of arr(D.tests)) if (x && x.done && !x.result) add(null, `${x.test} test of ${x.done}: done but no result`); else if (x && pd(x.done)) for (const k of ['LTHR', 'FTP']) if (String(x.test || '').toUpperCase().includes(k) && !testList({ tests: [x] }, k).length) add(null, `${x.test} test of ${x.done}: no number found. Send ${TESTS[k].key}`);
     return out;
   }
 
@@ -491,7 +576,7 @@ const Coach = (() => {
     isNum, arr, pd, ymd, addD, shift, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
     QUAL, isQ, isTest, isLong, isKey, isStrength, kindOf, sesId, sesMin, doneMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
-    STEADY, atHr, steadyTrend, checks, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
+    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
     WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, bestPower, records, fuel, MACROS, leftToEat, proteinIdeas,
     insights, wrongPace, dataCheck, secOf, segments, tellText
   };
