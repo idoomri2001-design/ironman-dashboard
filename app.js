@@ -1537,7 +1537,7 @@ function ddDraw(keep) {
 }
 function ddBody(key) {
   const i = key.indexOf(':'), t = i < 0 ? key : key.slice(0, i), a = i < 0 ? '' : key.slice(i + 1);
-  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat, sleep: ddSleep, steady: ddSteady, effort: ddEffort, tell: ddTell }[t];
+  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat, sleep: ddSleep, steady: ddSteady, effort: ddEffort, tell: ddTell, meal: ddMeal }[t];
   return F ? F(a) : '<div class="empty">Nothing to show.</div>';
 }
 const ddc = (fn, h = 180) => { const id = 'ddc' + ddCharts.length; ddCharts.push([id, fn]); return `<div class="fig" id="${id}" style="height:${h}px"><svg></svg></div>`; };
@@ -1852,6 +1852,28 @@ const MIC = [
   ['fiber_g', 'Fiber', 'g', 30, 'Vegetables, legumes, whole grains, fruit'],
   ['sodium_mg', 'Sodium', 'mg', 2300, 'Salt lost in sweat: more on long or hot sessions', 'info'],
 ];
+// One meal, food by food: meals[].foods = [{ food, amount, kcal, protein_g, carbs_g, fat_g, + any key of MIC }], estimated by the coach.
+const mealsOf = x => arr(x?.nutrition?.meals).filter(m => m && typeof m === 'object');
+const foodsOf = m => arr(m?.foods).filter(f => f && typeof f === 'object' && (f.food || f.name));
+function ddMeal(a) {
+  const [date, i] = a.split(':'), x = D.daily.find(d => d.date === date), n = x?.nutrition, m = mealsOf(x)[+i];
+  if (!m) return '<div class="empty">This meal is no longer in the data.</div>';
+  const F = foodsOf(m), sum = k => F.length && F.every(f => isNum(f[k])) ? F.reduce((s, f) => s + f[k], 0) : null, tot = k => isNum(m[k]) ? m[k] : sum(k);
+  const T = nutTargets(x), K = tot('kcal'), sK = sum('kcal'), num = v => v >= 10 ? Math.round(v).toLocaleString('en-US') : String(Math.round(v * 10) / 10);
+  const mic = f => MIC.map(([k, l, u, def]) => { const t = isNum(n.micro_targets?.[k]) ? n.micro_targets[k] : def; return isNum(f[k]) && f[k] > 0 ? { k, l, u, v: f[k], p: f[k] / t * 100 } : null; }).filter(Boolean).sort((p, q) => q.p - p.p);
+  const food = f => { const M = mic(f);
+    return `<div class="fd"><div class="fdh"><b>${esc(f.food || f.name)}${f.amount ? `<span>${esc(f.amount)}</span>` : ''}</b><em>${isNum(f.kcal) ? `${kc(f.kcal)}<small> kcal</small>` : '—'}</em></div>
+      <div class="fdm">${MAC.map(([k, l, c]) => `<div style="--c:${c}"><small>${l}</small><b>${isNum(f[k]) ? `${num(f[k])} g` : '—'}</b></div>`).join('')}</div>
+      ${M.length ? `<ul class="fdv">${M.map(r => `<li>${esc(r.l)} <b>${num(r.v)} ${esc(r.u)}</b> <span>${Math.round(r.p)}%</span></li>`).join('')}</ul>` : ''}</div>`; };
+  const cell = ([k, l]) => { const v = tot(k); return st(l, isNum(v) ? `${num(v)} g` : null, null, isNum(v) && isNum(T[k]) && T[k] > 0 ? `${Math.round(v / T[k] * 100)}% of the day’s target` : ''); };
+  return ddH(esc(m.name || 'Meal'), `${esc(fd(date))}${m.time ? ` · ${esc(m.time)}` : ''}`)
+    + sts([st('Calories', isNum(K) ? `${kc(K)} kcal` : null, null, isNum(K) && n.kcal_in > 0 ? `${Math.round(K / n.kcal_in * 100)}% of the day’s food` : ''), ...MAC.map(cell)])
+    + (F.length ? h3('Food by food') + `<div class="fds">${F.map(food).join('')}</div>`
+        + (isNum(sK) && isNum(m.kcal) && Math.abs(sK - m.kcal) > Math.max(40, m.kcal * .1) ? `<p class="sub">These foods add up to ${kc(sK)} kcal, but the meal was saved as ${kc(m.kcal)}.</p>` : '')
+        + `<p class="sub">The coach’s estimates.${F.some(f => mic(f).length) ? ' Percent = share of your daily target.' : ''}</p>`
+      : h3('What you ate') + `<p class="note">${esc(m.items || 'No details were saved.')}</p><p class="sub">The coach saved only the meal’s total, without values for each food.</p>
+        <div class="acts"><button class="btn ghost"${ddA('tell:foods:' + date)}>${toldAt('foods:' + date) ? `✓ Asked ${esc(toldAt('foods:' + date))}` : 'Ask the coach for the breakdown'}</button></div>`);
+}
 const micCol = p => !isNum(p) ? 'var(--fill)' : p < 50 ? 'var(--red)' : p < 80 ? 'var(--yellow)' : 'var(--green)';
 function microWeek(ds, endDate) {
   const days = []; for (let k = 6; k >= 0; k--) { const d = ymd(addD(pd(endDate), -k)); days.push([d, ds.find(x => x.date === d)?.nutrition || null]); }
@@ -1912,7 +1934,7 @@ function scrFood() {
     ${isT ? eatBtn() : ''}
   </section>`}
   ${!left && (hasMac || MAC.some(([k]) => isNum(t[k]))) ? `<h2>Macros</h2><section class="card"><div class="mrs">${MAC.map(ring).join('')}</div>${hasMac ? '' : `<div class="nsub" style="margin-top:10px">${x.empty ? 'Your targets for the day.' : 'No food logged this day, so there are only targets.'}</div>`}</section>` : ''}
-  ${meals.length ? `<h2>Meals</h2><div class="lgrp">${meals.map(m => `<div class="meal"><div><b>${esc(m.name || 'Meal')}${m.time ? ` <span>${esc(m.time)}</span>` : ''}</b>${m.items ? `<p>${esc(m.items)}</p>` : ''}</div>${isNum(m.kcal) ? `<em>${kc(m.kcal)}<small> kcal</small>${isNum(m.protein_g) ? `<small class="mp">${Math.round(m.protein_g)} g protein</small>` : ''}</em>` : ''}</div>`).join('')}</div>` : ''}
+  ${meals.length ? `<h2>Meals</h2><div class="lgrp">${meals.map((m, mi) => `<div class="meal lk"${ddA(`meal:${x.date}:${mi}`)}><div><b>${esc(m.name || 'Meal')}${m.time ? ` <span>${esc(m.time)}</span>` : ''}</b>${m.items ? `<p>${esc(m.items)}</p>` : ''}</div>${isNum(m.kcal) ? `<em>${kc(m.kcal)}<small> kcal</small>${isNum(m.protein_g) ? `<small class="mp">${Math.round(m.protein_g)} g protein</small>` : ''}</em>` : ''}<i class="go1" aria-hidden="true">›</i></div>`).join('')}</div>` : ''}
   ${safe('micros', () => microWeek(ds, x.date))}
   <h2>Last ${last.length} days</h2>
   <section class="card">
@@ -2060,9 +2082,10 @@ function tellMsg(k) {
   if (k.startsWith('s:')) return Coach.tellText('session', f, findSes(k.slice(2)));
   if (k === 'food') return Coach.tellText('food', { ...f, photo: !!PHOTO, time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
   if (k === 'fix') return Coach.tellText('fix', { items: Coach.dataCheck(D, today()).map(x => x.text) });
+  if (k.startsWith('foods:')) { const d = k.slice(6); return Coach.tellText('foods', { date: d, items: mealsOf(D.daily.find(x => x.date === d)).filter(m => !foodsOf(m).length).map(m => `${m.name || 'Meal'}${m.time ? ` (${m.time})` : ''}${m.items ? `: ${m.items}` : ''}`) }); }
   return Coach.tellText(k, f);
 }
-const tellReady = k => { const f = tellState(k); return k === 'fix' || (k === 'food' ? !!PHOTO || arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
+const tellReady = k => { const f = tellState(k); return k === 'fix' || k.startsWith('foods:') || (k === 'food' ? !!PHOTO || arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
 function ddTell(k) {
   const f = tellState(k), s = k.startsWith('s:') ? findSes(k.slice(2)) : null; if (k.startsWith('s:') && !s) return '<div class="empty">This session is no longer in the data.</div>';
   const q = (label, field, opts, multi) => `<div class="tq"><span id="tq_${field}">${label}</span><div class="opt${opts.length >= 10 && !multi ? ' ten' : ''}" role="group" aria-labelledby="tq_${field}">${opts.map(o => `<button data-tf="${field}" data-tv="${esc(o)}"${multi ? ' data-tm="1"' : ''} aria-pressed="${multi ? arr(f[field]).includes(String(o)) : String(f[field] ?? '') === String(o)}">${esc(o)}</button>`).join('')}</div></div>`;
@@ -2079,6 +2102,7 @@ function ddTell(k) {
     const meals = `<div class="tq"><span id="tq_food">Meals you log often</span><div class="fopt" role="group" aria-labelledby="tq_food">${M.map(m => `<button data-tf="items" data-tv="${esc(m.txt)}" data-tm="1" aria-pressed="${arr(f.items).includes(m.txt)}"><b>${esc(m.txt)}</b><small>${[isNum(m.kcal) ? `${kc(m.kcal)} kcal` : '', isNum(m.p) ? `${Math.round(m.p)} g protein` : ''].filter(Boolean).join(' · ')}</small></button>`).join('')}</div></div>`;
     body = note(PHOTO ? 'For example: half the plate, a spoon of tahini' : 'For example: 3 eggs, 2 slices of bread, salad', PHOTO ? 'What the photo doesn’t show (optional)' : 'Write what you ate') + photoBox() + (!M.length ? '' : !PHOTO ? meals : `<details${arr(f.items).length ? ' open' : ''}><summary>Add a meal you log often</summary>${meals}</details>`);
   } else if (k === 'race') { head = ddH('Choose your race', 'The coach builds the plan back from this day'); body = `<div class="tq"><label for="trace">Race</label><input id="trace" data-tn="race" type="text" placeholder="For example: Ironman Barcelona" value="${esc(f.race || '')}"></div><div class="tq"><label for="tdate">Date</label><input id="tdate" data-tn="date" type="date" value="${esc(f.date || '')}"></div>`; }
+  else if (k.startsWith('foods:')) { head = ddH('Ask for the breakdown', 'Values for each food, for all the meals of that day that don’t have them'); body = ''; }
   else if (k === 'fix') { head = ddH('Ask the coach to fix the data', 'The app found these on its own'); body = ''; }
   else return '<div class="empty">Nothing to show.</div>';
   const ok = tellReady(k), told = toldAt(tellKey(k)), ph = k === 'food' && PHOTO;
@@ -2303,7 +2327,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612131159';
+const APP_V = '202612131539';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

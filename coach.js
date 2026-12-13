@@ -480,9 +480,10 @@ const Coach = (() => {
       else { P.push(`I finished ${what}${f.done === 'Part of it' ? ', but only part of it' : ''}.`); if (isNum(f.rpe)) P.push(`Effort ${f.rpe}/10.`); if (f.feel) P.push(`Felt ${f.feel.toLowerCase()}.`); if (pain) P.push(pain); end.push('Please read it from Garmin, write the review and update the Sheet.'); }
     } else if (kind === 'race') { P.push(`My race: ${f.race || '…'}${f.date ? `, on ${f.date}` : ''}.`); end.push('Please set plan.race (name and date) in the Sheet and tell me what it changes in the plan.'); }
     else if (kind === 'food') { P.push(`Food log${f.time ? `, ${f.time}` : ''}:`); arr(f.items).forEach(x => P.push(`- ${x}`)); if (f.photo) P.push('- The meal in the attached photo');
-      end.push(f.photo ? 'Please estimate the calories, protein, carbs and fat from the photo, tell me what you counted, and add it to today\'s nutrition as an estimate.' : 'Please add it to today\'s nutrition.'); }
+      end.push(f.photo ? 'Please estimate the calories, protein, carbs and fat from the photo, tell me what you counted, and add it to today\'s nutrition as an estimate, with the values of each food.' : 'Please add it to today\'s nutrition, with the values of each food.'); }
     else if (kind === 'fix') { P.push('Please fix these in the Sheet:'); arr(f.items).forEach(x => P.push(`- ${x}`)); }
-    const sep = kind === 'food' || kind === 'fix' ? '\n' : ' ';
+    else if (kind === 'foods') { P.push(`Please break down these meals by food (${dLong(f.date)}):`); arr(f.items).forEach(x => P.push(`- ${x}`)); end.push('Save a foods list on each meal in the Sheet: food, amount, kcal, protein_g, carbs_g, fat_g, and the vitamins and minerals it is a good source of. Keep the rest of the day as it is.'); }
+    const sep = kind === 'food' || kind === 'foods' || kind === 'fix' ? '\n' : ' ';
     return [...P, ...(note ? [kind === 'food' ? `- ${f.photo ? 'About the photo: ' : ''}${note}` : `Note: ${note}${/[.!?]$/.test(note) ? '' : '.'}`] : []), ...end].join(sep);
   }
 
