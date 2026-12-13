@@ -1805,13 +1805,14 @@ function nutState(n) {
 const MAC = [['protein_g', 'Protein', '#ff6b81'], ['carbs_g', 'Carbs', '#ffd60a'], ['fat_g', 'Fat', '#bf5af2']];
 // The coach's targets for a day, or the latest ones he set when that day has none yet.
 function nutTargets(x) { const has = t => t && MAC.some(([k]) => isNum(t[k])); if (has(x?.nutrition?.targets)) return x.nutrition.targets; const L = nutDays().filter(d => d.date <= (x?.date || today()) && has(d.nutrition.targets)); return L.length ? L[L.length - 1].nutrition.targets : {}; }
-// What is still left to eat today: three bars, the calories, and an idea when protein is behind.
+// What is still left to eat today: the calories, three bars, and an idea when protein is behind.
 function leftBody(x, ideas) {
   const L = Coach.leftToEat(x.nutrition, nutTargets(x)); if (!L) return '';
   const bar = m => { const [, , c] = MAC.find(([k]) => k === m.k), over = -m.left; return `<div class="lf1" style="--c:${c}"><small>${esc(m.l)}</small><b>${m.left > 0 ? `${m.left}<u>g left</u>` : over <= 5 ? '✓' : `+${over}<u>g over</u>`}</b><div class="track"><i style="width:${Math.min(100, m.t ? m.v / m.t * 100 : 0)}%;background:${c}"></i></div><span>${Math.round(m.v)} of ${Math.round(m.t)} g</span></div>`; };
   const p = L.macros.find(m => m.k === 'protein_g'), f = L.macros.find(m => m.k === 'fat_g'), I = ideas && p ? Coach.proteinIdeas(p.left, f?.left) : [];
-  return `<div class="lf3">${L.macros.map(bar).join('')}</div>
-    ${isNum(L.kcalLeft) ? `<p class="lfk">${L.kcalLeft > 50 ? `About <b>${kc(L.kcalLeft)} kcal</b> left of ${kc(L.kcal)}` : L.kcalLeft >= -50 ? 'Calories are right on target' : `<b>${kc(-L.kcalLeft)} kcal</b> over ${kc(L.kcal)}`}${isNum(x.nutrition?.kcal_in) ? `, ${kc(x.nutrition.kcal_in)} eaten` : ''}.</p>` : ''}
+  const ate = isNum(x.nutrition?.kcal_in) ? x.nutrition.kcal_in : 0, k = L.kcalLeft;
+  const kcal = !isNum(k) ? '' : `<div class="nb lfc"><div class="nbl"><span>Calories</span><b>${k > 50 ? `${kc(k)}<small> kcal left</small>` : k >= -50 ? '✓<small> on target</small>' : `+${kc(-k)}<small> kcal over</small>`}</b></div><div class="track"><i style="width:${L.kcal > 0 ? Math.min(100, ate / L.kcal * 100) : 0}%;background:var(--tint)"></i></div><div class="nbs">${kc(ate)} of about ${kc(L.kcal)} kcal eaten</div></div>`;
+  return `${kcal}<div class="lf3">${L.macros.map(bar).join('')}</div>
     ${I.length ? `<p class="lfk">For protein: ${esc(I.map(i => `${i.food} (${i.p} g)`).join(', '))}.</p>` : ''}`;
 }
 const eatBtn = () => `<div class="acts"><button class="btn ghost"${ddA('tell:food')}>${toldAt('food') ? `✓ Sent ${esc(toldAt('food'))} · add more` : 'Tell the coach what you ate'}</button></div>`;
@@ -2302,7 +2303,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612130942';
+const APP_V = '202612131159';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
