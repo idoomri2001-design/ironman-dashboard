@@ -32,7 +32,16 @@ const Coach = (() => {
   const isKey = s => { const k = kindOf(s); return k === 'test' || k === 'long' || (k === 'quality' && s.sport !== 'swim'); };
   const sesId = s => [s.date, s.start || '', s.sport || '', s.title || ''].join('|');
   const sesMin = s => isNum(s.actual?.min) ? s.actual.min : null;
-  const doneMin = s => s.status === 'done' ? (sesMin(s) ?? (isNum(s.planned_min) ? s.planned_min : 0)) : 0;
+  // Strength supports the plan and is tracked as done or not done. Its time never counts in hours, done or planned.
+  // It still counts as a session, and its load still counts in form and recovery.
+  const planMin = s => !isStrength(s) && isNum(s.planned_min) ? s.planned_min : 0;
+  // The Sheet's weekly targets were set with two strength sessions inside. Take them out, unless the target is already without them.
+  function enduranceTarget(w) {
+    const m = w?.slot_minutes, S = m?.strength_each; if (!isNum(w?.target_hours) || !isNum(S)) return w?.target_hours;
+    const t = w.target_hours * 60, E = Object.entries(m).reduce((a, [k, v]) => a + (k !== 'strength_each' && isNum(v) ? v : 0), 0);
+    return Math.abs(t - E - 2 * S) < Math.abs(t - E) ? (t - 2 * S) / 60 : w.target_hours;
+  }
+  const doneMin = s => isStrength(s) ? 0 : s.status === 'done' ? (sesMin(s) ?? (isNum(s.planned_min) ? s.planned_min : 0)) : 0;
   const isDone = s => s.status === 'done' && !!s.actual;
   const indoorRun = s => /treadmill/i.test(s.title || '') || (s.status === 'done' && /\bon (?:a|the) (?:\w+ )?treadmill\b|treadmill pace/i.test(s.description || '')), trail = s => /trail|mountain|\bmtb\b/i.test(s.title || '');
 
@@ -223,7 +232,7 @@ const Coach = (() => {
   const WEEK = { hold: 80, step: 90, offDays: 3, keyMissed: 2 };
   function weekTotals(D, n) {
     const w = arr(D.weeks).find(x => x.week === n) || null, ss = weekSes(D, n);
-    const done = ss.reduce((a, s) => a + doneMin(s), 0), planned = ss.reduce((a, s) => a + (isNum(s.planned_min) ? s.planned_min : 0), 0);
+    const done = ss.reduce((a, s) => a + doneMin(s), 0), planned = ss.reduce((a, s) => a + planMin(s), 0);
     const target = isNum(w?.target_hours) ? w.target_hours * 60 : null, ref = target || planned || 0;
     return { w, ss, done, planned, target, ref, pct: ref ? Math.round(done / ref * 100) : null };
   }
@@ -413,7 +422,7 @@ const Coach = (() => {
         if (!st.length) add(s, 'no workout steps yet');
         st.forEach((x, i) => { if (wrongPace(st, x)) add(s, `step ${i + 1} is a hard effort but has the easy pace ${x.pace}`); });
         const tm = st.map(x => (isNum(x.min) ? x.min : isNum(x.sec) ? x.sec / 60 : null)), reps = x => isNum(x.reps) && x.reps > 1 ? x.reps : 1;
-        if (st.length && tm.every(isNum) && isNum(s.planned_min)) { const tot = st.reduce((a, x, i) => a + tm[i] * reps(x) + (isNum(x.rest_sec) ? x.rest_sec / 60 * reps(x) : 0), 0); if (Math.abs(tot - s.planned_min) > Math.max(6, s.planned_min * .2)) add(s, `the steps add up to ${Math.round(tot)} min, the session says ${s.planned_min}`); }
+        if (!isStrength(s) && st.length && tm.every(isNum) && isNum(s.planned_min)) { const tot = st.reduce((a, x, i) => a + tm[i] * reps(x) + (isNum(x.rest_sec) ? x.rest_sec / 60 * reps(x) : 0), 0); if (Math.abs(tot - s.planned_min) > Math.max(6, s.planned_min * .2)) add(s, `the steps add up to ${Math.round(tot)} min, the session says ${s.planned_min}`); }
       }
       if (isDone(s) && s.date > shift(t, -14) && s.date < t) {
         if (!s.review) add(s, 'no coach review');
@@ -470,15 +479,16 @@ const Coach = (() => {
       if (f.done === 'Skipped') { P.push(`I skipped ${what}${f.why ? `. Reason: ${String(f.why).toLowerCase()}` : ''}.`); if (pain) P.push(pain); end.push('Please update the Sheet and adjust the rest of the week if needed.'); }
       else { P.push(`I finished ${what}${f.done === 'Part of it' ? ', but only part of it' : ''}.`); if (isNum(f.rpe)) P.push(`Effort ${f.rpe}/10.`); if (f.feel) P.push(`Felt ${f.feel.toLowerCase()}.`); if (pain) P.push(pain); end.push('Please read it from Garmin, write the review and update the Sheet.'); }
     } else if (kind === 'race') { P.push(`My race: ${f.race || '…'}${f.date ? `, on ${f.date}` : ''}.`); end.push('Please set plan.race (name and date) in the Sheet and tell me what it changes in the plan.'); }
-    else if (kind === 'food') { P.push(`Food log${f.time ? `, ${f.time}` : ''}:`); arr(f.items).forEach(x => P.push(`- ${x}`)); end.push('Please add it to today\'s nutrition.'); }
+    else if (kind === 'food') { P.push(`Food log${f.time ? `, ${f.time}` : ''}:`); arr(f.items).forEach(x => P.push(`- ${x}`)); if (f.photo) P.push('- The meal in the attached photo');
+      end.push(f.photo ? 'Please estimate the calories, protein, carbs and fat from the photo, tell me what you counted, and add it to today\'s nutrition as an estimate.' : 'Please add it to today\'s nutrition.'); }
     else if (kind === 'fix') { P.push('Please fix these in the Sheet:'); arr(f.items).forEach(x => P.push(`- ${x}`)); }
     const sep = kind === 'food' || kind === 'fix' ? '\n' : ' ';
-    return [...P, ...(note ? [kind === 'food' ? `- ${note}` : `Note: ${note}${/[.!?]$/.test(note) ? '' : '.'}`] : []), ...end].join(sep);
+    return [...P, ...(note ? [kind === 'food' ? `- ${f.photo ? 'About the photo: ' : ''}${note}` : `Note: ${note}${/[.!?]$/.test(note) ? '' : '.'}`] : []), ...end].join(sep);
   }
 
   return {
     isNum, arr, pd, ymd, addD, shift, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
-    QUAL, isQ, isTest, isLong, isKey, isStrength, kindOf, sesId, sesMin, doneMin, isDone,
+    QUAL, isQ, isTest, isLong, isKey, isStrength, kindOf, sesId, sesMin, doneMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     STEADY, atHr, steadyTrend, checks, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
     WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, bestPower, records, fuel, MACROS, leftToEat, proteinIdeas,
