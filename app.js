@@ -495,13 +495,10 @@ function adjustBox(s) {
   const a = adjustOf(s); if (!a) return '';
   return `<div class="adj" style="--fc:var(--${a.flag})"><b>${esc(a.head)}</b><p>${esc(a.why)}${a.twice ? ' Second red morning in a row: rest is the better choice.' : ''}</p><small>${a.own ? 'From the coach’s conditions for this session.' : 'From the plan’s rules.'} The coach has the last word.</small></div>`;
 }
-// Workouts you can run from the phone: today's, with steps, and not in the pool.
-// Workout mode is off: the watch runs the session and the app gets no live data from it.
-const canGo = () => false;
 function actions(s) {
   if (s.date !== today() || s.review || !['planned', 'done'].includes(s.status || 'planned')) return '';
-  const id = sesId(s), go = canGo(s), on = go && goSaved()?.id === id, told = toldAt(id);
-  return `<div class="acts">${go ? `<button class="btn" data-go="${esc(id)}">${on ? 'Continue workout' : 'Start workout'}</button>` : ''}<button class="btn ghost"${` data-dd="${esc('tell:s:' + id)}"`}>${told ? `✓ Coach told ${esc(told)}` : 'Tell the coach'}</button></div>`;
+  const id = sesId(s), told = toldAt(id);
+  return `<div class="acts"><button class="btn ghost" data-dd="${esc('tell:s:' + id)}">${told ? `✓ Coach told ${esc(told)}` : 'Tell the coach'}</button></div>`;
 }
 // Today's training: the coach's change, each session, or a rest day that still says something useful.
 function todayTraining(sess, m) {
@@ -1486,12 +1483,6 @@ const higherBetter = (sp, k) => k === 'pace' ? sp === 'bike' : k === 'avg_hr' ||
 const TEST_SPORT = { CSS: 'swim', FTP: 'bike', LTHR: 'run' };
 const zlbl = k => k === 'css_s_per_100' ? 'CSS pace' : k.replace(/_/g, ' ').replace(/\bw\b/, '(W)').replace(/\bbpm\b/, '(bpm)').replace(/\bftp\b/i, 'FTP').replace(/\bz(\d)\b/i, 'Z$1').replace(/\bhr\b/i, 'HR').replace(/\blthr\b/i, 'LTHR').replace(/^./, c => c.toUpperCase());
 const zfmt = v => Array.isArray(v) ? v.map(x => esc(x)).join('–') : (v && typeof v === 'object' ? esc(JSON.stringify(v)) : esc(v));
-function zrow([k, v]) {
-  if (v == null) return `<div style="margin-top:10px"><div class="k">${esc(zlbl(k))}</div><div>${ND}</div></div>`;
-  if (typeof v === 'string' && v.length > 24) return `<p class="sub" style="margin:12px 0 0">${esc(zlbl(k))}: ${esc(v)}</p>`;
-  if (typeof v === 'object' && !Array.isArray(v)) return `<div style="margin-top:10px"><div class="k">${esc(zlbl(k))}</div>${Object.entries(v).map(([a, b]) => `<div class="mini"><span class="tt">${esc(zlbl(a))}</span><span class="mm">${zfmt(b)}</span></div>`).join('')}</div>`;
-  return `<div style="margin-top:10px"><div class="k">${esc(zlbl(k))}</div><div class="v" style="font-size:26px">${k === 'css_s_per_100' && isNum(v) ? esc(mss(v)) + '<small>/100m</small>' : zfmt(v)}</div></div>`;
-}
 // Weeks for volume charts: plan weeks, plus calendar weeks (Sunday start) before the plan.
 function volWeeks(from, t) {
   const wks = D.weeks.filter(w => w.end >= from && w.start <= t).map(w => ({ ...w }));
@@ -1513,14 +1504,14 @@ let DDS = [];
 const ddCharts = [], ddROs = [];
 const ddA = key => ` data-dd="${esc(key)}" role="button" tabindex="0"`;
 let ddFrom = null; // what opened the first sheet: it gets the focus back when the sheets close
-// While a sheet or the workout is open, the rest of the page can't be reached by keyboard or screen reader.
-function ddInert() { const on = DDS.length > 0 || !!GO; document.querySelectorAll('header.top,main,nav.tabs').forEach(x => { x.inert = on; }); const dd = $('#dd'); if (dd) dd.inert = !!GO; document.body.style.overflow = on ? 'hidden' : ''; }
+// While a sheet is open, the rest of the page can't be reached by keyboard or screen reader.
+function ddInert() { const on = DDS.length > 0; document.querySelectorAll('header.top,main,nav.tabs').forEach(x => { x.inert = on; }); document.body.style.overflow = on ? 'hidden' : ''; }
 // Previous and next day or week replace the open sheet, so Back still leads to where you came from.
 function ddGo(key) { if (!DDS.length) return ddOpen(key); DDS[DDS.length - 1] = key; ddDraw(); }
 function ddOpen(key) { if (key === 'tell:food' && tellState('food').sent) tellSave('food', {}); /* already sent: start a new meal */ if (!DDS.length) ddFrom = key; DDS.push(key); try { history.pushState({ dd: DDS.length }, ''); } catch {} ddDraw(); }
 function ddClose() { const n = DDS.length; if (!n) return; DDS = []; ddDraw(); try { history.go(-n); } catch {} }
 function ddBack() { if (DDS.length <= 1) return ddClose(); DDS.pop(); ddDraw(); try { history.back(); } catch {} }
-window.addEventListener('popstate', () => { if (GO && !history.state?.go) goClose(true); const n = history.state?.dd || 0; if (n < DDS.length) { DDS.length = n; ddDraw(); } });
+window.addEventListener('popstate', () => { const n = history.state?.dd || 0; if (n < DDS.length) { DDS.length = n; ddDraw(); } });
 function mount(list, ros, root) {
   for (const [id, fn] of list) {
     const el = root.querySelector('#' + id); if (!el) continue;
@@ -1831,7 +1822,6 @@ function nutTodayCard() {
   const body = leftBody(x, new Date().getHours() >= 15); if (!body) return '';
   return `<h2>Left to eat today <a class="h2s" href="#food">All food ›</a></h2><section class="card lf" data-href="#food">${body}${eatBtn()}</section>`;
 }
-function dayAgo(d) { const t = today(); return d === t ? 'today' : d === ymd(addD(pd(t), -1)) ? 'yesterday' : fd(d); }
 function balChart(ds, sel, tgt) {
   const W = 340, H = 130, n = ds.length; if (!n) return '';
   const vals = ds.map(x => nutBal(x.nutrition)), fin = vals.filter(isNum).concat(isNum(tgt) ? [tgt] : []);
@@ -2135,101 +2125,6 @@ async function tellClick(b) {
   return true;
 }
 
-// ---------- workout mode ----------
-// A full-screen guide through one planned session: what to do now, for how long, and what comes next. Times are kept as
-// clock times, not counted ticks, so a locked phone or a closed app never loses the place. Nothing is sent or stored with the training data.
-const GO_KEEP = 6 * 3600e3, GO_COL = { rest: '#60a5fa', set: 'var(--rings)', warmup: ZCOL[1], cooldown: ZCOL[1], recovery: ZCOL[1], drills: '#a78bfa', steady: ZCOL[2], work: ZCOL[4] };
-let GO = null, goTick = null, goCtx = null, goLock = null;
-const goSaved = () => { const g = keep.get('im_go'); return g && Date.now() - g.saved < GO_KEEP && findSes(g.id)?.status === 'planned' ? g : null; };
-const goStore = () => keep.set('im_go', GO && !GO.end && GO.t0 ? { id: GO.id, i: GO.i, at: GO.at, stop: GO.stop, t0: GO.t0, add: GO.add, mute: GO.mute, saved: Date.now() } : null);
-const goNow = () => GO.stop ?? Date.now();
-const goSec = i => { const x = GO.seg[i]; return x?.sec ? x.sec + (GO.add[i] || 0) : null; };
-function goOpen(id) {
-  const s = findSes(id); if (!s) return;
-  const ad = adjustOf(s), seg = Coach.segments(s, { min: ad?.min, easy: ad?.easy }), sv = goSaved(), cap = Coach.capOf(D, s.sport); if (!seg.length) return;
-  const W = wkOf(s); seg.forEach(x => { const q = W.steps.find(w => w.i === x.step); x.ch = x.step < 0 ? (cap ? [['HR', `up to ${cap} bpm`]] : []) : (q?.ch || []).filter(c => c[0] !== 'RPE'); if (q && x.k !== 'set' && x.k !== 'rest') x.text = cap1(q.text); }); // q.text: without the planned length, the clock shows that
-  GO = { id, s, seg, i: 0, at: null, stop: null, t0: null, add: {}, mute: !!keep.get('im_mute'), ...(sv?.id === id && sv.i < seg.length ? sv : {}) };
-  if (!GO.t0) { GO.stop = Date.now(); GO.at = GO.stop; }
-  try { history.pushState({ dd: DDS.length, go: 1 }, ''); } catch {}
-  ddInert(); goDraw(); goFrame(); goTick = setInterval(goFrame, 250); if (GO.t0) goWake();
-}
-function goClose(fromBack) {
-  if (!GO) return;
-  goStore(); clearInterval(goTick); GO = null; goLock?.release?.().catch(() => {}); goLock = null;
-  const el = $('#go'); if (el) { el.hidden = true; el.innerHTML = ''; }
-  ddInert();
-  if (!fromBack) try { history.back(); } catch {}
-  render();
-}
-// The screen stays on while the workout runs, where the phone allows it.
-function goWake() { if (GO && !GO.end && !document.hidden) navigator.wakeLock?.request?.('screen').then(l => { goLock = l; }).catch(() => {}); }
-document.addEventListener('visibilitychange', () => { if (GO?.t0) goWake(); });
-// Two short beeps before a change and a longer one at the change. The sound has to be unlocked by a tap, so this starts on Start.
-function goSound() { try { goCtx ??= new (window.AudioContext || window.webkitAudioContext)(); goCtx.resume?.(); } catch {} }
-function goBeep(long) {
-  if (!goCtx || !GO || GO.mute) return;
-  try { const t = goCtx.currentTime, o = goCtx.createOscillator(), g = goCtx.createGain(); o.frequency.value = long ? 1046 : 784; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.35, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + (long ? .6 : .16)); o.connect(g).connect(goCtx.destination); o.start(t); o.stop(t + (long ? .65 : .2)); } catch {}
-}
-function goTo(i, at) {
-  if (i < 0) return;
-  if (i >= GO.seg.length) { GO.end = goNow(); GO.stop = GO.end; keep.set('im_go', null); goLock?.release?.().catch(() => {}); goBeep(true); return goDraw(); }
-  GO.i = i; GO.at = at ?? goNow(); GO.b = null; goStore(); goDraw();
-}
-function goToggle() {
-  goSound(); const n = Date.now();
-  if (GO.stop != null) { const d = n - GO.stop; GO.at += d; GO.t0 = GO.t0 ? GO.t0 + d : n; GO.stop = null; goWake(); } else GO.stop = n;
-  goStore(); goDraw();
-}
-// Runs four times a second: goes on to the next piece when the time is up, counts down the last three seconds, moves the clock.
-function goFrame() {
-  if (!GO || GO.end) return;
-  let sec = goSec(GO.i), moved = false;
-  while (GO.stop == null && sec && Date.now() - GO.at >= sec * 1000) { moved = true; goTo(GO.i + 1, GO.at + sec * 1000); if (GO.end) return; sec = goSec(GO.i); }
-  if (moved) goBeep(true);
-  const k = sec && GO.stop == null ? Math.ceil(sec - (Date.now() - GO.at) / 1000) : null;
-  if (k && k <= 3 && GO.b !== k) { GO.b = k; goBeep(false); }
-  goPaint();
-}
-function goPaint() {
-  const sec = goSec(GO.i), el = (goNow() - GO.at) / 1000, c = $('#goClk'), b = $('#goBar'), t = $('#goTot');
-  if (c) c.textContent = clock(sec ? Math.ceil(Math.max(0, sec - el)) : Math.max(0, el));
-  if (b) b.style.width = `${sec ? Math.min(100, el / sec * 100) : 0}%`;
-  if (t) t.textContent = GO.t0 ? clock(Math.max(0, (goNow() - GO.t0) / 1000)) : [plural(GO.seg.filter(g => g.k !== 'rest').length, 'part'), GO.seg.every(g => g.sec) ? hm(GO.seg.reduce((a, g) => a + g.sec, 0) / 60) : ''].filter(Boolean).join(' · ');
-}
-function goDraw() {
-  const el = $('#go'); if (!el || !GO) return;
-  const s = GO.s, n = GO.seg.length, x = GO.seg[GO.i], nx = GO.seg[GO.i + 1], on = GO.stop == null, total = GO.seg.reduce((a, g, i) => a + (goSec(i) || 60), 0);
-  if (GO.end) {
-    el.innerHTML = `<div class="gbar"><span class="ib0"></span><b>${esc(titleOf(s))}</b><button class="ib" data-gox aria-label="Close">✕</button></div>
-      <div class="gmid"><span class="gok">✓</span><h2>Workout done</h2><div class="gclk">${clock((GO.end - GO.t0) / 1000)}</div><p>Save it on your watch, then tell the coach how it felt.</p></div>
-      <div class="gctl one"><button class="btn gmain" data-gotell>Tell the coach</button><button class="btn ghost" data-gox>Close</button><button class="gpz" data-gob>Not done yet? Go back</button></div>`;
-    el.hidden = false; return;
-  }
-  const rest = x.k === 'rest', open = !goSec(GO.i), start = !GO.t0, main = start ? ['data-gop', 'Start'] : !on ? ['data-gop', 'Continue'] : open ? ['data-gon', x.k === 'set' ? 'Set done' : 'Done'] : rest ? ['data-gon', 'Skip rest'] : ['data-gop', 'Pause'];
-  const say = g => g.k === 'rest' ? `rest ${clock(g.sec)}` : `${g.label}${g.sub ? ` · ${g.sub.toLowerCase()}` : ''}${g.sec ? ` · ${clock(g.sec)}` : g.dist ? ` · ${g.dist}` : ''}`;
-  el.innerHTML = `<div class="gbar"><button class="ib" data-gox aria-label="Leave. Your place is kept">✕</button><b>${esc(titleOf(s))}<small id="goTot">0:00</small></b><button class="ib" data-gom aria-label="${GO.mute ? 'Turn the sound on' : 'Turn the sound off'}" aria-pressed="${!GO.mute}">${ico(GO.mute ? MUTE : BELL, 'currentColor', 20)}</button></div>
-    <div class="gseg" aria-label="Part ${GO.i + 1} of ${n}">${GO.seg.map((g, i) => `<i style="flex:${Math.max(total / 60, goSec(i) || 60)};--k:${GO_COL[g.k] || ZCOL[2]}" class="${i < GO.i ? 'dn' : i === GO.i ? 'on' : ''}">${i === GO.i ? '<u id="goBar"></u>' : ''}</i>`).join('')}</div>
-    <div class="gmid" style="--k:${GO_COL[x.k] || ZCOL[2]}" aria-live="polite"><small class="gk">${esc(x.label)}</small>
-      ${rest ? `<h2>${esc(x.sub)}</h2>` : `<h2>${esc(x.dist || x.sub || (x.text && x.text.length < 40 ? x.text : x.label))}</h2>`}
-      <div class="gclk${!on && !start ? ' off' : ''}" id="goClk" role="timer">${clock(goSec(GO.i) || 0)}</div>
-      ${x.reps ? `<p class="grp">${esc(x.reps)}</p>` : ''}${!rest && x.text && !(x.text.length < 40 && !x.dist && !x.sub) ? `<p>${esc(x.text)}</p>` : ''}
-      ${!rest && x.ch?.length ? `<div class="scs">${x.ch.map(chipOf).join('')}</div>` : ''}${rest && nx ? `${nx.text ? `<p>${esc(nx.text)}</p>` : ''}${nx.reps ? `<p>${esc(nx.reps)}</p>` : ''}${nx.ch?.length ? `<div class="scs">${nx.ch.map(chipOf).join('')}</div>` : ''}` : ''}</div>
-    <p class="gnx">${rest ? '' : nx ? `Next: ${esc(say(nx))}` : n > 1 ? 'Last part' : ''}</p>
-    <div class="gctl"><button class="btn ghost" data-gob aria-label="Back one part"${GO.i ? '' : ' disabled'}>‹</button><button class="btn gmain${main[1] === 'Pause' ? ' gcalm' : ''}" ${main[0]}>${main[1]}</button>${rest && on && !start ? '<button class="btn ghost" data-goa aria-label="30 seconds more rest">+30 s</button>' : `<button class="btn ghost" data-gon aria-label="${nx ? 'Skip to the next part' : 'End the workout'}"${start ? ' disabled' : ''}>${nx ? '›' : 'End'}</button>`}</div>
-    ${on && !start && main[0] !== 'data-gop' ? '<button class="gpz" data-gop>Pause</button>' : ''}`;
-  el.hidden = false; goPaint();
-}
-const BELL = '<path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4l2-2zM10 21h4"/>', MUTE = '<path d="M6 16V10a6 6 0 0 1 9-5.2M18 10v6l2 2H4l2-2M10 21h4M4 4l16 16"/>';
-function goClick(b) {
-  if (b.dataset.go) { goOpen(b.dataset.go); return true; }
-  if (!GO) return false;
-  const d = b.dataset;
-  if ('gox' in d) goClose(); else if ('gop' in d) goToggle(); else if ('gon' in d) { goSound(); goTo(GO.i + 1); } else if ('gob' in d) { if (GO.end) { GO.end = null; goStore(); goDraw(); } else goTo(GO.i - 1); }
-  else if ('goa' in d) { GO.add[GO.i] = (GO.add[GO.i] || 0) + 30; GO.b = null; goStore(); goPaint(); } else if ('gom' in d) { GO.mute = !GO.mute; keep.set('im_mute', GO.mute || null); goStore(); goDraw(); }
-  else if ('gotell' in d) { const id = GO.id; tellSave('s:' + id, { ...tellState('s:' + id), done: 'All of it' }); goClose(true); DDS.push('tell:s:' + id); try { history.replaceState({ dd: DDS.length }, ''); } catch {} ddDraw(); } else return false;
-  return true;
-}
-
 // ---------- screens and routing ----------
 const ROUTES = { food: scrFood, today: scrToday, week: scrWeek, plan: scrPlan, trends: scrTrends, history: scrHistory, tests: scrTests, log: scrLog };
 function route() { const h = location.hash.slice(1); return ROUTES[h] ? h : 'today'; }
@@ -2260,7 +2155,6 @@ function render() {
 let pendingWeek = null;
 window.addEventListener('hashchange', () => { weekSel = pendingWeek; pendingWeek = null; nutSel = null; logAll = false; Object.assign(HS, { m: null, q: '', sp: '', n: 30 }); render(); window.scrollTo(0, 0); });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && GO) return goClose();
   if (e.key === 'Escape' && DDS.length) return ddClose();
   const dd = e.target.closest?.('[data-dd]');
   if (dd && (e.key === 'Enter' || e.key === ' ') && e.target === dd) { e.preventDefault(); ddOpen(dd.dataset.dd); }
@@ -2277,7 +2171,6 @@ document.addEventListener('click', async e => {
   const t = bt, hr = !t && e.target.closest('[data-href]'); if (hr && !e.target.closest('a')) { location.hash = hr.dataset.href; return; }
   if (!t) return;
   if (t.dataset.tf || t.dataset.tcopy || t.dataset.tshare || t.dataset.tphx) return tellClick(t);
-  if (t.dataset.go || t.closest('#go')) return goClick(t);
   if (t.dataset.ddgo) return ddGo(t.dataset.ddgo);
   if (t.dataset.news) { keep.set('im_news', t.dataset.news); render(); }
   else if (t.dataset.hm) { HS.m = t.dataset.hm; render(); }
@@ -2409,7 +2302,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612130917';
+const APP_V = '202612130921';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
@@ -2424,9 +2317,9 @@ async function checkUpdate() {
 }
 checkUpdate();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
-// The offline copy (sw.js): the app opens at once, and also without a connection. Off until it is tested: IRONMAN_SW = true in config.js turns it on, false clears what it saved.
+// The offline copy (sw.js): the app opens at once, and also without a connection. On for the live site. IRONMAN_SW = false in config.js turns it off and clears what it saved.
 if (typeof navigator !== 'undefined' && navigator.serviceWorker && window.isSecureContext) {
-  if (window.IRONMAN_SW === true) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+  if (window.IRONMAN_SW ?? !!API) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
   else if (window.IRONMAN_SW === false) navigator.serviceWorker.getRegistrations().then(L => L.forEach(r => r.unregister())).then(() => caches.keys()).then(K => K.filter(k => k.startsWith('im-')).forEach(k => caches.delete(k))).catch(() => {});
 }
 
@@ -2449,8 +2342,4 @@ if (typeof navigator !== 'undefined' && navigator.serviceWorker && window.isSecu
   db.collection('daily').onSnapshot(q => { DAY = {}; q.docs.forEach(d => DAY[d.id] = d.data()?.items || []); if (META) sync(); }, () => {});
   db.collection('history').orderBy('saved_at', 'desc').limit(60).onSnapshot(q => { HIST = q.docs.map(d => ({ id: d.id, ...d.data() })); if (route() === 'log' && D) render(); }, () => {});
 })();
-
-// Phase 2 (not built): "Send to coach" — { type: 'skip'|'pain'|'note'|'done', date, text }.
-// Pages here cannot POST to outside hosts, so the planned route is an `outbox` collection in this
-// data store that the coach reads (through Claude) after each sync.
 }
