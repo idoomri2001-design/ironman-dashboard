@@ -504,6 +504,42 @@ function todayTraining(sess, m) {
   if (!sess.length) return `<h2>Today’s training</h2><section class="card rest"><b>Rest day</b><p>${esc(restTip())}</p>${chg}</section>`;
   return `<h2>${head}${sess.length > 1 ? ` <span class="h2s">${sess.filter(s => s.status === 'done').length} of ${sess.length} done</span>` : ''}</h2>${chg ? `<section class="card" style="margin-bottom:10px">${chg}</section>` : ''}${sess.map(s => sesCard(s)).join('')}`;
 }
+// ---------- today's read ----------
+// Articles live in reads.js. What was read and what was offered stays on this phone.
+const READS = arr(window.IRONMAN_READS), readLog = () => { const x = keep.get('im_reads'); return { read: x?.read || {}, shown: x?.shown || {} }; };
+const readMin = a => Math.max(1, Math.round([...a.p, a.r, a.k, a.d].join(' ').split(/\s+/).length / 130)); // an easy pace for a second language
+function readWhy(w) {
+  if (!w) return 'Something new for today.';
+  if (w.tag === 'coach') return 'Picked for you by the coach.';
+  if (w.tag === 'flag') return `For a ${w.flag} morning.`;
+  if (w.tag === 'recovery') return 'It’s a recovery week.';
+  if (w.tag === 'rest') return 'Good for a rest day.';
+  return w.s ? `Goes with today’s ${titleOf(w.s)}.` : '';
+}
+function readCard() {
+  const t = today(), h = readLog(), x = Coach.pickRead(D, t, READS, h); if (!x) return '';
+  if (h.shown[t] !== x.a.id) { h.shown[t] = x.a.id; const d0 = ymd(addD(pd(t), -60)); for (const d of Object.keys(h.shown)) if (d < d0) delete h.shown[d]; keep.set('im_reads', h); }
+  return `<h2>Today’s read <a class="h2s" href="#reads">All reads ›</a></h2>
+  <section class="card rdc"${ddA('read:' + x.a.id)}>${ico(BOOK, RCAT[x.a.cat] || 'var(--tint)', 26)}<div><b>${esc(x.a.t)}</b><p>${esc(readWhy(x.why))}</p><small>${esc(x.a.cat)} · ${readMin(x.a)} min${h.read[x.a.id] ? ' · <span class="rdk">✓ Read</span>' : ''}</small></div></section>`;
+}
+const BOOK = '<path d="M12 6c-2-1.6-5-2-8-2v14c3 0 6 .4 8 2 2-1.6 5-2 8-2V4c-3 0-6 .4-8 2zM12 6v14"/>';
+const RCAT = { Running: 'var(--run)', Cycling: 'var(--bike)', Swimming: 'var(--swim)', Strength: 'var(--rings)', Recovery: '#a5b4fc', Fuel: 'var(--yellow)', Mind: 'var(--green)' };
+function ddRead(id) {
+  const a = READS.find(x => x.id === id); if (!a) return '<div class="empty">This article is not in the library.</div>';
+  const h = readLog();
+  return ddH(esc(a.t), `${esc(a.cat)} · ${readMin(a)} min read`, RCAT[a.cat]) + `<div class="art">${a.p.map(x => `<p>${esc(x)}</p>`).join('')}
+    <h3>What the research found</h3><p>${esc(a.r)}</p><h3>Keep in mind</h3><p>${esc(a.k)}</p>
+    <div class="adj" style="--fc:var(--tint)"><b>Try it</b><p>${esc(a.d)}</p></div>
+    <h3>${a.src.length > 1 ? 'Sources' : 'Source'}</h3>${a.src.map(([who, y, j, pm]) => `<a class="src" href="https://pubmed.ncbi.nlm.nih.gov/${esc(pm)}/" target="_blank" rel="noopener noreferrer">${esc(who)} (${esc(y)}), ${esc(j)} ↗</a>`).join('')}
+    <p class="sub">General knowledge, not a change to your plan. The coach decides what you train.</p></div>
+    <div class="acts"><button class="btn ghost" data-rdone="${esc(a.id)}">${h.read[a.id] ? '✓ Read · mark as unread' : 'Mark as read'}</button></div>`;
+}
+function readSet(id, on) { const h = readLog(); if (!!h.read[id] === on || !READS.some(a => a.id === id)) return; if (on) h.read[id] = today(); else delete h.read[id]; keep.set('im_reads', h); }
+function scrReads() {
+  const h = readLog(), n = READS.filter(a => h.read[a.id]).length;
+  return `<p style="margin:0"><a class="sub back" href="#today">‹ Today</a></p><h1>Reads</h1><p class="h1s">${n ? `${n} of ${READS.length} read` : `${READS.length} short articles, each built on a published study`}</p>
+  ${Object.keys(RCAT).map(c => { const L = READS.filter(a => a.cat === c); return L.length ? `<h2>${esc(c)}</h2><div class="lgrp">${L.map(a => `<div class="lrow2"${ddA('read:' + a.id)}>${ico(BOOK, RCAT[c], 22)}<div><b>${esc(a.t)}</b></div><em>${h.read[a.id] ? '<span class="rdk">✓ Read</span>' : '›'}</em></div>`).join('')}</div>` : ''; }).join('')}`;
+}
 // One line for a rest day, from what comes next.
 function restTip() {
   const t = today(), tm = ymd(addD(pd(t), 1)), nx = D.sessions.find(s => s.date === tm && s.status === 'planned' && isKey(s));
@@ -620,7 +656,8 @@ function scrToday() {
   return `<div class="rf"><div><h1>Today</h1><p class="h1s">${esc(fd(t, { weekday: 'long', day: 'numeric', month: 'long' }))}</p></div>${API ? refreshBtn() : ''}</div>
   ${safe('news', newsCard)}
   <div class="cols"><div>${safe('readiness', () => readyCard(m, dy, ld, fl, ftxt, fcol))}
-  ${safe('training', () => todayTraining(sess, m))}</div>
+  ${safe('training', () => todayTraining(sess, m))}
+  ${safe('read', readCard)}</div>
   <div>${safe('tonight', tonightCard)}
   ${safe('next', nextUp)}
   ${safe('food', nutTodayCard)}
@@ -1511,7 +1548,7 @@ let ddFrom = null; // what opened the first sheet: it gets the focus back when t
 function ddInert() { const on = DDS.length > 0; document.querySelectorAll('header.top,main,nav.tabs').forEach(x => { x.inert = on; }); document.body.style.overflow = on ? 'hidden' : ''; }
 // Previous and next day or week replace the open sheet, so Back still leads to where you came from.
 function ddGo(key) { if (!DDS.length) return ddOpen(key); DDS[DDS.length - 1] = key; ddDraw(); }
-function ddOpen(key) { if (key === 'tell:food' && tellState('food').sent) tellSave('food', {}); /* already sent: start a new meal */ if (!DDS.length) ddFrom = key; DDS.push(key); try { history.pushState({ dd: DDS.length }, ''); } catch {} ddDraw(); }
+function ddOpen(key) { if (key === 'tell:food' && tellState('food').sent) tellSave('food', {}); /* already sent: start a new meal */ if (key.startsWith('read:')) { readSet(key.slice(5), true); render(); } /* opened counts as read */ if (!DDS.length) ddFrom = key; DDS.push(key); try { history.pushState({ dd: DDS.length }, ''); } catch {} ddDraw(); }
 function ddClose() { const n = DDS.length; if (!n) return; DDS = []; ddDraw(); try { history.go(-n); } catch {} }
 function ddBack() { if (DDS.length <= 1) return ddClose(); DDS.pop(); ddDraw(); try { history.back(); } catch {} }
 window.addEventListener('popstate', () => { const n = history.state?.dd || 0; if (n < DDS.length) { DDS.length = n; ddDraw(); } });
@@ -1540,7 +1577,7 @@ function ddDraw(keep) {
 }
 function ddBody(key) {
   const i = key.indexOf(':'), t = i < 0 ? key : key.slice(0, i), a = i < 0 ? '' : key.slice(i + 1);
-  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat, sleep: ddSleep, steady: ddSteady, eff: ddEff, effort: ddEffort, tell: ddTell, meal: ddMeal }[t];
+  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat, sleep: ddSleep, steady: ddSteady, eff: ddEff, effort: ddEffort, tell: ddTell, meal: ddMeal, read: ddRead }[t];
   return F ? F(a) : '<div class="empty">Nothing to show.</div>';
 }
 const ddc = (fn, h = 180) => { const id = 'ddc' + ddCharts.length; ddCharts.push([id, fn]); return `<div class="fig" id="${id}" style="height:${h}px"><svg></svg></div>`; };
@@ -2247,7 +2284,7 @@ async function tellClick(b) {
 }
 
 // ---------- screens and routing ----------
-const ROUTES = { food: scrFood, today: scrToday, week: scrWeek, plan: scrPlan, trends: scrTrends, history: scrHistory, tests: scrTests, log: scrLog };
+const ROUTES = { food: scrFood, today: scrToday, week: scrWeek, plan: scrPlan, trends: scrTrends, history: scrHistory, tests: scrTests, log: scrLog, reads: scrReads };
 function route() { const h = location.hash.slice(1); return ROUTES[h] ? h : 'today'; }
 // Where the keyboard focus was, so a redraw doesn't lose it.
 function focusKey() {
@@ -2256,7 +2293,7 @@ function focusKey() {
   if (a.getAttribute('aria-label')) return { q: `${a.tagName.toLowerCase()}[aria-label="${CSS.escape(a.getAttribute('aria-label'))}"]` };
   const k = ['data-dd', 'data-wk', 'data-pw', 'data-range', 'data-hsp', 'data-news'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
 }
-const WIDE = ['today', 'week', 'history'], UNDER = { tests: 'plan', log: 'plan', history: 'trends' }; // two columns on a wide screen; which tab a sub-page belongs to
+const WIDE = ['today', 'week', 'history'], UNDER = { tests: 'plan', log: 'plan', history: 'trends', reads: 'today' }; // two columns on a wide screen; which tab a sub-page belongs to
 function render() {
   if (!D) return;
   ROs.forEach(r => r.disconnect()); ROs.length = 0; charts.length = 0;
@@ -2293,6 +2330,7 @@ document.addEventListener('click', async e => {
   if (!t) return;
   if (t.dataset.tf || t.dataset.tcopy || t.dataset.tshare || t.dataset.tphx) return tellClick(t);
   if (t.dataset.ddgo) return ddGo(t.dataset.ddgo);
+  if (t.dataset.rdone) { const id = t.dataset.rdone; readSet(id, !readLog().read[id]); render(); }
   if (t.dataset.news) { keep.set('im_news', t.dataset.news); render(); }
   else if (t.dataset.hm) { HS.m = t.dataset.hm; render(); }
   else if (t.dataset.hsp != null) { HS.sp = t.dataset.hsp; HS.n = 30; render(); }
@@ -2423,7 +2461,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612141421';
+const APP_V = '202612141526';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

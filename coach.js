@@ -413,6 +413,35 @@ const Coach = (() => {
     return { before, during, after, big: m >= 75 || (hard && m >= 60) }; // big: worth a line on the Today card
   }
 
+  // ---------- today's read ----------
+  // What a day is about, most fitting first: the coach's own pick, a test, a yellow or red morning, the sessions, a recovery week, rest.
+  function readTopics(D, t) {
+    const x = arr(D.daily).find(x => x.date === t), ss = arr(D.sessions).filter(s => s.date === t && s.status !== 'skipped'), L = [];
+    const order = { test: 0, quality: 1, long: 2, swim: 3, easy: 4, strength: 5 }, by = [...ss].sort((a, b) => order[kindOf(a)] - order[kindOf(b)]);
+    for (const s of by) if (kindOf(s) === 'test') L.push({ tag: `${s.sport}:test`, s });
+    if (['yellow', 'red'].includes(x?.readiness_flag)) L.push({ tag: 'flag', flag: x.readiness_flag });
+    for (const s of by) if (kindOf(s) !== 'test') L.push({ tag: isStrength(s) ? 'strength' : `${s.sport}:${kindOf(s)}`, s });
+    const rec = arr(D.weeks).some(w => w.recovery_week && w.start <= t && w.end >= t);
+    if (!by.length) L.push(...(rec ? [{ tag: 'recovery' }] : []), { tag: 'rest' });
+    for (const s of by) if (!isStrength(s)) L.push({ tag: s.sport, s });
+    if (by.length && rec) L.push({ tag: 'recovery' });
+    return L;
+  }
+  // One article a day. Nothing comes back until every article was read, or within 10 days of being offered. h: { read: {id: date}, shown: {date: id} }, kept on the phone.
+  // Only earlier days count, so reading today's article doesn't swap it.
+  function pickRead(D, t, lib, h) {
+    const A = arr(lib), own = A.find(a => a.id === arr(D.daily).find(x => x.date === t)?.read_id); if (own) return { a: own, why: { tag: 'coach' } };
+    if (!A.length) return null;
+    const read = h?.read || {}, last = {}; for (const [d, id] of Object.entries(h?.shown || {})) if (d < t && d > (last[id] || '')) last[id] = d;
+    const isRead = a => read[a.id] && read[a.id] < t, recent = a => last[a.id] && last[a.id] > shift(t, -10), age = a => [read[a.id] && read[a.id] < t ? read[a.id] : '', last[a.id] || ''].sort()[1];
+    const L = readTopics(D, t), oldest = P => P.reduce((m, a) => !m || age(a) < age(m) ? a : m, null), fits = (x, P) => P.filter(a => arr(a.for).includes(x.tag)).sort((a, b) => (b.for[0] === x.tag) - (a.for[0] === x.tag)); // written for exactly this day: first
+    for (const ok of [a => !isRead(a) && !recent(a), a => !recent(a)]) {
+      const P = A.filter(ok); for (const x of L) { const a = oldest(fits(x, P)); if (a) return { a, why: x }; }
+      if (P.length) return { a: oldest(P), why: null };
+    }
+    return { a: oldest(A), why: null };
+  }
+
   // ---------- nutrition ----------
   const MACROS = [['protein_g', 'Protein', 4], ['carbs_g', 'Carbs', 4], ['fat_g', 'Fat', 9]];
   // The coach's calorie plan for a day: an estimate written ahead. Never what was eaten or burned, so it stays out of balances, averages and charts.
@@ -584,7 +613,7 @@ const Coach = (() => {
     QUAL, isQ, isTest, isLong, isKey, isStrength, kindOf, sesId, sesMin, doneMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
-    WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, proteinIdeas,
+    WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, pickRead, proteinIdeas,
     insights, wrongPace, dataCheck, secOf, segments, tellText
   };
 })();
