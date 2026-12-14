@@ -415,12 +415,19 @@ const Coach = (() => {
 
   // ---------- nutrition ----------
   const MACROS = [['protein_g', 'Protein', 4], ['carbs_g', 'Carbs', 4], ['fat_g', 'Fat', 9]];
+  // The coach's calorie plan for a day: an estimate written ahead. Never what was eaten or burned, so it stays out of balances, averages and charts.
+  function foodPlan(n) {
+    const t = n?.targets; if (!t || !isNum(t.kcal_in)) return null;
+    return { kcal: t.kcal_in, burn: isNum(t.kcal_out_expected) ? t.kcal_out_expected : null, basis: typeof t.kcal_basis === 'string' ? t.kcal_basis.trim() : '', macros: MACROS.filter(([k]) => isNum(t[k])).map(([k, l]) => ({ k, l, g: t[k] })) };
+  }
+  // A day can exist only because food is planned for it. A morning is there once Garmin or the coach wrote anything else.
+  const hasMorning = x => !!x && Object.keys(x).some(k => k !== 'date' && k !== 'nutrition' && x[k] != null);
   // What is still left to eat against the coach's targets. The calorie target is the coach's, else the sum of the three macros.
   function leftToEat(n, tg) {
     const t = tg || n?.targets || {}, eaten = k => isNum(n?.[k]) ? n[k] : 0;
     const macros = MACROS.filter(([k]) => isNum(t[k])).map(([k, l]) => ({ k, l, t: t[k], v: eaten(k), left: Math.round(t[k] - eaten(k)) }));
-    const sum = MACROS.every(([k]) => isNum(t[k])) ? MACROS.reduce((a, [k, , c]) => a + t[k] * c, 0) : null, kcal = isNum(t.kcal) ? t.kcal : sum;
-    return macros.length ? { macros, kcal, kcalLeft: isNum(kcal) ? Math.round(kcal - eaten('kcal_in')) : null, fromMacros: !isNum(t.kcal) && sum != null } : null;
+    const sum = MACROS.every(([k]) => isNum(t[k])) ? MACROS.reduce((a, [k, , c]) => a + t[k] * c, 0) : null, own = isNum(t.kcal_in) ? t.kcal_in : isNum(t.kcal) ? t.kcal : null, kcal = own ?? sum;
+    return macros.length ? { macros, kcal, kcalLeft: isNum(kcal) ? Math.round(kcal - eaten('kcal_in')) : null, fromMacros: own == null && sum != null } : null;
   }
   // Fish, eggs, dairy and plants. Protein and fat in grams for a normal portion (rounded food-table values).
   const FOODS = [['a can of tuna in water', 26, 1], ['250 g cottage cheese', 27, 12], ['a protein shake', 24, 2], ['200 g Greek yogurt', 18, 4], ['150 g white fish', 30, 2], ['150 g salmon', 33, 20], ['200 g tofu', 28, 16], ['3 eggs', 19, 15], ['a can of sardines', 22, 12], ['a bowl of lentils', 18, 1]];
@@ -514,7 +521,7 @@ const Coach = (() => {
         if (!isNum(s.actual.avg_hr)) add(s, 'no average heart rate');
       }
     }
-    for (let i = 1; i <= 3; i++) { const d = shift(t, -i); if (d >= (D.plan?.start_date || d) && !arr(D.daily).some(x => x.date === d)) add(null, `No Garmin morning data for ${d}`); }
+    for (let i = 1; i <= 3; i++) { const d = shift(t, -i); if (d >= (D.plan?.start_date || d) && !arr(D.daily).some(x => x.date === d && hasMorning(x))) add(null, `No Garmin morning data for ${d}`); }
     for (const x of arr(D.tests)) if (x && x.done && !x.result) add(null, `${x.test} test of ${x.done}: done but no result`); else if (x && pd(x.done)) for (const k of ['LTHR', 'FTP']) if (String(x.test || '').toUpperCase().includes(k) && !testList({ tests: [x] }, k).length) add(null, `${x.test} test of ${x.done}: no number found. Send ${TESTS[k].key}`);
     return out;
   }
@@ -577,7 +584,7 @@ const Coach = (() => {
     QUAL, isQ, isTest, isLong, isKey, isStrength, kindOf, sesId, sesMin, doneMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
-    WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, bestPower, records, fuel, MACROS, leftToEat, proteinIdeas,
+    WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, proteinIdeas,
     insights, wrongPace, dataCheck, secOf, segments, tellText
   };
 })();

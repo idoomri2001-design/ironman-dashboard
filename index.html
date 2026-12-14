@@ -448,7 +448,7 @@ nav.tabs a[aria-current=page] svg{stroke:var(--tint)}
 .rd{gap:12px}.rd .rnote summary{font-size:13.5px;color:var(--mute);min-height:36px;font-weight:500;justify-content:space-between;gap:8px}.rd .rnote summary::after,.news summary::after{content:'›';font:500 20px/1 var(--f);color:var(--mute);transform:rotate(90deg);transition:transform .15s}.rd .rnote[open] summary::after,.news[open] summary::after{transform:rotate(-90deg)}.news summary{justify-content:space-between}
 .rsum i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--q);margin:0 4px 0 7px}.rin{display:grid;gap:12px;padding-top:6px}
 summary{list-style:none}summary::-webkit-details-marker{display:none}
-.dfull summary::after,.card details:not(.rnote):not(.news) summary::after{content:'›';margin-inline-start:6px;color:var(--mute);transition:transform .15s}.dfull[open]>summary::after{transform:rotate(90deg)}
+.dfull summary::after,.card details:not(.rnote):not(.news):not(.fplan) summary::after{content:'›';margin-inline-start:6px;color:var(--mute);transition:transform .15s}.dfull[open]>summary::after{transform:rotate(90deg)}
 /* week */
 .srow{grid-template-columns:minmax(0,1fr) auto!important;gap:4px 10px;padding:8px 0}.srow .chip{grid-row:1}.srow .n{grid-row:1;grid-column:2}.srow .track{grid-row:2;grid-column:1/-1;height:8px}.rcard .srow{padding-bottom:4px}.card .d{white-space:normal}
 .mini .mm b{color:var(--ink);font-weight:600}.mini .tt small{display:block;font-size:12.5px;color:var(--mute)}.mini.skp .tt{color:var(--mute);text-decoration:line-through;text-decoration-thickness:1px}.mini .pill{flex:none}#dd .mini{flex-wrap:nowrap}#dd .mini .tt{flex:1 1 0}
@@ -487,6 +487,13 @@ input[type=search],.tell input{width:100%;min-height:46px;border-radius:14px;bor
 .lfc{margin-bottom:16px}.lfc .nbl b{font-size:22px}.lfc .nbl small{font-size:14px}.lfc .nbs{font-size:13px;color:var(--mute)}
 .lfk{margin:10px 0 0;font-size:15px;line-height:1.4;color:var(--ink2)}.lf .acts{margin-top:12px}[data-href]{cursor:pointer}
 .meal em .mp{display:block;font-weight:500}a.h2s{color:var(--tint);text-decoration:none}
+/* the coach's calorie plan: an estimate, so dashed and lighter than anything measured */
+.fplan{border:1.5px dashed rgba(169,200,245,.28);border-radius:12px;padding:9px 12px;margin:8px 0 2px;color:var(--mute);font-size:14px;line-height:1.4}
+.fplan>summary{display:block;position:relative;list-style:none;margin:0;padding:0 26px 0 0;font:inherit;color:inherit;min-height:0;cursor:pointer}.fplan>summary::after{content:'i';position:absolute;right:0;top:1px;width:17px;height:17px;border:1px solid var(--faint);border-radius:50%;display:grid;place-items:center;font:600 11px/1 var(--f);color:var(--mute)}.fplan[open]>summary::after{color:var(--ink);border-color:var(--mute)}
+.fp1{display:block;font-weight:600;color:var(--ink2)}.fp2{display:flex;flex-wrap:wrap;gap:0 14px;font-size:13px}.fplan p{margin:7px 0 0;padding-top:7px;border-top:1px dashed var(--line);font-size:13px;line-height:1.45}
+.plt u{position:absolute;inset:0 auto 0 0;border:1.5px dashed var(--mute);border-radius:99px;box-sizing:border-box}.plt s{position:absolute;inset:0 auto;width:0;margin-left:-1px;border-left:2px dashed #000}.fplan .track{height:9px;margin:5px 0 4px}
+.fplan.lite{border-width:0 0 0 1.5px;border-radius:0;padding:1px 0 1px 10px;margin:6px 0 2px;font-size:13px}.lite .fp1{font-weight:500}.lite .fp2{font-size:12.5px}
+.lf .fplan{margin:14px 0 0}.nh .fplan{margin:2px 0 0}
 .dtx{margin:10px 0;font-size:15px;line-height:1.45;color:var(--ink2)}.dtx b{color:var(--ink)}
 /* zones and tests */
 .zh{display:flex;flex-wrap:wrap;gap:10px 22px}.zh div{max-width:150px}.zh b i{font:500 13px var(--f);color:var(--mute);font-style:normal}.fold.wks>summary::after{content:'Show weeks ›'}.fold.wks[open]>summary::after{content:'Hide weeks'}.lgx>summary{display:block;list-style:none;margin:2px 0 0;padding:0;font:inherit;color:inherit;min-height:0}.lgx>summary::-webkit-details-marker{display:none}.lgx>summary::after{content:'More';display:block;color:var(--tint);font-size:14px;margin-top:2px}.lgx[open]>summary::after{content:'Less'}.lgx>summary span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.lgx[open]>summary span{display:block}.log li>*+p,.log li>*+details{margin-top:10px}.zh small{display:block;font-size:12.5px;color:var(--mute)}.zh b{font:600 18px/1.3 var(--c)}
@@ -520,9 +527,9 @@ body::after{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2
 <a href="#food"><svg viewBox="0 0 24 24"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 8h3"/></svg>Nutrition</a>
 <a href="#plan"><svg viewBox="0 0 24 24"><path d="M4 20V10M9 20V6M14 20v-8M19 20V4"/></svg>Plan</a>
 </div></nav>
-<script src="config.js?v=202612132313"></script>
-<script src="sample.js?v=202612132313"></script>
-<script src="coach.js?v=202612132313"></script>
-<script src="app.js?v=202612132313"></script>
+<script src="config.js?v=202612141421"></script>
+<script src="sample.js?v=202612141421"></script>
+<script src="coach.js?v=202612141421"></script>
+<script src="app.js?v=202612141421"></script>
 </body>
 </html>

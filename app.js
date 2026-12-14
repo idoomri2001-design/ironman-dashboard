@@ -94,7 +94,7 @@ const PH_COL = ['#64748b', '#93a4ba', '#c8d3e0', '#f1f5f9', '#cbd5e1', '#94a3b8'
 const phCol = id => PH_COL[phaseIdx(id) % PH_COL.length];
 // Sessions between two dates. For a whole plan week it also honours session.week, so a session moved past Saturday still counts for its own week.
 const sesIn = (a, b) => { const w = D.weeks.find(x => x.start === a && x.end === b); return w ? Coach.weekSes(D, w.week) : D.sessions.filter(s => s.date >= a && s.date <= b); };
-const lastDaily = () => { const t = today(); for (let i = D.daily.length - 1; i >= 0; i--) if (D.daily[i].date <= t) return D.daily[i]; return null; };
+const lastDaily = () => { const t = today(); for (let i = D.daily.length - 1; i >= 0; i--) if (D.daily[i].date <= t && Coach.hasMorning(D.daily[i])) return D.daily[i]; return null; };
 
 // ---------- header ----------
 function header() {
@@ -612,7 +612,7 @@ function readyMore(chips, extra, note) {
   return `<details class="rnote"${ddKeep('ready')}><summary><span class="rsum">${sum ? `14 days: ${sum}` : 'Details'}</span></summary><div class="rin">${chips}${strip}${note ? `<p>${esc(note)}</p>` : ''}</div></details>`;
 }
 function scrToday() {
-  const t = today(), dy = D.daily.find(x => x.date === t) || null, ld = dy || lastDaily(), m = dy || {};
+  const t = today(), dy = D.daily.find(x => x.date === t && Coach.hasMorning(x)) || null, ld = dy || lastDaily(), m = dy || {};
   const fl = FLAGS.includes(m.readiness_flag) ? m.readiness_flag : 'none';
   const ftxt = { green: 'Ready to train', yellow: 'Train with care', red: 'Prioritise recovery', none: 'No readiness data yet' }[fl];
   const fcol = { green: 'var(--green)', yellow: 'var(--yellow)', red: 'var(--red)', none: 'var(--faint)' }[fl];
@@ -674,8 +674,8 @@ function scrWeek() {
   ${n !== cur ? `<p style="text-align:center;margin:0 0 8px"><button class="btn ghost" data-wk="${cur}">Back to this week</button></p>` : ''}
   <div class="cols"><div><section class="card" style="margin:10px 0 6px"${ddA('wk:' + n)}>${a && a > t ? `<div class="k">Planned</div><div class="v">${esc(hrs(T.planned || T.ref))}${T.target ? `<small>target ${esc(hrs(T.target))}</small>` : ''}</div>` : doneLine(T) + (a ? weekStats(T, a, b) : '')}</section>
   <h2>Days</h2>
-  ${days.map(dd => { const ds = D.sessions.filter(s => s.date === dd), d = pd(dd), rf = D.daily.find(x => x.date === dd)?.readiness_flag; return `<div class="day${dd === t ? ' today' : ''}"><div class="dl lk"${ddA('day:' + dd)}>${d.getDate()}<small>${d.toLocaleDateString('en-GB', { weekday: 'short' })}</small>${FLAGS.includes(rf) ? `<i class="rf1 f-${rf}" role="img" aria-label="Readiness ${rf}">${FLAG_SYM[rf]}</i>` : ''}</div>
-    <div>${ds.length ? ds.map(row).join('') : `<span class="nd">${dd > t && !T.ss.length ? '—' : 'Rest'}</span>`}</div></div>`; }).join('')}
+  ${days.map(dd => { const ds = D.sessions.filter(s => s.date === dd), d = pd(dd), x = D.daily.find(x => x.date === dd), rf = x?.readiness_flag; return `<div class="day${dd === t ? ' today' : ''}"><div class="dl lk"${ddA('day:' + dd)}>${d.getDate()}<small>${d.toLocaleDateString('en-GB', { weekday: 'short' })}</small>${FLAGS.includes(rf) ? `<i class="rf1 f-${rf}" role="img" aria-label="Readiness ${rf}">${FLAG_SYM[rf]}</i>` : ''}</div>
+    <div>${ds.length ? ds.map(row).join('') : `<span class="nd">${dd > t && !T.ss.length ? '—' : 'Rest'}</span>`}${planBox(x, 'w')}</div></div>`; }).join('')}
   ${moved.length ? `<div class="day"><div class="dl"><small>Moved</small></div><div>${moved.map(s => row(s).replace('<span class="tt">', `<span class="mm">${esc(fd(s.date, { weekday: 'short', day: 'numeric' }))}</span><span class="tt">`)).join('')}</div></div>` : ''}
   <div class="lg" style="margin:8px 0 0"><span><i class="ks" style="all:unset;color:var(--planned)">★</i> key session</span>${scored ? '<span>✓ on target</span><span>▲ harder</span><span>▼ easier</span><span>◐ partly done</span>' : ''}</div></div>
   <div>${T.ss.length ? `<h2>By sport</h2><section class="card">${sportBars(T.ss, true, a && a > t)}</section>` : ''}
@@ -1589,7 +1589,7 @@ function ddMetric(k) {
 function ddDay(date) {
   const x = D.daily.find(d => d.date === date) || null, ss = D.sessions.filter(s => s.date === date), n = x?.nutrition, b = nutBal(n);
   const prev = ymd(addD(pd(date), -1)), next = ymd(addD(pd(date), 1));
-  const nav = `<div class="ddnav"><button class="btn ghost" data-ddgo="day:${prev}">‹ ${esc(fd(prev, { day: 'numeric', month: 'short' }))}</button>${next <= today() || D.sessions.some(s => s.date >= next) ? `<button class="btn ghost" data-ddgo="day:${next}">${esc(fd(next, { day: 'numeric', month: 'short' }))} ›</button>` : ''}</div>`;
+  const nav = `<div class="ddnav"><button class="btn ghost" data-ddgo="day:${prev}">‹ ${esc(fd(prev, { day: 'numeric', month: 'short' }))}</button>${next <= today() || D.sessions.some(s => s.date >= next) || D.daily.some(x => x.date >= next) ? `<button class="btn ghost" data-ddgo="day:${next}">${esc(fd(next, { day: 'numeric', month: 'short' }))} ›</button>` : ''}</div>`;
   let body = '';
   if (x) {
     const fl = FLAGS.includes(x.readiness_flag) ? x.readiness_flag : null, hrv = isNum(x.hrv_overnight_ms), slp = isNum(x.sleep_hours);
@@ -1602,9 +1602,10 @@ function ddDay(date) {
       + (has.length ? sts(has.map(k => st(MET[k].l, mFmt(k, x[k]), 'm:' + k, esc(sub[k] || '')))) : '')
       + (short.length || b != null ? sts([...short.map(([k, v]) => st(zlbl(k), cap1(String(v)))), ...(b != null ? [st('Calorie balance', sgn(b), null, nutAssumed(n) ? 'estimate' : '')] : [])]) : '')
       + long.map(([k, v]) => para(zlbl(k) + '.', v)).join('') + para('Coach’s note.', x.note);
-  } else if (date <= today()) body = '<div class="empty">No Garmin data for this day.</div>';
+  }
+  if (!Coach.hasMorning(x) && date <= today()) body = '<div class="empty">No Garmin data for this day.</div>' + body;
   const list = h3('Sessions') + (ss.length ? ss.map(s => sesRow(s, null, '')).join('') : `<div class="nd">${date > today() ? 'Nothing planned.' : 'No sessions this day.'}</div>`);
-  return ddH(esc(fd(date, { weekday: 'long', day: 'numeric', month: 'long' })), [weekOf(date) ? `Week ${weekOf(date)}` : '', date.slice(0, 4) !== today().slice(0, 4) ? date.slice(0, 4) : ''].filter(Boolean).join(' · ')) + nav + (x ? body + list : list + body);
+  return ddH(esc(fd(date, { weekday: 'long', day: 'numeric', month: 'long' })), [weekOf(date) ? `Week ${weekOf(date)}` : '', date.slice(0, 4) !== today().slice(0, 4) ? date.slice(0, 4) : ''].filter(Boolean).join(' · ')) + nav + (Coach.hasMorning(x) ? body + list : list + body) + (Coach.foodPlan(n) ? h3('Food plan') + planBox(x, 'd') : '');
 }
 
 // Sessions like this one, newest first, in one table. The session itself is the first row when it is done.
@@ -1776,10 +1777,10 @@ function ddRace() {
 // The day picked on the Nutrition screen. It opens on today; a picked day is forgotten when you leave the tab or the date changes.
 let nutSel = null, nutSelOn = null;
 const nutPick = d => { nutSel = d; nutSelOn = today(); render(); };
-// Days the screen can show: every day with nutrition data, plus today even before anything is logged (with the latest targets).
+// Days the screen can show: every day with nutrition data, the days planned ahead too, plus today even before anything is logged (with the latest targets).
 function nutView() {
-  const ds = nutDays(), t = today(); if (!ds.length || ds.some(x => x.date >= t)) return ds;
-  return [...ds, { date: t, empty: true, nutrition: { targets: ds[ds.length - 1].nutrition.targets || {} } }];
+  const ds = nutDays(), t = today(); if (!ds.length || ds.some(x => x.date === t)) return ds;
+  const past = ds.filter(x => x.date < t); return [...past, { date: t, empty: true, nutrition: { targets: noKcal(past[past.length - 1]?.nutrition.targets) } }, ...ds.filter(x => x.date > t)];
 }
 // Today with food logged but no Garmin total yet: there is no balance to show, only what was eaten so far.
 const nutSoFar = x => x.date === today() && isNum(x.nutrition?.kcal_in) && nutBal(x.nutrition) == null;
@@ -1787,6 +1788,8 @@ function nutCur(ds) {
   const want = nutSel && nutSelOn === today() ? nutSel : today(), i = ds.findIndex(x => x.date === want);
   return i >= 0 ? i : ds.length - 1;
 }
+// Calories are planned for one date, so a day that borrows older targets takes only the grams.
+const noKcal = t => { const { kcal_in, kcal_out_expected, kcal_basis, ...o } = t || {}; return o; };
 const kc = v => isNum(v) ? Math.round(v).toLocaleString('en-US') : null;
 const sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(Math.round(v)).toLocaleString('en-US');
 const nutDays = () => D.daily.filter(x => x.nutrition && typeof x.nutrition === 'object');
@@ -1807,23 +1810,36 @@ function nutState(n) {
 }
 const MAC = [['protein_g', 'Protein', '#ff6b81'], ['carbs_g', 'Carbs', '#ffd60a'], ['fat_g', 'Fat', '#bf5af2']];
 // The coach's targets for a day, or the latest ones he set when that day has none yet.
-function nutTargets(x) { const has = t => t && MAC.some(([k]) => isNum(t[k])); if (has(x?.nutrition?.targets)) return x.nutrition.targets; const L = nutDays().filter(d => d.date <= (x?.date || today()) && has(d.nutrition.targets)); return L.length ? L[L.length - 1].nutrition.targets : {}; }
+function nutTargets(x) { const has = t => t && MAC.some(([k]) => isNum(t[k])); if (has(x?.nutrition?.targets)) return x.nutrition.targets; const L = nutDays().filter(d => d.date <= (x?.date || today()) && has(d.nutrition.targets)); return L.length ? noKcal(L[L.length - 1].nutrition.targets) : {}; }
+// The coach's calorie plan: always dashed, lighter and marked "est.", so it never looks like food eaten or calories Garmin measured.
+const vsPlan = (n, P) => `${nutAssumed(n) ? 'est. ' : ''}${kc(n.kcal_in)} / planned ~${kc(P.kcal)} kcal (est.)`;
+// Eaten as the solid bar, the plan as the dashed outline it fills. Past the plan, a small mark shows where it ended.
+const planTrack = (v, P, mx = Math.max(v || 0, P.kcal, 1)) => `<div class="track plt"><u style="width:${P.kcal / mx * 100}%"></u><i style="width:${(v || 0) / mx * 100}%;background:var(--tint)"></i>${v > P.kcal ? `<s style="left:${P.kcal / mx * 100}%"></s>` : ''}</div>`;
+// One line for a day: planned intake, macros and expected burn. Once food is logged, eaten against planned with a bar. Tap (or hover) for how the coach got there.
+// at: where it is drawn, so each copy stays open by itself. bare: the place around it already shows eaten against planned.
+function planBox(x, at, bare) {
+  const n = x?.nutrition, P = Coach.foodPlan(n); if (!P) return '';
+  const ate = x.date <= today() && isNum(n.kcal_in), g = P.macros.map(m => `${m.l[0]} ${Math.round(m.g)}`).join(' · ');
+  const rows = `${ate ? (bare ? '' : `<span class="fp1">${vsPlan(n, P)}</span>${planTrack(n.kcal_in, P)}`) : `<span class="fp1">Planned intake ~${kc(P.kcal)} kcal (est.)</span>`}
+    <span class="fp2">${[g ? `<span>${ate ? 'Planned ' : ''}${g} g</span>` : '', P.burn != null ? `<span>est. burn ~${kc(P.burn)} kcal</span>` : ''].filter(Boolean).join('')}</span>`;
+  return P.basis ? `<details class="fplan${at === 'w' ? ' lite' : ''}" title="${esc(P.basis)}"${ddKeep(`plan_${at}_${x.date}`)}><summary>${rows}</summary><p>${esc(P.basis)}</p></details>` : `<div class="fplan${at === 'w' ? ' lite' : ''}">${rows}</div>`;
+}
 // What is still left to eat today: the calories, three bars, and an idea when protein is behind.
-function leftBody(x, ideas) {
+function leftBody(x, ideas, at) {
   const L = Coach.leftToEat(x.nutrition, nutTargets(x)); if (!L) return '';
   const bar = m => { const [, , c] = MAC.find(([k]) => k === m.k), over = -m.left; return `<div class="lf1" style="--c:${c}"><small>${esc(m.l)}</small><b>${m.left > 0 ? `${m.left}<u>g left</u>` : over <= 5 ? '✓' : `+${over}<u>g over</u>`}</b><div class="track"><i style="width:${Math.min(100, m.t ? m.v / m.t * 100 : 0)}%;background:${c}"></i></div><span>${Math.round(m.v)} of ${Math.round(m.t)} g</span></div>`; };
   const p = L.macros.find(m => m.k === 'protein_g'), f = L.macros.find(m => m.k === 'fat_g'), I = ideas && p ? Coach.proteinIdeas(p.left, f?.left) : [];
   const ate = isNum(x.nutrition?.kcal_in) ? x.nutrition.kcal_in : 0, k = L.kcalLeft;
-  const kcal = !isNum(k) ? '' : `<div class="nb lfc"><div class="nbl"><span>Calories</span><b>${k > 50 ? `${kc(k)}<small> kcal left</small>` : k >= -50 ? '✓<small> on target</small>' : `+${kc(-k)}<small> kcal over</small>`}</b></div><div class="track"><i style="width:${L.kcal > 0 ? Math.min(100, ate / L.kcal * 100) : 0}%;background:var(--tint)"></i></div><div class="nbs">${kc(ate)} of about ${kc(L.kcal)} kcal eaten</div></div>`;
+  const P = Coach.foodPlan(x.nutrition), kcal = !isNum(k) ? '' : `<div class="nb lfc"><div class="nbl"><span>Calories</span><b>${k > 50 ? `${kc(k)}<small> kcal left</small>` : k >= -50 ? '✓<small> on target</small>' : `+${kc(-k)}<small> kcal over</small>`}</b></div>${P ? planTrack(ate, P) : `<div class="track"><i style="width:${L.kcal > 0 ? Math.min(100, ate / L.kcal * 100) : 0}%;background:var(--tint)"></i></div>`}${!P ? `<div class="nbs">${kc(ate)} of about ${kc(L.kcal)} kcal eaten</div>` : isNum(x.nutrition.kcal_in) ? `<div class="nbs">${vsPlan(x.nutrition, P)}</div>` : ''}</div>`;
   return `${kcal}<div class="lf3">${L.macros.map(bar).join('')}</div>
-    ${I.length ? `<p class="lfk">For protein: ${esc(I.map(i => `${i.food} (${i.p} g)`).join(', '))}.</p>` : ''}`;
+    ${planBox(x, at, true)}${I.length ? `<p class="lfk">For protein: ${esc(I.map(i => `${i.food} (${i.p} g)`).join(', '))}.</p>` : ''}`;
 }
 const eatBtn = () => `<div class="acts"><button class="btn ghost"${ddA('tell:food')}>${toldAt('food') ? `✓ Sent ${esc(toldAt('food'))} · add more` : 'Tell the coach what you ate'}</button></div>`;
 function nutTodayCard() {
   if (!nutDays().length) return '';
-  const V = nutView(), x = V[V.length - 1], n = x.nutrition, b = nutBal(n), S = nutState(n);
-  if (b != null && !x.empty) return `<h2>Nutrition</h2><a class="card nt" href="#food" style="margin-top:0"><div><small>Today</small><b style="color:${S?.col || 'var(--ink)'}">${S ? S.label : 'Logged'} <span>${sgn(b)} kcal${nutAssumed(n) ? ' · estimate' : ''}</span></b></div><i>›</i></a>`;
-  const body = leftBody(x, new Date().getHours() >= 15); if (!body) return '';
+  const x = nutView().find(x => x.date === today()), n = x.nutrition, b = nutBal(n), S = nutState(n), P = Coach.foodPlan(n);
+  if (b != null && !x.empty) return `<h2>Nutrition</h2><a class="card nt" href="#food" style="margin-top:0"><div><small>Today</small><b style="color:${S?.col || 'var(--ink)'}">${S ? S.label : 'Logged'} <span>${sgn(b)} kcal${nutAssumed(n) ? ' · estimate' : ''}</span></b>${P && isNum(n.kcal_in) ? `<small>${vsPlan(n, P)}</small>` : ''}</div><i>›</i></a>`;
+  const body = leftBody(x, new Date().getHours() >= 15, 't'); if (!body) return '';
   return `<h2>Left to eat today <a class="h2s" href="#food">All food ›</a></h2><section class="card lf" data-href="#food">${body}${eatBtn()}</section>`;
 }
 function balChart(ds, sel, tgt) {
@@ -1904,6 +1920,12 @@ function microWeek(ds, endDate) {
   ${low.length ? `<h2>Add this week <span class="h2s">a day, on average</span></h2><div class="lgrp">${low.map(r => `<div class="meal"><div><b>${esc(r.l)} <span style="white-space:nowrap">${fmtA(r.a)} of ${fmtA(r.t)} ${esc(r.u)}</span></b><p>${esc(r.food)}</p></div><em style="color:${micCol(r.ap)}">${Math.round(r.ap)}%</em></div>`).join('')}</div>` : `<div class="card nsub2" style="margin-top:10px">✓ Everything at 80% of target or more this week. Nicely balanced.</div>`}
   ${rows.some(r => r.info) ? `<p class="sub" style="margin:12px 2px 0">Sodium is shown for information only: on long or hot sessions you need more, not less.</p>` : ''}`;
 }
+// A day ahead: what the coach plans to have eaten, and the sessions it is for. Nothing is logged or missing yet.
+function futureFood(x) {
+  const ss = D.sessions.filter(s => s.date === x.date);
+  return `<h2>Food plan</h2>${planBox(x, 'n') || '<div class="card nsub2">No calorie plan for this day yet.</div>'}
+  <h2>Sessions</h2><section class="card">${ss.length ? ss.map(s => sesRow(s, null, '')).join('') : '<div class="nd">Nothing planned.</div>'}</section>`;
+}
 function scrFood() {
   const ds = nutView();
   const head = `<h1>Nutrition</h1><p class="h1s">What you ate vs what you burned</p>`;
@@ -1911,34 +1933,35 @@ function scrFood() {
   const i = nutCur(ds), x = ds[i], n = x.nutrition, t = nutTargets(x), isT = x.date === today();
   const b = nutBal(n), S = nutState(n), unl = nutUnlogged(n), tgtB = isNum(t.balance_kcal) ? t.balance_kcal : null, sof = nutSoFar(x), asm = nutAssumed(n);
   // Until Garmin closes the day the useful question is what is left to eat, not the balance.
-  const left = isT && b == null ? leftBody(x, new Date().getHours() >= 15) : '', L = Coach.leftToEat(n, t), kT = L?.kcal;
-  const mxK = Math.max(unl ? 0 : n.kcal_in || 0, n.kcal_out || 0, isNum(n.kcal_out) ? 0 : kT || 0, 1);
+  const left = isT && b == null ? leftBody(x, new Date().getHours() >= 15, 'n') : '', L = Coach.leftToEat(n, t), kT = L?.kcal, P = Coach.foodPlan(n), isF = x.date > today();
+  const mxK = Math.max(unl ? 0 : n.kcal_in || 0, n.kcal_out || 0, isNum(n.kcal_out) ? 0 : kT || 0, P?.kcal || 0, 1);
   const vsT = b != null && tgtB != null ? (Math.abs(b - tgtB) <= 200 ? ['On target', 'var(--green)'] : b < tgtB ? ['Bigger deficit than target', 'var(--yellow)'] : ['Above target', 'var(--yellow)']) : null;
-  const bar = (l, v, c, sub) => `<div class="nb"><div class="nbl"><span>${l}</span><b>${kc(v) ?? '—'}<small> kcal</small></b></div><div class="track"><i style="width:${isNum(v) ? v / mxK * 100 : 0}%;background:${c}"></i></div>${sub ? `<div class="nbs">${sub}</div>` : ''}</div>`;
+  const bar = (l, v, c, sub, pl) => `<div class="nb"><div class="nbl"><span>${l}</span><b>${kc(v) ?? '—'}<small> kcal</small></b></div>${pl ? planTrack(v, pl, mxK) : `<div class="track"><i style="width:${isNum(v) ? v / mxK * 100 : 0}%;background:${c}"></i></div>`}${sub ? `<div class="nbs">${sub}</div>` : ''}</div>`;
   const outSub = [isNum(n.kcal_active) ? `${kc(n.kcal_active)} active` : '', isNum(n.kcal_bmr) ? `${kc(n.kcal_bmr)} resting` : ''].filter(Boolean).join(' · ');
-  const inSub = unl ? 'Not logged. Send meals as you eat to see your balance.' : asm ? 'Average day, estimated by the coach. No food was logged.' : !isNum(n.kcal_out) && isNum(kT) ? `of about ${kc(kT)} planned` : '';
+  const inSub = unl ? 'Not logged. Send meals as you eat to see your balance.' : asm ? 'Average day, estimated by the coach. No food was logged.' : P ? vsPlan(n, P) : !isNum(n.kcal_out) && isNum(kT) ? `of about ${kc(kT)} planned` : '';
   const ring = ([k, l, c]) => { const v = n[k], tg = t[k], p = isNum(v) && isNum(tg) && tg > 0 ? Math.min(100, v / tg * 100) : isNum(v) ? 100 : 0;
     return `<div class="mr"><div class="ring" style="--p:${p};--c:${c}"><b>${isNum(v) ? Math.round(v) : '—'}<small>g</small></b></div><div class="ml2">${l}</div><div class="ms">${isNum(tg) ? `of ${Math.round(tg)} g` : '&nbsp;'}</div></div>`; };
   const hasMac = MAC.some(([k]) => isNum(n[k]));
   const meals = arr(n.meals).filter(m => m && typeof m === 'object');
-  const last = ds.slice(-14), wk = ds.filter(d => !nutUnlogged(d.nutrition) && !nutSoFar(d)).slice(-7); // an open day is not an average day yet
+  const real = ds.filter(d => d.date <= today()), last = real.slice(-14), wk = real.filter(d => !nutUnlogged(d.nutrition) && !nutSoFar(d)).slice(-7); // an open day is not an average day yet
   const avgB = avg(wk.map(d => nutBal(d.nutrition))), defD = wk.filter(d => nutState(d.nutrition)?.st === 'deficit').length, avgP = avg(wk.map(d => d.nutrition.protein_g));
   return head + `
   <div class="wnav"><button data-nmove="-1" aria-label="Previous day"${i <= 0 ? ' disabled' : ''}>‹</button><div class="mid"><b>${isT ? 'Today' : esc(fd(x.date, { weekday: 'long' }))}</b><span class="sub">${esc(fd(x.date, { day: 'numeric', month: 'long' }))}</span></div><button data-nmove="1" aria-label="Next day"${i >= ds.length - 1 ? ' disabled' : ''}>›</button></div>
-  ${left ? `<h2>Left to eat</h2><section class="card lf">${left}${n.note ? `<p class="lfk">${esc(n.note)}</p>` : ''}${eatBtn()}<p class="sub" style="margin:10px 0 0">Garmin gives the burned calories when the day is over. Then you get your balance.</p></section>`
+  ${isF ? futureFood(x) : left ? `<h2>Left to eat</h2><section class="card lf">${left}${n.note ? `<p class="lfk">${esc(n.note)}</p>` : ''}${eatBtn()}<p class="sub" style="margin:10px 0 0">Garmin gives the burned calories when the day is over. Then you get your balance.</p></section>`
     : x.empty ? `<section class="card nh"><div class="nst"><span class="pill" style="--pc:var(--mute)">Nothing logged yet</span></div><p class="note">Send the coach what you eat during the day. Your meals, calories and balance show up here.</p>${eatBtn()}</section>` : `<section class="card nh">
     <div class="nst"><span class="pill" style="--pc:${S?.col || (sof ? 'var(--ink)' : 'var(--faint)')}">${S ? S.label : sof ? 'So far today' : 'No balance'}</span>${vsT ? `<span class="nvt" style="color:${vsT[1]}">${vsT[0]}</span>` : ''}${asm ? '<span class="nvt" style="color:var(--mute)">estimate</span>' : ''}</div>
     ${sof ? '' : `<div class="nbig" style="color:${S?.col || 'var(--ink)'}">${b != null ? sgn(b) : '—'}<small> kcal</small></div>`}
     ${tgtB != null && !sof ? `<div class="nsub">Target ${sgn(tgtB)} kcal</div>` : ''}
-    ${bar('Eaten', unl ? null : n.kcal_in, 'var(--tint)', inSub)}
+    ${bar('Eaten', unl ? null : n.kcal_in, 'var(--tint)', inSub, P)}
     ${bar('Burned', n.kcal_out, 'var(--bike)', outSub || (sof ? 'Comes from Garmin when the day is over. Then you get your balance.' : ''))}
+    ${planBox(x, 'n', true)}
     ${n.note ? `<p class="note">${esc(n.note)}</p>` : ''}
     ${n.estimated && !unl && !asm ? '<div class="nsub">Food calories are estimates.</div>' : ''}
     ${isT ? eatBtn() : ''}
   </section>`}
-  ${!left && (hasMac || MAC.some(([k]) => isNum(t[k]))) ? `<h2>Macros</h2><section class="card"><div class="mrs">${MAC.map(ring).join('')}</div>${hasMac ? '' : `<div class="nsub" style="margin-top:10px">${x.empty ? 'Your targets for the day.' : 'No food logged this day, so there are only targets.'}</div>`}</section>` : ''}
+  ${!isF && !left && (hasMac || MAC.some(([k]) => isNum(t[k]))) ? `<h2>Macros</h2><section class="card"><div class="mrs">${MAC.map(ring).join('')}</div>${hasMac ? '' : `<div class="nsub" style="margin-top:10px">${x.empty ? 'Your targets for the day.' : 'No food logged this day, so there are only targets.'}</div>`}</section>` : ''}
   ${meals.length ? `<h2>Meals</h2><div class="lgrp">${meals.map((m, mi) => `<div class="meal lk"${ddA(`meal:${x.date}:${mi}`)}><div><b>${esc(m.name || 'Meal')}${m.time ? ` <span>${esc(m.time)}</span>` : ''}</b>${m.items ? `<p>${esc(m.items)}</p>` : ''}</div>${isNum(m.kcal) ? `<em>${kc(m.kcal)}<small> kcal</small>${isNum(m.protein_g) ? `<small class="mp">${Math.round(m.protein_g)} g protein</small>` : ''}</em>` : ''}<i class="go1" aria-hidden="true">›</i></div>`).join('')}</div>` : ''}
-  ${safe('micros', () => microWeek(ds, x.date))}
+  ${isF ? '' : safe('micros', () => microWeek(real, x.date))}
   <h2>Last ${last.length} days</h2>
   <section class="card">
     ${balChart(last, x.date, tgtB)}
@@ -2266,7 +2289,7 @@ document.addEventListener('click', async e => {
   const dd = e.target.closest('[data-dd]'), bt = e.target.closest('button');
   if (dd && !(bt && bt !== dd && dd.contains(bt))) return ddOpen(dd.dataset.dd);
   const nd = e.target.closest('[data-nday]'); if (nd) return nutPick(nd.dataset.nday);
-  const t = bt, hr = !t && e.target.closest('[data-href]'); if (hr && !e.target.closest('a')) { location.hash = hr.dataset.href; return; }
+  const t = bt, hr = !t && e.target.closest('[data-href]'); if (hr && !e.target.closest('a,summary,details')) { location.hash = hr.dataset.href; return; }
   if (!t) return;
   if (t.dataset.tf || t.dataset.tcopy || t.dataset.tshare || t.dataset.tphx) return tellClick(t);
   if (t.dataset.ddgo) return ddGo(t.dataset.ddgo);
@@ -2400,7 +2423,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612132313';
+const APP_V = '202612141421';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
