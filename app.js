@@ -518,7 +518,7 @@ function readWhy(w) {
 }
 function readCard() {
   const t = today(), h = readLog(), x = Coach.pickRead(D, t, READS, h); if (!x) return '';
-  if (h.shown[t] !== x.a.id) { h.shown[t] = x.a.id; const d0 = ymd(addD(pd(t), -60)); for (const d of Object.keys(h.shown)) if (d < d0) delete h.shown[d]; keep.set('im_reads', h); }
+  if (h.shown[t] !== x.a.id) { h.shown[t] = x.a.id; keep.set('im_reads', h); }
   return `<h2>Today’s read <a class="h2s" href="#reads">All reads ›</a></h2>
   <section class="card rdc"${ddA('read:' + x.a.id)}>${ico(BOOK, RCAT[x.a.cat] || 'var(--tint)', 26)}<div><b>${esc(x.a.t)}</b><p>${esc(readWhy(x.why))}</p><small>${esc(x.a.cat)} · ${readMin(x.a)} min${h.read[x.a.id] ? ' · <span class="rdk">✓ Read</span>' : ''}</small></div></section>`;
 }
@@ -535,10 +535,15 @@ function ddRead(id) {
     <div class="acts"><button class="btn ghost" data-rdone="${esc(a.id)}">${h.read[a.id] ? '✓ Read · mark as unread' : 'Mark as read'}</button></div>`;
 }
 function readSet(id, on) { const h = readLog(); if (!!h.read[id] === on || !READS.some(a => a.id === id)) return; if (on) h.read[id] = today(); else delete h.read[id]; keep.set('im_reads', h); }
+// What you opened sits in the history with its date. The rest waits under its topic, also when it was already shown.
 function scrReads() {
-  const h = readLog(), n = READS.filter(a => h.read[a.id]).length;
-  return `<p style="margin:0"><a class="sub back" href="#today">‹ Today</a></p><h1>Reads</h1><p class="h1s">${n ? `${n} of ${READS.length} read` : `${READS.length} short articles, each built on a published study`}</p>
-  ${Object.keys(RCAT).map(c => { const L = READS.filter(a => a.cat === c); return L.length ? `<h2>${esc(c)}</h2><div class="lgrp">${L.map(a => `<div class="lrow2"${ddA('read:' + a.id)}>${ico(BOOK, RCAT[c], 22)}<div><b>${esc(a.t)}</b></div><em>${h.read[a.id] ? '<span class="rdk">✓ Read</span>' : '›'}</em></div>`).join('')}</div>` : ''; }).join('')}`;
+  const h = readLog(), t = today(), on = h.read, seen = Coach.readShown(h, t), day = d => d === t ? 'Today' : esc(fd(d, { weekday: 'short', day: 'numeric', month: 'short' }));
+  const past = READS.filter(a => on[a.id]).sort((a, b) => on[b.id].localeCompare(on[a.id])), left = READS.filter(a => !on[a.id]);
+  const row = (a, sub) => `<div class="lrow2"${ddA('read:' + a.id)}>${ico(BOOK, RCAT[a.cat], 22)}<div><b>${esc(a.t)}</b>${sub ? `<small>${sub}</small>` : ''}</div><em>${on[a.id] ? '<span class="rdk">✓ Read</span>' : '›'}</em></div>`;
+  const old = a => row(a, `${day(on[a.id])} · ${esc(a.cat)}`);
+  return `<p style="margin:0"><a class="sub back" href="#today">‹ Today</a></p><h1>Reads</h1><p class="h1s">${past.length ? `${past.length} read · ${left.length} still to read` : `${READS.length} short articles, each built on a published study`}</p>
+  ${past.length ? `<h2>History</h2><div class="lgrp">${past.slice(0, 5).map(old).join('')}</div>${past.length > 5 ? `<details class="dfull"${ddKeep('reads')}><summary>${past.length - 5} earlier</summary><div class="lgrp">${past.slice(5).map(old).join('')}</div></details>` : ''}` : ''}
+  ${Object.keys(RCAT).map(c => { const L = left.filter(a => a.cat === c); return L.length ? `<h2>${esc(c)}</h2><div class="lgrp">${L.map(a => row(a, seen[a.id] ? seen[a.id] === t ? 'Today’s read' : `Shown ${day(seen[a.id])}` : '')).join('')}</div>` : ''; }).join('')}`;
 }
 // One line for a rest day, from what comes next.
 function restTip() {
@@ -2461,7 +2466,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612141526';
+const APP_V = '202612141559';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

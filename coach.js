@@ -427,19 +427,25 @@ const Coach = (() => {
     if (by.length && rec) L.push({ tag: 'recovery' });
     return L;
   }
-  // One article a day. Nothing comes back until every article was read, or within 10 days of being offered. h: { read: {id: date}, shown: {date: id} }, kept on the phone.
-  // Only earlier days count, so reading today's article doesn't swap it.
+  // One article a day. An opened one moves to the history and the next comes from the same main topic. One that was shown but never opened
+  // stays in line and can return after a week. Only when nothing new is left does the oldest one come back. h: { read: {id: date}, shown: {date: id} }, kept on the phone.
+  const READ_CAT = { run: 'Running', bike: 'Cycling', swim: 'Swimming', strength: 'Strength', flag: 'Recovery', recovery: 'Recovery', rest: 'Recovery' };
+  // The last day each article was on the Today screen, up to and including t.
+  function readShown(h, t) { const on = {}; for (const [d, id] of Object.entries(h?.shown || {})) if (d <= t && d > (on[id] || '')) on[id] = d; return on; }
   function pickRead(D, t, lib, h) {
     const A = arr(lib), own = A.find(a => a.id === arr(D.daily).find(x => x.date === t)?.read_id); if (own) return { a: own, why: { tag: 'coach' } };
     if (!A.length) return null;
-    const read = h?.read || {}, last = {}; for (const [d, id] of Object.entries(h?.shown || {})) if (d < t && d > (last[id] || '')) last[id] = d;
-    const isRead = a => read[a.id] && read[a.id] < t, recent = a => last[a.id] && last[a.id] > shift(t, -10), age = a => [read[a.id] && read[a.id] < t ? read[a.id] : '', last[a.id] || ''].sort()[1];
-    const L = readTopics(D, t), oldest = P => P.reduce((m, a) => !m || age(a) < age(m) ? a : m, null), fits = (x, P) => P.filter(a => arr(a.for).includes(x.tag)).sort((a, b) => (b.for[0] === x.tag) - (a.for[0] === x.tag)); // written for exactly this day: first
-    for (const ok of [a => !isRead(a) && !recent(a), a => !recent(a)]) {
-      const P = A.filter(ok); for (const x of L) { const a = oldest(fits(x, P)); if (a) return { a, why: x }; }
-      if (P.length) return { a: oldest(P), why: null };
-    }
-    return { a: oldest(A), why: null };
+    const y = shift(t, -1), wk = shift(t, -7), on = readShown(h, y), read = id => { const d = h?.read?.[id]; return !!d && d <= y; }; // only earlier days count, so opening today's article doesn't swap it
+    const L = readTopics(D, t), test = a => /:test$/.test(a.for[0]), last = a => [on[a.id] || '', h?.read?.[a.id] || ''].sort()[1];
+    const from = P => {
+      for (const x of L) {
+        const cat = READ_CAT[x.tag.split(':')[0]], hit = a => a.for.includes(x.tag), same = a => a.cat === cat;
+        const a = P.find(a => a.for[0] === x.tag) || P.find(a => hit(a) && same(a)) || P.find(a => same(a) && !test(a)) || P.find(hit); // written for this day, then the same main topic
+        if (a) return { a, why: x };
+      }
+      const a = P.find(a => !test(a)); return a ? { a, why: null } : null;
+    };
+    return from(A.filter(a => !read(a.id) && !(on[a.id] > wk))) || from([...A].sort((a, b) => last(a).localeCompare(last(b))).slice(0, Math.ceil(A.length / 2))) || { a: A[0], why: null };
   }
 
   // ---------- nutrition ----------
@@ -613,7 +619,7 @@ const Coach = (() => {
     QUAL, isQ, isTest, isLong, isKey, isStrength, kindOf, sesId, sesMin, doneMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
-    WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, pickRead, proteinIdeas,
+    WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
     insights, wrongPace, dataCheck, secOf, segments, tellText
   };
 })();
