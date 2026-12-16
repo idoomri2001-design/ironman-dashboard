@@ -2466,7 +2466,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612160832';
+const APP_V = '202612160859';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
@@ -2489,7 +2489,8 @@ if (typeof navigator !== 'undefined' && navigator.serviceWorker && window.isSecu
 
 // ---------- load ----------
 (async () => {
-  if (API) { const c = localStorage.getItem(CK); if (c && localStorage.getItem(PWK)) { try { D = JSON.parse(c); norm(); SRC = 'cache'; render(); } catch {} } apiLoad(true); return; }
+  if (API) { const c = localStorage.getItem(CK); if (c && localStorage.getItem(PWK)) { try { D = JSON.parse(c); norm(); SRC = 'cache'; render(); } catch {} } apiLoad(true).finally(() => window.splashOff?.()); return; }
+  window.splashOff?.();
   const timer = setTimeout(() => { if (SRC === 'loading') useSample('Could not reach the data store yet. Showing sample data.'); }, 10000);
   let db = null;
   try { db = typeof claude !== 'undefined' && claude.use ? await claude.use('db') : null; } catch { db = null; }
