@@ -1,9 +1,9 @@
 // Keeps a copy of the app on the phone, so it opens at once and also without a connection (gym, pool, basement).
 // It only ever holds the app's own files. The training data stays where app.js keeps it, and other sites (the Sheet, the weather) are never touched.
 // bump.sh stamps V. One version = one cache, filled in one go, so the saved page and its scripts always belong together.
-const V = '202612160859';
+const V = '202612161807';
 const CACHE = 'im-' + V, WAIT = 2500; // ms to wait for the network before showing the saved page
-const FILES = [`config.js?v=${V}`, `sample.js?v=${V}`, `coach.js?v=${V}`, `reads.js?v=${V}`, `app.js?v=${V}`, 'manifest.webmanifest', 'icons/icon-32.png?v=2', 'icons/icon-180.png?v=2', 'icons/icon-512.png?v=2'];
+const FILES = [`config.js?v=${V}`, `sample.js?v=${V}`, `coach.js?v=${V}`, `reads.js?v=${V}`, `app.js?v=${V}`, 'manifest.webmanifest', 'icons/icon-32.png?v=3', 'icons/icon-180.png?v=3', 'icons/icon-512.png?v=3'];
 
 // After a stuck deploy a server can answer "200 OK" with an empty file. That is a white screen, so it counts as no answer.
 const full = async x => x.ok && (await x.clone().blob()).size ? x : null;
