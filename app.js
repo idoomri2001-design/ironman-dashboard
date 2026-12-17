@@ -444,7 +444,7 @@ function sesCard(s) {
 // ---------- screens ----------
 // ---------- morning readiness ----------
 // The coach's rules (HANDOVER section 2), checked per metric so the card can colour each one.
-// Garmin's Training Readiness is shown as a plain number: readiness is the coach's flag, so it gets no status of its own.
+// Readiness is the coach's: their score (0-100) sits here in the colour of their flag. Garmin's Training Readiness is not used.
 // The thresholds are in coach.js; a rule set in D.readiness_rules overrides them key by key.
 const LV = { ok: ['✓', 'var(--green)', 'OK'], warn: ['!', 'var(--yellow)', 'Watch'], bad: ['✕', 'var(--red)', 'Flag'] };
 function readyChecks(m) {
@@ -455,7 +455,7 @@ function readyChecks(m) {
     { l: 'Sleep', v: isNum(m.sleep_hours) ? hh(m.sleep_hours) : null, sub: isNum(m.sleep_score) ? `score ${m.sleep_score}` : '', lv: sleepLv, dd: 'm:sleep_hours' },
     { l: 'HRV', v: isNum(m.hrv_overnight_ms) ? String(m.hrv_overnight_ms) : null, sub: m.hrv_status ? cap1(hs) : isNum(m.hrv_7d_ms) && isNum(m.hrv_overnight_ms) ? vs(m.hrv_overnight_ms, m.hrv_7d_ms, '7d') : 'ms', lv: hrvLv, dd: 'm:hrv_overnight_ms' },
     { l: 'Resting HR', v: isNum(m.rhr_bpm) ? String(m.rhr_bpm) : null, sub: isNum(rhr14) && isNum(m.rhr_bpm) ? vs(m.rhr_bpm, rhr14, '14d') : 'bpm', lv: rhrLv, dd: 'm:rhr_bpm' },
-    { l: 'Garmin', v: isNum(m.training_readiness) ? String(m.training_readiness) : null, sub: 'readiness', lv: null, dd: 'm:training_readiness' },
+    { l: 'Coach score', v: isNum(m.readiness_score) ? String(Math.round(m.readiness_score)) : null, sub: isNum(m.readiness_score) ? 'of 100' : 'not set', lv: isNum(m.readiness_score) ? { green: 'ok', yellow: 'warn', red: 'bad' }[m.readiness_flag] || null : null, dd: 'm:readiness_score' },
     { l: 'Bedtime', v: bt, sub: btLv === 'warn' ? 'late' : '', lv: btLv, extra: true },
     { l: 'Body Battery', v: isNum(m.body_battery_charged) ? '+' + m.body_battery_charged : null, sub: 'charged', lv: null, extra: true, dd: 'm:body_battery_charged' }
   ];
@@ -1480,6 +1480,7 @@ function validate(d) {
     if (!isDate(x.date)) E.push(`daily[${i}].date: YYYY-MM-DD required.`);
     if (x.readiness_flag != null && !FLAGS.includes(x.readiness_flag)) E.push(`daily[${i}].readiness_flag: green|yellow|red or null.`);
     for (const k of ['sleep_score', 'sleep_hours', 'rhr_bpm', 'hrv_overnight_ms', 'hrv_7d_ms', 'training_readiness', 'body_battery_charged', 'acute_load']) if (x[k] != null && !isNum(x[k])) E.push(`daily[${i}].${k}: number or null.`);
+    if (x.readiness_score != null && !(isNum(x.readiness_score) && x.readiness_score >= 0 && x.readiness_score <= 100)) E.push(`daily[${i}].readiness_score: 0 to 100 or null.`);
   });
   arr(d.weeks).forEach((w, i) => { if (!w || !isNum(w.week)) E.push(`weeks[${i}].week: number required.`); else if (!okD(w.start) || !okD(w.end)) E.push(`weeks[${i}]: start/end must be YYYY-MM-DD.`); });
   arr(d.phases).forEach((p, i) => { if (!p || p.id == null) E.push(`phases[${i}].id: required.`); });
@@ -1507,7 +1508,7 @@ async function save(obj) {
 // Every number on the screens opens a sheet with its history and detail. Keys:
 // m:<daily field> · day:<date> · s:<session id> · sm:<sport>:<metric> · sp:<sport> · wk:<n> · vol · ph:<id> · z:<sport> · test:<type> · race
 const MET = {
-  training_readiness: { l: 'Training readiness', dz: 10, up: true, c: 'var(--green)' },
+  readiness_score: { l: 'Coach readiness score', dz: 10, u: '/100', up: true, c: 'var(--green)' },
   sleep_score: { l: 'Sleep score', dz: 5, u: '/100', up: true, c: '#818cf8' },
   sleep_hours: { l: 'Sleep time', dz: 0.5, f: hh, up: true, base: 'sleep_hours_7d', bl: '7-day avg (coach)', c: '#818cf8', zero: true },
   hrv_overnight_ms: { l: 'HRV overnight', dz: 4, u: 'ms', up: true, base: 'hrv_baseline', bl: 'Baseline', c: '#7dd3fc' },
@@ -1600,7 +1601,12 @@ const dayXs = (a, b) => { const xs = []; for (let d = pd(a); ymd(d) <= b; d = ad
 function ddMetric(k) {
   const M = MET[k] || { l: zlbl(k) }, f = v => mFmt(k, v);
   const rows = D.daily.filter(x => isNum(x[k]));
-  if (!rows.length) return ddH(esc(M.l)) + `<div class="empty">No data yet for ${esc(M.l.toLowerCase())}.</div>`;
+  let flags = '';
+  if (k === 'readiness_score') {
+    const c = { green: 0, yellow: 0, red: 0 }; D.daily.filter(x => x.date <= today() && x.date > ymd(addD(pd(today()), -28))).forEach(x => { if (c[x.readiness_flag] != null) c[x.readiness_flag]++; });
+    flags = h3('Coach flags · last 28 days') + sts(FLAGS.map(fl => st(fl[0].toUpperCase() + fl.slice(1), `${c[fl]} days`)));
+  }
+  if (!rows.length) return ddH(esc(M.l)) + `<div class="empty">No data yet for ${esc(M.l.toLowerCase())}.</div>` + flags;
   const last = rows[rows.length - 1], end = last.date;
   const win = n => rows.filter(x => x.date > ymd(addD(pd(end), -n))).map(x => x[k]);
   const a7 = avg(win(7)), a28 = avg(win(28)), w90 = win(90);
@@ -1611,11 +1617,6 @@ function ddMetric(k) {
   const fmtAxis = M.f ? M.f : v => r1(v);
   const ser = [{ l: M.l, f, vals, color: M.c || 'var(--accent)', dots: true, w: 1.2, op: .7 }, { l: '7-day avg', f, vals: roll, color: 'var(--accent)', w: 2.5 }];
   if (isNum(base)) ser.push({ l: M.bl, f, flat: base, color: 'var(--yellow)' });
-  let flags = '';
-  if (k === 'training_readiness') {
-    const c = { green: 0, yellow: 0, red: 0 }; D.daily.filter(x => x.date > ymd(addD(pd(end), -28))).forEach(x => { if (c[x.readiness_flag] != null) c[x.readiness_flag]++; });
-    flags = h3('Readiness flags · last 28 days') + sts(FLAGS.map(fl => st(fl[0].toUpperCase() + fl.slice(1), `${c[fl]} days`)));
-  }
   const recent = rows.slice(-14).reverse();
   return ddH(esc(M.l), `Latest: ${esc(fd(last.date, { weekday: 'short', day: 'numeric', month: 'short' }))}`, M.c)
     + sts([st('Latest', f(last[k]), 'day:' + last.date, dlt(last[k], a28, f, M.up, M.dz) ? dlt(last[k], a28, f, M.up, M.dz) + ' vs 28d avg' : ''),
@@ -1638,7 +1639,7 @@ function ddDay(date) {
     const fl = FLAGS.includes(x.readiness_flag) ? x.readiness_flag : null, hrv = isNum(x.hrv_overnight_ms), slp = isNum(x.sleep_hours);
     const in2 = [...(hrv ? ['hrv_7d_ms', 'hrv_status'] : []), ...(slp ? ['bedtime', 'wake_time'] : [])], has = Object.keys(MET).filter(k => isNum(x[k]) && !in2.includes(k));
     const sub = { sleep_hours: [x.bedtime, x.wake_time].filter(Boolean).join(' to '), hrv_overnight_ms: [x.hrv_status ? cap1(String(x.hrv_status).toLowerCase()) : '', isNum(x.hrv_7d_ms) ? `7-day ${r1(x.hrv_7d_ms)}` : ''].filter(Boolean).join(', ') };
-    const extra = Object.entries(x).filter(([k, v]) => !MET[k] && !in2.includes(k) && !['date', 'readiness_flag', 'readiness_reason', 'plan_change', 'note'].includes(k) && v != null && typeof v !== 'object'), short = extra.filter(([, v]) => String(v).length <= 22), long = extra.filter(([, v]) => String(v).length > 22);
+    const extra = Object.entries(x).filter(([k, v]) => !MET[k] && !in2.includes(k) && !['date', 'training_readiness', 'readiness_flag', 'readiness_reason', 'plan_change', 'note'].includes(k) && v != null && typeof v !== 'object'), short = extra.filter(([, v]) => String(v).length <= 22), long = extra.filter(([, v]) => String(v).length > 22);
     const para = (k, v) => v ? `<p class="dtx"><b>${esc(k)}</b> ${esc(v)}</p>` : '';
     body = (fl ? `<div class="adj" style="--fc:var(--${fl})"><b>${FLAG_SYM[fl]} ${cap1(fl)} morning</b>${x.readiness_reason ? `<p>${esc(x.readiness_reason)}</p>` : ''}</div>` : x.readiness_reason ? para('Morning.', x.readiness_reason) : '')
       + para('Changed that day.', x.plan_change)
@@ -1685,7 +1686,7 @@ function ddSes(id) {
     + wxBlock(s)
     + (!s.workout && s.description ? `<details class="dfull"${s.review ? '' : ' open'}><summary>Coach’s notes</summary><div class="desc ddesc">${esc(s.description)}</div></details>` : '')
     + (s.workout ? `<details class="dfull"><summary>What was planned</summary><div class="ddwo">${wkView(s)}</div></details>` : '')
-    + (dy ? h3('That morning') + sts(['training_readiness', 'sleep_hours', 'hrv_overnight_ms', 'rhr_bpm'].map(k => st(MET[k].l, mFmt(k, dy[k]), 'day:' + s.date))) : '')
+    + (dy ? h3('That morning') + sts([...(isNum(dy.readiness_score) ? ['readiness_score'] : []), 'sleep_hours', 'hrv_overnight_ms', 'rhr_bpm'].map(k => st(MET[k].l, mFmt(k, dy[k]), 'day:' + s.date))) : '')
     + (garminId(s) ? `<p style="margin-top:18px"><a class="btn ghost lnk" target="_blank" rel="noopener" href="https://connect.garmin.com/modern/activity/${garminId(s)}">Open in Garmin Connect ›</a></p>` : '');
 }
 
@@ -1738,7 +1739,7 @@ function ddWeek(nS) {
   if (!a) return '<div class="empty">This week is not in the plan.</div>';
   const ss = T.ss, t = today(), cnt = q => ss.filter(s => (s.status || 'planned') === q).length, key = ss.filter(isKey);
   const [pa] = weekRange(n - 1), prevD = pa ? Coach.weekTotals(D, n - 1).done : null;
-  const dd = D.daily.filter(x => x.date >= a && x.date <= b), da = k => avg(dd.map(x => x[k])), rec = ['sleep_hours', 'sleep_score', 'hrv_overnight_ms', 'rhr_bpm', 'training_readiness'].filter(k => isNum(da(k)));
+  const dd = D.daily.filter(x => x.date >= a && x.date <= b), da = k => avg(dd.map(x => x[k])), rec = ['sleep_hours', 'sleep_score', 'hrv_overnight_ms', 'rhr_bpm', 'readiness_score'].filter(k => isNum(da(k)));
   const past = D.weeks.filter(x => x.start <= t), lab = past.map(x => 'W' + x.week);
   const stacks = TSPORTS.map(sp => ({ color: sc(sp), l: SPORT_NAME[sp], vals: past.map(x => wkMin(x, sp) / 60) })), mk = past.map(x => isNum(x.target_hours) ? x.target_hours : null);
   const maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : n;
@@ -2467,7 +2468,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612171221';
+const APP_V = '202612171234';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

@@ -221,7 +221,7 @@ const Coach = (() => {
 
   // ---------- morning readiness ----------
   // The coach's thresholds, checked per metric. A rule set in D.readiness_rules overrides these key by key.
-  const READY_DEF = { sleep_score: [60, 70], sleep_h: [5, 6], rhr_red: 53, rhr_yellow: 52, rhr_above_14d: 3, readiness: [35, 50], bedtime_after: '01:00' };
+  const READY_DEF = { sleep_score: [60, 70], sleep_h: [5, 6], rhr_red: 53, rhr_yellow: 52, rhr_above_14d: 3, bedtime_after: '01:00' };
   const worst = (...l) => l.includes('bad') ? 'bad' : l.includes('warn') ? 'warn' : l.includes('ok') ? 'ok' : null;
   function checks(D, m) {
     const R = Object.assign({}, READY_DEF, D.readiness_rules || {});
@@ -234,12 +234,11 @@ const Coach = (() => {
       sleep: worst(low(m.sleep_score, R.sleep_score), low(m.sleep_hours, R.sleep_h)),
       hrv: /low|poor/.test(hs) ? 'bad' : /unbalanced/.test(hs) ? 'warn' : /balanced/.test(hs) ? 'ok' : null,
       rhr: !isNum(m.rhr_bpm) ? null : m.rhr_bpm >= R.rhr_red ? 'bad' : m.rhr_bpm >= R.rhr_yellow || (isNum(rhr14) && m.rhr_bpm - rhr14 >= R.rhr_above_14d) ? 'warn' : 'ok',
-      ready: low(m.training_readiness, R.readiness),
       bed: bt ? (bt >= R.bedtime_after && bt < '12:00' ? 'warn' : 'ok') : null
     };
   }
   // What pushed the mornings off green: how often each measure was flagged on yellow and red mornings.
-  const CAUSE = { hrv: 'HRV off balance', bed: 'late bedtime', rhr: 'high resting HR', sleep: 'short or poor sleep', ready: 'low training readiness' };
+  const CAUSE = { hrv: 'HRV off balance', bed: 'late bedtime', rhr: 'high resting HR', sleep: 'short or poor sleep' };
   function flagCauses(D, from, t) {
     const days = arr(D.daily).filter(x => x.date >= from && x.date <= t && ['green', 'yellow', 'red'].includes(x.readiness_flag));
     const off = days.filter(x => x.readiness_flag !== 'green'), n = {};
@@ -498,8 +497,8 @@ const Coach = (() => {
     }
     // 3. yellow and red mornings, and why
     const F = flagCauses(D, shift(t, -13), t), bed = bedStats(D, t);
-    if (F.days >= 7 && F.off >= 5) add('mornings', 'warn', 70, `${F.off} of ${F.days} mornings were yellow or red`, `${list([F.red ? `${F.red} red` : '', F.off - F.red ? `${F.off - F.red} yellow` : ''].filter(Boolean))}.${F.causes.length ? ` Most often: ${list(F.causes.slice(0, 2).map(([c, n]) => `${c} ${times(n)}`))}.` : ''}`, bed && bed.late >= 2 ? `${cap1(times(bed.late))} you went to bed after 01:00. That is the easiest one to fix.` : 'Keep the easy days easy until it settles.', 'm:training_readiness');
-    else if (F.days >= 7 && F.off <= 2) add('mornings', 'good', 45, `${F.days - F.off} of ${F.days} mornings were green`, 'Your body keeps up with the training.', '', 'm:training_readiness');
+    if (F.days >= 7 && F.off >= 5) add('mornings', 'warn', 70, `${F.off} of ${F.days} mornings were yellow or red`, `${list([F.red ? `${F.red} red` : '', F.off - F.red ? `${F.off - F.red} yellow` : ''].filter(Boolean))}.${F.causes.length ? ` Most often: ${list(F.causes.slice(0, 2).map(([c, n]) => `${c} ${times(n)}`))}.` : ''}`, bed && bed.late >= 2 ? `${cap1(times(bed.late))} you went to bed after 01:00. That is the easiest one to fix.` : 'Keep the easy days easy until it settles.', 'm:readiness_score');
+    else if (F.days >= 7 && F.off <= 2) add('mornings', 'good', 45, `${F.days - F.off} of ${F.days} mornings were green`, 'Your body keeps up with the training.', '', 'm:readiness_score');
     if (bed && F.off < 5 && bed.late >= 3) add('bed', 'warn', 60, `${bed.late} of ${bed.n} nights started after 01:00`, `Your usual bedtime is ${bed.text}, between ${toClock(bed.lo)} and ${toClock(bed.hi)}.`, 'Each one starts the next morning on yellow.', 'm:sleep_hours');
     // 4. fitness at the same heart rate
     for (const [sp, l] of [['run', 'Run'], ['bike', 'Bike']]) {
