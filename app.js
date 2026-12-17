@@ -2246,7 +2246,7 @@ function ddTell(k) {
   const ok = tellReady(k), told = toldAt(tellKey(k)), ph = k === 'food' && PHOTO;
   if (ph) return head + `<div class="tell">${body}<div class="tq"><span>Your message</span><pre class="tmsg" id="tmsg">${esc(tellMsg(k))}</pre></div>
     <div class="acts"><button class="btn" data-tshare="food">Share photo and message</button></div>
-    <p class="sub" id="ttold" role="status">Choose Grok in the share menu. The message is also copied, so if only the photo arrives, paste it.</p></div>`;
+    <p class="sub" id="ttold" role="status">Choose your coach’s app in the share menu. The message is also copied, so if only the photo arrives, paste it.</p></div>`;
   return head + `<div class="tell">${body}<div class="tq"><span>Your message</span><pre class="tmsg" id="tmsg">${esc(tellMsg(k))}</pre></div>
     <div class="acts"><button class="btn" data-tcopy="${esc(k)}"${ok ? '' : ' disabled'}>Copy message</button>${typeof navigator !== 'undefined' && navigator.share ? `<button class="btn ghost" data-tshare="${esc(k)}"${ok ? '' : ' disabled'}>Share</button>` : ''}</div>
     <p class="sub" id="ttold" role="status">${told ? `Copied at ${esc(told)}. Paste it into the coach’s chat.` : 'Copy it and paste it into the coach’s chat.'}</p></div>`;
@@ -2466,7 +2466,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612161807';
+const APP_V = '202612171055';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
