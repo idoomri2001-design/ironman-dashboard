@@ -444,17 +444,18 @@ function sesCard(s) {
 // ---------- screens ----------
 // ---------- morning readiness ----------
 // The coach's rules (HANDOVER section 2), checked per metric so the card can colour each one.
+// Garmin's Training Readiness is shown as a plain number: readiness is the coach's flag, so it gets no status of its own.
 // The thresholds are in coach.js; a rule set in D.readiness_rules overrides them key by key.
 const LV = { ok: ['✓', 'var(--green)', 'OK'], warn: ['!', 'var(--yellow)', 'Watch'], bad: ['✕', 'var(--red)', 'Flag'] };
 function readyChecks(m) {
   const C = Coach.checks(D, m), { rhr14, bt } = C, hs = String(m.hrv_status || '').toLowerCase();
-  const sleepLv = C.sleep, hrvLv = C.hrv, rhrLv = C.rhr, trLv = C.ready, btLv = C.bed;
+  const sleepLv = C.sleep, hrvLv = C.hrv, rhrLv = C.rhr, btLv = C.bed;
   const vs = (v, ref, per) => { const d = Math.round(v - ref); return d ? `${sgn1(d)} vs ${per}` : 'as usual'; };
   return [
     { l: 'Sleep', v: isNum(m.sleep_hours) ? hh(m.sleep_hours) : null, sub: isNum(m.sleep_score) ? `score ${m.sleep_score}` : '', lv: sleepLv, dd: 'm:sleep_hours' },
     { l: 'HRV', v: isNum(m.hrv_overnight_ms) ? String(m.hrv_overnight_ms) : null, sub: m.hrv_status ? cap1(hs) : isNum(m.hrv_7d_ms) && isNum(m.hrv_overnight_ms) ? vs(m.hrv_overnight_ms, m.hrv_7d_ms, '7d') : 'ms', lv: hrvLv, dd: 'm:hrv_overnight_ms' },
     { l: 'Resting HR', v: isNum(m.rhr_bpm) ? String(m.rhr_bpm) : null, sub: isNum(rhr14) && isNum(m.rhr_bpm) ? vs(m.rhr_bpm, rhr14, '14d') : 'bpm', lv: rhrLv, dd: 'm:rhr_bpm' },
-    { l: 'Readiness', v: isNum(m.training_readiness) ? String(m.training_readiness) : null, sub: 'Garmin', lv: trLv, dd: 'm:training_readiness' },
+    { l: 'Garmin', v: isNum(m.training_readiness) ? String(m.training_readiness) : null, sub: 'readiness', lv: null, dd: 'm:training_readiness' },
     { l: 'Bedtime', v: bt, sub: btLv === 'warn' ? 'late' : '', lv: btLv, extra: true },
     { l: 'Body Battery', v: isNum(m.body_battery_charged) ? '+' + m.body_battery_charged : null, sub: 'charged', lv: null, extra: true, dd: 'm:body_battery_charged' }
   ];
@@ -634,13 +635,13 @@ function newsCard() {
 function readyCard(m, dy, ld, fl, ftxt, fcol) {
   if (!dy) return `<section class="card rd"><div class="rdh"><span class="rdb" style="--c:var(--faint)">–</span><div><div class="rl">No readiness yet today</div><div class="rs2">${ld ? `Last Garmin morning: ${esc(fd(ld.date))}` : 'Waiting for the morning check-in'}</div></div></div>
     <button class="btn ghost"${ddA('tell:morning').replace(/ role="button" tabindex="0"/, '')}>${toldAt('morning') ? `✓ Sent ${esc(toldAt('morning'))}` : 'Morning check-in'}</button>${readyMore('', [], '')}</section>`;
-  const C = readyChecks(m), word = { green: 'Green', yellow: 'Yellow', red: 'Red', none: 'No flag' }[fl];
+  const C = readyChecks(m), word = { green: 'Green · ', yellow: 'Yellow · ', red: 'Red · ', none: '' }[fl];
   const tile = c => `<div class="rq"${c.dd ? ddA(c.dd) : ''}${c.lv ? ` style="--q:${LV[c.lv][1]}"` : ''}><small>${esc(c.l)}</small><b>${c.v != null ? esc(c.v) : '—'}</b><span>${c.lv ? `<i aria-label="${LV[c.lv][2]}">${LV[c.lv][0]}</i> ` : ''}${esc(c.sub || '')}</span></div>`;
   const extra = C.filter(c => c.extra && c.v != null), why = m.readiness_reason || null, note = m.note || '', short = !why && note && note.length <= 160;
   const chip = c => `<span${c.lv ? ` style="--q:${LV[c.lv][1]}"` : ''}${c.dd ? ddA(c.dd) : ''}>${c.lv && c.lv !== 'ok' ? `<i>${LV[c.lv][0]}</i> ` : ''}${esc(c.l)} <b>${esc(c.v)}</b>${c.sub ? ' ' + esc(c.sub) : ''}</span>`;
   return `<section class="card rd" style="--fc:${fcol}">
-    <div class="rdh"><span class="rdb" aria-hidden="true">${{ green: '✓', yellow: '!', red: '✕', none: '–' }[fl]}</span><div><div class="rl">${esc(word)} · ${esc(ftxt)}</div>
-      ${why ? `<div class="rwhy">${esc(why)}</div>` : short ? `<div class="rwhy">${esc(note)}</div>` : m.training_status ? `<div class="rs2">${esc(cap1(String(m.training_status).toLowerCase()))}</div>` : ''}</div></div>
+    <div class="rdh"><span class="rdb" aria-hidden="true">${{ green: '✓', yellow: '!', red: '✕', none: '–' }[fl]}</span><div><div class="rk">Coach readiness</div><div class="rl">${esc(word + ftxt)}</div>
+      ${why ? `<div class="rwhy">${esc(why)}</div>` : short ? `<div class="rwhy">${esc(note)}</div>` : `<div class="rs2">${fl === 'none' ? 'The coach sets it after the morning check-in' : 'The coach gave no reason'}</div>`}</div></div>
     <div class="rgrid">${C.filter(c => !c.extra).map(tile).join('')}</div>
     ${readyMore(extra.length ? `<div class="rmore">${extra.map(chip).join('')}</div>` : '', extra, note && !short ? note : '')}
   </section>`;
@@ -655,7 +656,7 @@ function readyMore(chips, extra, note) {
 function scrToday() {
   const t = today(), dy = D.daily.find(x => x.date === t && Coach.hasMorning(x)) || null, ld = dy || lastDaily(), m = dy || {};
   const fl = FLAGS.includes(m.readiness_flag) ? m.readiness_flag : 'none';
-  const ftxt = { green: 'Ready to train', yellow: 'Train with care', red: 'Prioritise recovery', none: 'No readiness data yet' }[fl];
+  const ftxt = { green: 'Ready to train', yellow: 'Train with care', red: 'Prioritise recovery', none: 'Not assessed yet' }[fl];
   const fcol = { green: 'var(--green)', yellow: 'var(--yellow)', red: 'var(--red)', none: 'var(--faint)' }[fl];
   const sess = D.sessions.filter(s => s.date === t);
   return `<div class="rf"><div><h1>Today</h1><p class="h1s">${esc(fd(t, { weekday: 'long', day: 'numeric', month: 'long' }))}</p></div>${API ? refreshBtn() : ''}</div>
@@ -2466,7 +2467,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612171055';
+const APP_V = '202612171221';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
