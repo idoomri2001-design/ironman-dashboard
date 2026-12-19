@@ -1868,13 +1868,16 @@ function planBox(x, at, bare) {
     <span class="fp2">${[g ? `<span>${ate ? 'Planned ' : ''}${g} g</span>` : '', P.burn != null ? `<span>est. burn ~${kc(P.burn)} kcal</span>` : ''].filter(Boolean).join('')}</span>`;
   return P.basis ? `<details class="fplan${at === 'w' ? ' lite' : ''}" title="${esc(P.basis)}"${ddKeep(`plan_${at}_${x.date}`)}><summary>${rows}</summary><p>${esc(P.basis)}</p></details>` : `<div class="fplan${at === 'w' ? ' lite' : ''}">${rows}</div>`;
 }
-// What is still left to eat today: the calories, three bars, and an idea when protein is behind.
+// Today so far: eaten and burned calories, three bars of what was eaten (what is left in small print), and an idea when protein is behind.
 function leftBody(x, ideas, at) {
   const L = Coach.leftToEat(x.nutrition, nutTargets(x)); if (!L) return '';
-  const bar = m => { const [, , c] = MAC.find(([k]) => k === m.k), over = -m.left; return `<div class="lf1" style="--c:${c}"><small>${esc(m.l)}</small><b>${m.left > 0 ? `${m.left}<u>g left</u>` : over <= 5 ? '✓' : `+${over}<u>g over</u>`}</b><div class="track"><i style="width:${Math.min(100, m.t ? m.v / m.t * 100 : 0)}%;background:${c}"></i></div><span>${Math.round(m.v)} of ${Math.round(m.t)} g</span></div>`; };
+  const bar = m => { const [, , c] = MAC.find(([k]) => k === m.k), over = -m.left; return `<div class="lf1" style="--c:${c}"><small>${esc(m.l)}</small><b>${Math.round(m.v)}<u>g</u></b><div class="track"><i style="width:${Math.min(100, m.t ? m.v / m.t * 100 : 0)}%;background:${c}"></i></div><span>of ${Math.round(m.t)} g<br>${m.left > 0 ? `${m.left} left` : over <= 5 ? '✓' : `+${over} over`}</span></div>`; };
   const p = L.macros.find(m => m.k === 'protein_g'), f = L.macros.find(m => m.k === 'fat_g'), I = ideas && p ? Coach.proteinIdeas(p.left, f?.left) : [];
   const ate = isNum(x.nutrition?.kcal_in) ? x.nutrition.kcal_in : 0, k = L.kcalLeft;
-  const P = Coach.foodPlan(x.nutrition), kcal = !isNum(k) ? '' : `<div class="nb lfc"><div class="nbl"><span>Calories</span><b>${k > 50 ? `${kc(k)}<small> kcal left</small>` : k >= -50 ? '✓<small> on target</small>' : `+${kc(-k)}<small> kcal over</small>`}</b></div>${P ? planTrack(ate, P) : `<div class="track"><i style="width:${L.kcal > 0 ? Math.min(100, ate / L.kcal * 100) : 0}%;background:var(--tint)"></i></div>`}${!P ? `<div class="nbs">${kc(ate)} of about ${kc(L.kcal)} kcal eaten</div>` : isNum(x.nutrition.kcal_in) ? `<div class="nbs">${vsPlan(x.nutrition, P)}</div>` : ''}</div>`;
+  // Eaten and burned are the big numbers. Until Garmin closes the day, burned is the coach's estimate, marked as one.
+  const P = Coach.foodPlan(x.nutrition), out = x.nutrition?.kcal_out, burn = isNum(out) ? `${kc(out)}<small> kcal</small>` : P?.burn != null ? `<i>~${kc(P.burn)}<small> kcal est.</small></i>` : '<i>—</i>';
+  const lft = k > 50 ? `${kc(k)} kcal left to eat` : k >= -50 ? '✓ On target' : `${kc(-k)} kcal over the plan`;
+  const kcal = !isNum(k) ? '' : `<div class="nb lfc"><div class="lfe"><div><small>Eaten</small><b>${kc(ate)}<small> kcal${nutAssumed(x.nutrition) ? ' est.' : ''}</small></b></div><div><small>Burned</small><b>${burn}</b></div></div>${P ? planTrack(ate, P) : `<div class="track"><i style="width:${L.kcal > 0 ? Math.min(100, ate / L.kcal * 100) : 0}%;background:var(--tint)"></i></div>`}<div class="nbs">${lft} · ${P ? `plan ~${kc(P.kcal)} kcal (est.)` : `target about ${kc(L.kcal)} kcal`}</div></div>`;
   return `${kcal}<div class="lf3">${L.macros.map(bar).join('')}</div>
     ${planBox(x, at, true)}${I.length ? `<p class="lfk">For protein: ${esc(I.map(i => `${i.food} (${i.p} g)`).join(', '))}.</p>` : ''}`;
 }
@@ -1884,7 +1887,7 @@ function nutTodayCard() {
   const x = nutView().find(x => x.date === today()), n = x.nutrition, b = nutBal(n), S = nutState(n), P = Coach.foodPlan(n);
   if (b != null && !x.empty) return `<h2>Nutrition</h2><a class="card nt" href="#food" style="margin-top:0"><div><small>Today</small><b style="color:${S?.col || 'var(--ink)'}">${S ? S.label : 'Logged'} <span>${sgn(b)} kcal${nutAssumed(n) ? ' · estimate' : ''}</span></b>${P && isNum(n.kcal_in) ? `<small>${vsPlan(n, P)}</small>` : ''}</div><i>›</i></a>`;
   const body = leftBody(x, new Date().getHours() >= 15, 't'); if (!body) return '';
-  return `<h2>Left to eat today <a class="h2s" href="#food">All food ›</a></h2><section class="card lf" data-href="#food">${body}${eatBtn()}</section>`;
+  return `<h2>Food today <a class="h2s" href="#food">All food ›</a></h2><section class="card lf" data-href="#food">${body}${eatBtn()}</section>`;
 }
 function balChart(ds, sel, tgt) {
   const W = 340, H = 130, n = ds.length; if (!n) return '';
@@ -1976,7 +1979,7 @@ function scrFood() {
   if (!ds.length) return head + `<div class="card nempty"><div class="ne">🍽️</div><b>No nutrition data yet</b><p>At the end of each day, tell the coach what you ate. He compares it with the calories Garmin says you burned and the day shows up here.</p></div>`;
   const i = nutCur(ds), x = ds[i], n = x.nutrition, t = nutTargets(x), isT = x.date === today();
   const b = nutBal(n), S = nutState(n), unl = nutUnlogged(n), tgtB = isNum(t.balance_kcal) ? t.balance_kcal : null, sof = nutSoFar(x), asm = nutAssumed(n);
-  // Until Garmin closes the day the useful question is what is left to eat, not the balance.
+  // Until Garmin closes the day there is no balance yet: show eaten, the expected burn and what is left.
   const left = isT && b == null ? leftBody(x, new Date().getHours() >= 15, 'n') : '', L = Coach.leftToEat(n, t), kT = L?.kcal, P = Coach.foodPlan(n), isF = x.date > today();
   const mxK = Math.max(unl ? 0 : n.kcal_in || 0, n.kcal_out || 0, isNum(n.kcal_out) ? 0 : kT || 0, P?.kcal || 0, 1);
   const vsT = b != null && tgtB != null ? (Math.abs(b - tgtB) <= 200 ? ['On target', 'var(--green)'] : b < tgtB ? ['Bigger deficit than target', 'var(--yellow)'] : ['Above target', 'var(--yellow)']) : null;
@@ -1991,7 +1994,7 @@ function scrFood() {
   const avgB = avg(wk.map(d => nutBal(d.nutrition))), defD = wk.filter(d => nutState(d.nutrition)?.st === 'deficit').length, avgP = avg(wk.map(d => d.nutrition.protein_g));
   return head + `
   <div class="wnav"><button data-nmove="-1" aria-label="Previous day"${i <= 0 ? ' disabled' : ''}>‹</button><div class="mid"><b>${isT ? 'Today' : esc(fd(x.date, { weekday: 'long' }))}</b><span class="sub">${esc(fd(x.date, { day: 'numeric', month: 'long' }))}</span></div><button data-nmove="1" aria-label="Next day"${i >= ds.length - 1 ? ' disabled' : ''}>›</button></div>
-  ${isF ? futureFood(x) : left ? `<h2>Left to eat</h2><section class="card lf">${left}${n.note ? `<p class="lfk">${esc(n.note)}</p>` : ''}${eatBtn()}<p class="sub" style="margin:10px 0 0">Garmin gives the burned calories when the day is over. Then you get your balance.</p></section>`
+  ${isF ? futureFood(x) : left ? `<h2>So far today</h2><section class="card lf">${left}${n.note ? `<p class="lfk">${esc(n.note)}</p>` : ''}${eatBtn()}<p class="sub" style="margin:10px 0 0">Garmin gives the burned calories when the day is over. Then you get your balance.</p></section>`
     : x.empty ? `<section class="card nh"><div class="nst"><span class="pill" style="--pc:var(--mute)">Nothing logged yet</span></div><p class="note">Send the coach what you eat during the day. Your meals, calories and balance show up here.</p>${eatBtn()}</section>` : `<section class="card nh">
     <div class="nst"><span class="pill" style="--pc:${S?.col || (sof ? 'var(--ink)' : 'var(--faint)')}">${S ? S.label : sof ? 'So far today' : 'No balance'}</span>${vsT ? `<span class="nvt" style="color:${vsT[1]}">${vsT[0]}</span>` : ''}${asm ? '<span class="nvt" style="color:var(--mute)">estimate</span>' : ''}</div>
     ${sof ? '' : `<div class="nbig" style="color:${S?.col || 'var(--ink)'}">${b != null ? sgn(b) : '—'}<small> kcal</small></div>`}
@@ -2317,8 +2320,34 @@ function render() {
   ensureWx();
   if (DDS.length) ddDraw(true); // new data: refresh the open detail in place
 }
-let pendingWeek = null;
-window.addEventListener('hashchange', () => { weekSel = pendingWeek; pendingWeek = null; nutSel = null; logAll = false; Object.assign(HS, { m: null, q: '', sp: '', n: 30 }); render(); window.scrollTo(0, 0); });
+let pendingWeek = null, swDir = 0;
+window.addEventListener('hashchange', () => { weekSel = pendingWeek; pendingWeek = null; nutSel = null; logAll = false; Object.assign(HS, { m: null, q: '', sp: '', n: 30 }); render(); window.scrollTo(0, 0); swIn(); });
+// Swipe left or right on a screen for the next or previous tab, in the order of the tab bar. Not on charts (a finger there
+// reads the values), form fields or rows that scroll sideways, not while a detail sheet is open, and not from the screen edges.
+const TABS = ['today', 'week', 'trends', 'food', 'plan'];
+let swS = null;
+const sideScroll = el => { for (let e = el; e && e !== document.body; e = e.parentElement) if (e.scrollWidth > e.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(e).overflowX)) return true; return false; };
+function swIn() {
+  const d = swDir; swDir = 0; const root = $('#app');
+  if (!d || !root?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  root.animate([{ transform: `translateX(${d * 48}px)`, opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'ease-out' });
+}
+function swipeTab(dx) {
+  const r = route(), i = TABS.indexOf(UNDER[r] || r), j = i + (dx < 0 ? 1 : -1);
+  if (i < 0 || j < 0 || j >= TABS.length) return false;
+  swDir = dx < 0 ? 1 : -1; location.hash = '#' + TABS[j]; return true;
+}
+document.addEventListener('touchstart', e => {
+  const t = e.touches[0], x = e.target;
+  swS = D && e.touches.length === 1 && !DDS.length && $('#app')?.contains(x) && t.clientX > 24 && t.clientX < innerWidth - 24
+    && !x.closest('.fig,input,textarea,select,[data-noswipe]') && !sideScroll(x) ? { x: t.clientX, y: t.clientY, t: Date.now() } : null;
+}, { passive: true });
+document.addEventListener('touchcancel', () => { swS = null; });
+document.addEventListener('touchend', e => {
+  if (!swS) return; const t = e.changedTouches[0], dx = t.clientX - swS.x, dy = t.clientY - swS.y, dt = Date.now() - swS.t; swS = null;
+  if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 2 || dt > 800 || String(window.getSelection?.() || '')) return;
+  swipeTab(dx);
+});
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && DDS.length) return ddClose();
   const dd = e.target.closest?.('[data-dd]');
@@ -2468,7 +2497,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612171234';
+const APP_V = '202612191651';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
