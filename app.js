@@ -1868,18 +1868,23 @@ function planBox(x, at, bare) {
     <span class="fp2">${[g ? `<span>${ate ? 'Planned ' : ''}${g} g</span>` : '', P.burn != null ? `<span>est. burn ~${kc(P.burn)} kcal</span>` : ''].filter(Boolean).join('')}</span>`;
   return P.basis ? `<details class="fplan${at === 'w' ? ' lite' : ''}" title="${esc(P.basis)}"${ddKeep(`plan_${at}_${x.date}`)}><summary>${rows}</summary><p>${esc(P.basis)}</p></details>` : `<div class="fplan${at === 'w' ? ' lite' : ''}">${rows}</div>`;
 }
-// Today so far: eaten and burned calories, three bars of what was eaten (what is left in small print), and an idea when protein is behind.
+// Today so far: eaten and burned calories, three rings of what was eaten (what is left in small print), and an idea when protein is behind.
 function leftBody(x, ideas, at) {
   const L = Coach.leftToEat(x.nutrition, nutTargets(x)); if (!L) return '';
-  const bar = m => { const [, , c] = MAC.find(([k]) => k === m.k), over = -m.left; return `<div class="lf1" style="--c:${c}"><small>${esc(m.l)}</small><b>${Math.round(m.v)}<u>g</u></b><div class="track"><i style="width:${Math.min(100, m.t ? m.v / m.t * 100 : 0)}%;background:${c}"></i></div><span>of ${Math.round(m.t)} g<br>${m.left > 0 ? `${m.left} left` : over <= 5 ? '✓' : `+${over} over`}</span></div>`; };
+  const bar = m => macRing(m.v, m.t, esc(m.l), MAC.find(([k]) => k === m.k)[2], true);
   const p = L.macros.find(m => m.k === 'protein_g'), f = L.macros.find(m => m.k === 'fat_g'), I = ideas && p ? Coach.proteinIdeas(p.left, f?.left) : [];
   const ate = isNum(x.nutrition?.kcal_in) ? x.nutrition.kcal_in : 0, k = L.kcalLeft;
   // Eaten and burned are the big numbers. Until Garmin closes the day, burned is the coach's estimate, marked as one.
   const P = Coach.foodPlan(x.nutrition), out = x.nutrition?.kcal_out, burn = isNum(out) ? `${kc(out)}<small> kcal</small>` : P?.burn != null ? `<i>~${kc(P.burn)}<small> kcal est.</small></i>` : '<i>—</i>';
   const lft = k > 50 ? `${kc(k)} kcal left to eat` : k >= -50 ? '✓ On target' : `${kc(-k)} kcal over the plan`;
   const kcal = !isNum(k) ? '' : `<div class="nb lfc"><div class="lfe"><div><small>Eaten</small><b>${kc(ate)}<small> kcal${nutAssumed(x.nutrition) ? ' est.' : ''}</small></b></div><div><small>Burned</small><b>${burn}</b></div></div>${P ? planTrack(ate, P) : `<div class="track"><i style="width:${L.kcal > 0 ? Math.min(100, ate / L.kcal * 100) : 0}%;background:var(--tint)"></i></div>`}<div class="nbs">${lft} · ${P ? `plan ~${kc(P.kcal)} kcal (est.)` : `target about ${kc(L.kcal)} kcal`}</div></div>`;
-  return `${kcal}<div class="lf3">${L.macros.map(bar).join('')}</div>
+  return `${kcal}<div class="mrs">${L.macros.map(bar).join('')}</div>
     ${planBox(x, at, true)}${I.length ? `<p class="lfk">For protein: ${esc(I.map(i => `${i.food} (${i.p} g)`).join(', '))}.</p>` : ''}`;
+}
+// One macro as a ring: eaten grams in the middle, the ring filled toward the target. left: also say what is left or over.
+function macRing(v, tg, l, c, left) {
+  const p = isNum(v) && isNum(tg) && tg > 0 ? Math.min(100, v / tg * 100) : isNum(v) ? 100 : 0, d = isNum(tg) ? Math.round(tg - (isNum(v) ? v : 0)) : null;
+  return `<div class="mr"><div class="ring" style="--p:${p};--c:${c}"><b>${isNum(v) ? Math.round(v) : '—'}<small>g</small></b></div><div class="ml2">${l}</div><div class="ms">${isNum(tg) ? `of ${Math.round(tg)} g` : '&nbsp;'}</div>${left && d != null ? `<div class="ms">${d > 0 ? `${d} left` : d >= -5 ? '✓' : `+${-d} over`}</div>` : ''}</div>`;
 }
 const eatBtn = () => `<div class="acts"><button class="btn ghost"${ddA('tell:food')}>${toldAt('food') ? `✓ Sent ${esc(toldAt('food'))} · add more` : 'Tell the coach what you ate'}</button></div>`;
 function nutTodayCard() {
@@ -1986,8 +1991,7 @@ function scrFood() {
   const bar = (l, v, c, sub, pl) => `<div class="nb"><div class="nbl"><span>${l}</span><b>${kc(v) ?? '—'}<small> kcal</small></b></div>${pl ? planTrack(v, pl, mxK) : `<div class="track"><i style="width:${isNum(v) ? v / mxK * 100 : 0}%;background:${c}"></i></div>`}${sub ? `<div class="nbs">${sub}</div>` : ''}</div>`;
   const outSub = [isNum(n.kcal_active) ? `${kc(n.kcal_active)} active` : '', isNum(n.kcal_bmr) ? `${kc(n.kcal_bmr)} resting` : ''].filter(Boolean).join(' · ');
   const inSub = unl ? 'Not logged. Send meals as you eat to see your balance.' : asm ? 'Average day, estimated by the coach. No food was logged.' : P ? vsPlan(n, P) : !isNum(n.kcal_out) && isNum(kT) ? `of about ${kc(kT)} planned` : '';
-  const ring = ([k, l, c]) => { const v = n[k], tg = t[k], p = isNum(v) && isNum(tg) && tg > 0 ? Math.min(100, v / tg * 100) : isNum(v) ? 100 : 0;
-    return `<div class="mr"><div class="ring" style="--p:${p};--c:${c}"><b>${isNum(v) ? Math.round(v) : '—'}<small>g</small></b></div><div class="ml2">${l}</div><div class="ms">${isNum(tg) ? `of ${Math.round(tg)} g` : '&nbsp;'}</div></div>`; };
+  const ring = ([k, l, c]) => macRing(n[k], t[k], l, c);
   const hasMac = MAC.some(([k]) => isNum(n[k]));
   const meals = arr(n.meals).filter(m => m && typeof m === 'object');
   const real = ds.filter(d => d.date <= today()), last = real.slice(-14), wk = real.filter(d => !nutUnlogged(d.nutrition) && !nutSoFar(d)).slice(-7); // an open day is not an average day yet
@@ -2322,31 +2326,46 @@ function render() {
 }
 let pendingWeek = null, swDir = 0;
 window.addEventListener('hashchange', () => { weekSel = pendingWeek; pendingWeek = null; nutSel = null; logAll = false; Object.assign(HS, { m: null, q: '', sp: '', n: 30 }); render(); window.scrollTo(0, 0); swIn(); });
-// Swipe left or right on a screen for the next or previous tab, in the order of the tab bar. Not on charts (a finger there
-// reads the values), form fields or rows that scroll sideways, not while a detail sheet is open, and not from the screen edges.
-const TABS = ['today', 'week', 'trends', 'food', 'plan'];
-let swS = null;
+// Swipe left or right on a screen for the next or previous tab, in the order of the tab bar. The page follows the finger,
+// slides out on release and the next one slides in from the other side; a short or slow drag springs back.
+// Not on charts (a finger there reads the values), form fields or rows that scroll sideways, not while a detail sheet
+// is open, and not from the screen edges.
+const TABS = ['today', 'week', 'trends', 'food', 'plan'], SWM = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
+let swS = null, swBusy = false;
 const sideScroll = el => { for (let e = el; e && e !== document.body; e = e.parentElement) if (e.scrollWidth > e.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(e).overflowX)) return true; return false; };
+function swNext(dx) { const r = route(), i = TABS.indexOf(UNDER[r] || r), j = i + (dx < 0 ? 1 : -1); return i < 0 || j < 0 || j >= TABS.length ? null : TABS[j]; }
+function swipeTab(dx) { const t = swNext(dx); if (!t) return false; swDir = dx < 0 ? 1 : -1; location.hash = '#' + t; return true; }
+const swSet = (x, o, tr) => { const r = $('#app'); if (!r?.style) return; r.style.transition = tr ?? 'none'; r.style.transform = x ? `translate3d(${x}px,0,0)` : ''; r.style.opacity = o == null ? '' : o; };
+const swDone = () => { swSet(0, null, ''); swBusy = false; };
+// After the new screen is drawn: it comes in from the side the finger moved away from.
 function swIn() {
-  const d = swDir; swDir = 0; const root = $('#app');
-  if (!d || !root?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  root.animate([{ transform: `translateX(${d * 48}px)`, opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 220, easing: 'ease-out' });
-}
-function swipeTab(dx) {
-  const r = route(), i = TABS.indexOf(UNDER[r] || r), j = i + (dx < 0 ? 1 : -1);
-  if (i < 0 || j < 0 || j >= TABS.length) return false;
-  swDir = dx < 0 ? 1 : -1; location.hash = '#' + TABS[j]; return true;
+  const d = swDir; swDir = 0; const r = $('#app');
+  if (!d || !r?.style || !SWM()) return swBusy && swDone();
+  swSet(d * innerWidth * 0.5, 0); void r.offsetWidth;
+  swSet(0, 1, 'transform .3s cubic-bezier(.2,.8,.2,1), opacity .22s ease-out'); setTimeout(swDone, 320);
 }
 document.addEventListener('touchstart', e => {
   const t = e.touches[0], x = e.target;
-  swS = D && e.touches.length === 1 && !DDS.length && $('#app')?.contains(x) && t.clientX > 24 && t.clientX < innerWidth - 24
-    && !x.closest('.fig,input,textarea,select,[data-noswipe]') && !sideScroll(x) ? { x: t.clientX, y: t.clientY, t: Date.now() } : null;
+  swS = D && !swBusy && e.touches.length === 1 && !DDS.length && $('#app')?.contains(x) && t.clientX > 24 && t.clientX < innerWidth - 24
+    && !x.closest('.fig,input,textarea,select,[data-noswipe]') && !sideScroll(x) ? { x: t.clientX, y: t.clientY, t: Date.now(), lock: null } : null;
 }, { passive: true });
-document.addEventListener('touchcancel', () => { swS = null; });
+document.addEventListener('touchmove', e => {
+  if (!swS) return; const t = e.touches[0], dx = t.clientX - swS.x, dy = t.clientY - swS.y;
+  if (!swS.lock) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; swS.lock = Math.abs(dx) > Math.abs(dy) * 1.2 && !String(window.getSelection?.() || '') ? 'x' : 'y'; }
+  if (swS.lock !== 'x') { swS = null; return; }
+  if (e.cancelable) e.preventDefault();
+  if (!SWM()) return;
+  const can = !!swNext(dx); swSet(can ? dx : dx * 0.25, can ? 1 - Math.min(0.4, Math.abs(dx) / innerWidth * 0.6) : 1);
+}, { passive: false });
+document.addEventListener('touchcancel', () => { if (swS?.lock === 'x') swSet(0, null, 'transform .2s ease-out, opacity .2s'); swS = null; });
 document.addEventListener('touchend', e => {
-  if (!swS) return; const t = e.changedTouches[0], dx = t.clientX - swS.x, dy = t.clientY - swS.y, dt = Date.now() - swS.t; swS = null;
-  if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 2 || dt > 800 || String(window.getSelection?.() || '')) return;
-  swipeTab(dx);
+  const s = swS; swS = null; if (!s || s.lock !== 'x') return;
+  const dx = e.changedTouches[0].clientX - s.x, v = Math.abs(dx) / Math.max(1, Date.now() - s.t), to = swNext(dx);
+  if (!to || !(Math.abs(dx) > innerWidth * 0.25 || (Math.abs(dx) > 40 && v > 0.4))) { swSet(0, null, 'transform .25s cubic-bezier(.2,.8,.2,1), opacity .25s'); return; }
+  if (!SWM()) return swipeTab(dx);
+  swBusy = true; const d = dx < 0 ? 1 : -1;
+  swSet(-d * innerWidth, 0, 'transform .17s ease-in, opacity .17s ease-in');
+  setTimeout(() => { swipeTab(dx); setTimeout(() => swBusy && swDone(), 900); }, 170);
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && DDS.length) return ddClose();
@@ -2480,7 +2499,7 @@ if (API) {
   const ptrHide = () => { ptr.style.transition = 'transform .25s, opacity .25s'; ptr.style.transform = 'translate(-50%,-60px)'; ptr.style.opacity = 0; ptr.classList.remove('on', 'ok'); setTimeout(() => ptr.style.transition = '', 260); };
   const atTop = () => (window.scrollY || document.documentElement.scrollTop || 0) <= 2;
   document.addEventListener('touchstart', e => { py = (!busy && atTop() && $('#dd').hidden && localStorage.getItem(PWK) && e.touches.length === 1) ? e.touches[0].clientY : null; pd0 = 0; }, { passive: true });
-  document.addEventListener('touchmove', e => { if (py == null) return; pd0 = (e.touches[0].clientY - py) * 0.5; if (pd0 <= 0 || !atTop()) { pd0 = 0; return ptrHide(); } ptrShow(pd0, pd0 >= PULL ? 'Release to refresh' : 'Pull to refresh'); }, { passive: true });
+  document.addEventListener('touchmove', e => { if (py == null) return; if (swS?.lock === 'x') { pd0 = 0; return ptrHide(); } pd0 = (e.touches[0].clientY - py) * 0.5; if (pd0 <= 0 || !atTop()) { pd0 = 0; return ptrHide(); } ptrShow(pd0, pd0 >= PULL ? 'Release to refresh' : 'Pull to refresh'); }, { passive: true });
   document.addEventListener('touchcancel', () => { if (py != null) { py = null; ptrHide(); } });
   document.addEventListener('touchend', async () => {
     if (py == null) return; py = null;
@@ -2497,7 +2516,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612191651';
+const APP_V = '202612191702';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
