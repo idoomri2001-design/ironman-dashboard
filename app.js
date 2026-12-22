@@ -647,7 +647,7 @@ const FLAG = '<path d="M5 21V4M5 4c5-2.5 8 2.5 14 0v10c-6 2.5-9-2.5-14 0"/>';
 // What is new, once per release that changes how things work. Closing it is remembered on this phone.
 const NEWS = { id: '2026-12-12', until: '2026-12-31', title: 'What’s new in the app', items: [
   ['Today adapts', 'On a yellow or red morning each session shows what to change.'],
-  ['Tell the coach', 'A few taps write the message and open WhatsApp with it.'],
+  ['Tell the coach', 'A few taps write the message. Copy it and send.'],
   ['What stands out', 'Progress opens with what your data says and what to do.'],
   ['History', 'A calendar, your records and a search over every session.'],
 ] };
@@ -1490,7 +1490,6 @@ function scrLog() {
       <p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="impGo">Check and save</button><button class="btn ghost" id="impCheck">Check only</button></p>
       <div class="msg" id="impMsg" role="status"></div>
     </details>`}
-    <div class="k" style="margin-top:14px">Coach’s WhatsApp</div><div><span class="lk" style="color:var(--tint)"${ddA('tell:wa')}>${waNum() ? `+${esc(waNum())} · change ›` : 'Add the number ›'}</span></div>
     <details${ddKeep('cpy')}><summary>Copy current data as JSON</summary><p><button class="btn ghost" id="cpy">Copy to clipboard</button> <span class="msg" id="cpyMsg"></span></p></details>
   </div>`;
 }
@@ -1909,11 +1908,6 @@ function planBox(x, at, bare) {
     <span class="fp2">${[g ? `<span>${ate ? 'Planned ' : ''}${g} g</span>` : '', P.burn != null ? `<span>est. burn ~${kc(P.burn)} kcal</span>` : ''].filter(Boolean).join('')}</span>`;
   return P.basis ? `<details class="fplan${at === 'w' ? ' lite' : ''}" title="${esc(P.basis)}"${ddKeep(`plan_${at}_${x.date}`)}><summary>${rows}</summary><p>${esc(P.basis)}</p></details>` : `<div class="fplan${at === 'w' ? ' lite' : ''}">${rows}</div>`;
 }
-// Calories burned up to now, when the coach was asked during the day. It never counts as the day's total: that is kcal_out.
-function burnNow(x) {
-  const n = x?.nutrition; if (x?.date !== today() || !isNum(n?.kcal_out_now) || isNum(n.kcal_out)) return null;
-  const at = /^\d{1,2}:\d{2}/.exec(n.kcal_out_now_at || '')?.[0]; return { v: n.kcal_out_now, by: at ? `by ${at}` : 'so far' };
-}
 // Today so far: eaten and burned calories, three rings of what was eaten (what is left in small print), and an idea when protein is behind.
 function leftBody(x, ideas, at) {
   const L = Coach.leftToEat(x.nutrition, nutTargets(x)); if (!L) return '';
@@ -1921,9 +1915,9 @@ function leftBody(x, ideas, at) {
   const p = L.macros.find(m => m.k === 'protein_g'), f = L.macros.find(m => m.k === 'fat_g'), I = ideas && p ? Coach.proteinIdeas(p.left, f?.left) : [];
   const ate = isNum(x.nutrition?.kcal_in) ? x.nutrition.kcal_in : 0, k = L.kcalLeft;
   // Eaten and burned are the big numbers. Until Garmin closes the day, burned is the coach's estimate, marked as one.
-  const P = Coach.foodPlan(x.nutrition), out = x.nutrition?.kcal_out, now = burnNow(x), burn = isNum(out) ? `${kc(out)}<small> kcal</small>` : now ? `${kc(now.v)}<small> kcal</small>` : P?.burn != null ? `<i>~${kc(P.burn)}<small> kcal est.</small></i>` : '<i>—</i>';
+  const P = Coach.foodPlan(x.nutrition), out = x.nutrition?.kcal_out, burn = isNum(out) ? `${kc(out)}<small> kcal</small>` : P?.burn != null ? `<i>~${kc(P.burn)}<small> kcal est.</small></i>` : '<i>—</i>';
   const lft = k > 50 ? `${kc(k)} kcal left to eat` : k >= -50 ? '✓ On target' : `${kc(-k)} kcal over the plan`;
-  const kcal = !isNum(k) ? '' : `<div class="nb lfc"><div class="lfe"><div><small>Eaten</small><b>${kc(ate)}<small> kcal${nutAssumed(x.nutrition) ? ' est.' : ''}</small></b></div><div><small>Burned${!isNum(out) && now ? ` ${now.by}` : ''}</small><b>${burn}</b></div></div>${P ? planTrack(ate, P) : `<div class="track"><i style="width:${L.kcal > 0 ? Math.min(100, ate / L.kcal * 100) : 0}%;background:var(--tint)"></i></div>`}<div class="nbs">${lft} · ${P ? `plan ~${kc(P.kcal)} kcal (est.)` : `target about ${kc(L.kcal)} kcal`}</div>${burnBtn()}</div>`;
+  const kcal = !isNum(k) ? '' : `<div class="nb lfc"><div class="lfe"><div><small>Eaten</small><b>${kc(ate)}<small> kcal${nutAssumed(x.nutrition) ? ' est.' : ''}</small></b></div><div><small>Burned</small><b>${burn}</b></div></div>${P ? planTrack(ate, P) : `<div class="track"><i style="width:${L.kcal > 0 ? Math.min(100, ate / L.kcal * 100) : 0}%;background:var(--tint)"></i></div>`}<div class="nbs">${lft} · ${P ? `plan ~${kc(P.kcal)} kcal (est.)` : `target about ${kc(L.kcal)} kcal`}</div></div>`;
   return `${kcal}<div class="mrs">${L.macros.map(bar).join('')}</div>
     ${planBox(x, at, true)}${I.length ? `<p class="lfk">For protein: ${esc(I.map(i => `${i.food} (${i.p} g)`).join(', '))}.</p>` : ''}`;
 }
@@ -1932,8 +1926,7 @@ function macRing(v, tg, l, c, left) {
   const p = isNum(v) && isNum(tg) && tg > 0 ? Math.min(100, v / tg * 100) : isNum(v) ? 100 : 0, d = isNum(tg) ? Math.round(tg - (isNum(v) ? v : 0)) : null;
   return `<div class="mr"><div class="ring" style="--p:${p};--c:${c}"><b>${isNum(v) ? Math.round(v) : '—'}<small>g</small></b></div><div class="ml2">${l}</div><div class="ms">${isNum(tg) ? `of ${Math.round(tg)} g` : '&nbsp;'}</div>${left && d != null ? `<div class="ms">${d > 0 ? `${d} left` : d >= -5 ? '✓' : `+${-d} over`}</div>` : ''}</div>`;
 }
-const eatBtn = () => `<div class="acts">${waLink('eat', toldAt('food') ? `✓ ${esc(toldAt('food'))} · add more` : 'Tell the coach what you ate')}<button class="btn ghost"${ddA('tell:food')}>Usual meals</button></div>${waHint()}`;
-const burnBtn = () => `<div class="acts">${waLink('burn', toldAt('burn') ? `✓ Asked ${esc(toldAt('burn'))} · ask again` : 'Update burned calories')}</div>`;
+const eatBtn = () => `<div class="acts"><button class="btn ghost"${ddA('tell:food')}>${toldAt('food') ? `✓ Sent ${esc(toldAt('food'))} · add more` : 'Tell the coach what you ate'}</button></div>`;
 function nutTodayCard() {
   if (!nutDays().length) return '';
   const x = nutView().find(x => x.date === today()), n = x.nutrition, b = nutBal(n), S = nutState(n), P = Coach.foodPlan(n);
@@ -1990,7 +1983,7 @@ function ddMeal(a) {
         + (isNum(sK) && isNum(m.kcal) && Math.abs(sK - m.kcal) > Math.max(40, m.kcal * .1) ? `<p class="sub">These foods add up to ${kc(sK)} kcal, but the meal was saved as ${kc(m.kcal)}.</p>` : '')
         + `<p class="sub">The coach’s estimates.${F.some(f => mic(f).length) ? ' Percent = share of your daily target.' : ''}</p>`
       : h3('What you ate') + `<p class="note">${esc(m.items || 'No details were saved.')}</p><p class="sub">The coach saved only the meal’s total, without values for each food.</p>
-        <div class="acts">${waLink('foods:' + date, toldAt('foods:' + date) ? `✓ Asked ${esc(toldAt('foods:' + date))}` : 'Ask the coach for the breakdown')}</div>${waHint()}`);
+        <div class="acts"><button class="btn ghost"${ddA('tell:foods:' + date)}>${toldAt('foods:' + date) ? `✓ Asked ${esc(toldAt('foods:' + date))}` : 'Ask the coach for the breakdown'}</button></div>`);
 }
 const micCol = p => !isNum(p) ? 'var(--fill)' : p < 50 ? 'var(--red)' : p < 80 ? 'var(--yellow)' : 'var(--green)';
 function microWeek(ds, endDate) {
@@ -2033,7 +2026,7 @@ function scrFood() {
   const b = nutBal(n), S = nutState(n), unl = nutUnlogged(n), tgtB = isNum(t.balance_kcal) ? t.balance_kcal : null, sof = nutSoFar(x), asm = nutAssumed(n);
   // Until Garmin closes the day there is no balance yet: show eaten, the expected burn and what is left.
   const left = isT && b == null ? leftBody(x, new Date().getHours() >= 15, 'n') : '', L = Coach.leftToEat(n, t), kT = L?.kcal, P = Coach.foodPlan(n), isF = x.date > today();
-  const now = burnNow(x), mxK = Math.max(unl ? 0 : n.kcal_in || 0, n.kcal_out || now?.v || 0, isNum(n.kcal_out) ? 0 : kT || 0, P?.kcal || 0, 1);
+  const mxK = Math.max(unl ? 0 : n.kcal_in || 0, n.kcal_out || 0, isNum(n.kcal_out) ? 0 : kT || 0, P?.kcal || 0, 1);
   const vsT = b != null && tgtB != null ? (Math.abs(b - tgtB) <= 200 ? ['On target', 'var(--green)'] : b < tgtB ? ['Bigger deficit than target', 'var(--yellow)'] : ['Above target', 'var(--yellow)']) : null;
   const bar = (l, v, c, sub, pl) => `<div class="nb"><div class="nbl"><span>${l}</span><b>${kc(v) ?? '—'}<small> kcal</small></b></div>${pl ? planTrack(v, pl, mxK) : `<div class="track"><i style="width:${isNum(v) ? v / mxK * 100 : 0}%;background:${c}"></i></div>`}${sub ? `<div class="nbs">${sub}</div>` : ''}</div>`;
   const outSub = [isNum(n.kcal_active) ? `${kc(n.kcal_active)} active` : '', isNum(n.kcal_bmr) ? `${kc(n.kcal_bmr)} resting` : ''].filter(Boolean).join(' · ');
@@ -2051,8 +2044,7 @@ function scrFood() {
     ${sof ? '' : `<div class="nbig" style="color:${S?.col || 'var(--ink)'}">${b != null ? sgn(b) : '—'}<small> kcal</small></div>`}
     ${tgtB != null && !sof ? `<div class="nsub">Target ${sgn(tgtB)} kcal</div>` : ''}
     ${bar('Eaten', unl ? null : n.kcal_in, 'var(--tint)', inSub, P)}
-    ${bar(now ? `Burned ${now.by}` : 'Burned', n.kcal_out ?? now?.v, 'var(--bike)', outSub || (sof ? 'The day’s total comes from Garmin when the day is over. Then you get your balance.' : ''))}
-    ${isT ? burnBtn() : ''}
+    ${bar('Burned', n.kcal_out, 'var(--bike)', outSub || (sof ? 'Comes from Garmin when the day is over. Then you get your balance.' : ''))}
     ${planBox(x, 'n', true)}
     ${n.note ? `<p class="note">${esc(n.note)}</p>` : ''}
     ${n.estimated && !unl && !asm ? '<div class="nsub">Food calories are estimates.</div>' : ''}
@@ -2255,19 +2247,6 @@ function knownMeals() {
   }
   return Object.values(m).sort((a, b) => b.n - a.n || b.last.localeCompare(a.last)).slice(0, 10);
 }
-// The coach's chat in WhatsApp. The number is kept on this phone only: the app's code is public, so it is never written there.
-// Without a number WhatsApp opens with the message ready and asks which chat to send it to.
-const waNum = () => keep.get('im_wa') || '';
-const waClean = v => { const s = String(v || '').replace(/\D/g, '').replace(/^00/, '').replace(/^0(?=5\d{8}$)/, '972'); return /^[1-9]\d{7,14}$/.test(s) ? s : ''; };
-const waUrl = k => `https://wa.me/${waNum()}?text=${encodeURIComponent(tellMsg(k))}`;
-const waLink = (k, label, ghost = true, ok = true) => `<a class="btn lnk${ghost ? ' ghost' : ''}" data-wa="${esc(k)}" href="${esc(waUrl(k))}" target="_blank" rel="noopener"${ok ? '' : ' aria-disabled="true"'}>${label}</a>`;
-const waHint = () => waNum() ? '' : `<p class="sub" style="margin:10px 0 0"><span class="lk" style="color:var(--tint)"${ddA('tell:wa')}>Open the coach’s chat directly: add the number once ›</span></p>`;
-// The link is written again at the tap, so the time and the text are current. The page is redrawn only after WhatsApp took over.
-function waClick(a, e) {
-  const k = a.dataset.wa, sheet = tellOpen() === k; if (sheet && !tellReady(k)) return e.preventDefault();
-  a.href = waUrl(k);
-  setTimeout(() => { toldNow(k === 'eat' ? 'food' : tellKey(k)); if (sheet && k === 'food') tellSave(k, { ...tellState(k), sent: true }); render(); const p = sheet && $('#ttold'); if (p) p.textContent = 'WhatsApp opened with the message. Press send there.'; }, 400);
-}
 // A meal photo for the coach. It is only held in memory until it is shared: never saved and never uploaded by the app.
 // It is redrawn smaller first, which also drops the place and time hidden inside the original file.
 let PHOTO = null;
@@ -2289,15 +2268,12 @@ function tellMsg(k) {
   const f = tellState(k);
   if (k.startsWith('s:')) return Coach.tellText('session', f, findSes(k.slice(2)));
   if (k === 'food') return Coach.tellText('food', { ...f, photo: !!PHOTO, time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
-  if (k === 'eat' || k === 'burn') return Coach.tellText(k, { time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
   if (k === 'fix') return Coach.tellText('fix', { items: Coach.dataCheck(D, today()).map(x => x.text) });
   if (k.startsWith('foods:')) { const d = k.slice(6); return Coach.tellText('foods', { date: d, items: mealsOf(D.daily.find(x => x.date === d)).filter(m => !foodsOf(m).length).map(m => `${m.name || 'Meal'}${m.time ? ` (${m.time})` : ''}${m.items ? `: ${m.items}` : ''}`) }); }
   return Coach.tellText(k, f);
 }
-const tellReady = k => { const f = tellState(k); return k === 'fix' || k === 'eat' || k === 'burn' || k.startsWith('foods:') || (k === 'food' ? !!PHOTO || arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
+const tellReady = k => { const f = tellState(k); return k === 'fix' || k.startsWith('foods:') || (k === 'food' ? !!PHOTO || arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
 function ddTell(k) {
-  if (k === 'wa') return ddH('The coach’s WhatsApp', 'Kept on this phone only') + `<div class="tell"><div class="tq"><label for="wanum">Phone number</label><input id="wanum" type="tel" inputmode="tel" autocomplete="off" placeholder="For example: +972 50 123 4567" value="${waNum() ? '+' + esc(waNum()) : ''}"></div>
-    <p class="sub" id="wasay" role="status">${waSay(waNum())}</p><p class="sub">You find the number in WhatsApp: open the coach’s chat and tap the name at the top.</p></div>`;
   const f = tellState(k), s = k.startsWith('s:') ? findSes(k.slice(2)) : null; if (k.startsWith('s:') && !s) return '<div class="empty">This session is no longer in the data.</div>';
   const q = (label, field, opts, multi) => `<div class="tq"><span id="tq_${field}">${label}</span><div class="opt${opts.length >= 10 && !multi ? ' ten' : ''}" role="group" aria-labelledby="tq_${field}">${opts.map(o => `<button data-tf="${field}" data-tv="${esc(o)}"${multi ? ' data-tm="1"' : ''} aria-pressed="${multi ? arr(f[field]).includes(String(o)) : String(f[field] ?? '') === String(o)}">${esc(o)}</button>`).join('')}</div></div>`;
   const pain = q('Any pain?', 'hurt', ['No', 'A little', 'Yes']) + (f.hurt && f.hurt !== 'No' ? q('Where?', 'pain', PAIN, true) : '');
@@ -2321,16 +2297,12 @@ function ddTell(k) {
     <div class="acts"><button class="btn" data-tshare="food">Share photo and message</button></div>
     <p class="sub" id="ttold" role="status">Choose your coach’s app in the share menu. The message is also copied, so if only the photo arrives, paste it.</p></div>`;
   return head + `<div class="tell">${body}<div class="tq"><span>Your message</span><pre class="tmsg" id="tmsg">${esc(tellMsg(k))}</pre></div>
-    <div class="acts">${waLink(k, 'Send in WhatsApp', false, ok)}<button class="btn ghost" data-tcopy="${esc(k)}"${ok ? '' : ' disabled'}>Copy message</button></div>
-    <p class="sub" id="ttold" role="status">${told ? `Sent to WhatsApp or copied at ${esc(told)}.` : 'WhatsApp opens with this message. You press send there.'}</p>${waHint()}</div>`;
+    <div class="acts"><button class="btn" data-tcopy="${esc(k)}"${ok ? '' : ' disabled'}>Copy message</button>${typeof navigator !== 'undefined' && navigator.share ? `<button class="btn ghost" data-tshare="${esc(k)}"${ok ? '' : ' disabled'}>Share</button>` : ''}</div>
+    <p class="sub" id="ttold" role="status">${told ? `Copied at ${esc(told)}. Paste it into the coach’s chat.` : 'Copy it and paste it into the coach’s chat.'}</p></div>`;
 }
-const waSay = v => waNum() ? `✓ Saved. The buttons now open the chat with +${esc(waNum())}.` : v ? 'Not a full number yet. Include the country code.' : 'Without a number, WhatsApp asks which chat to send to.';
-document.addEventListener('input', e => { if (e.target.id !== 'wanum') return; keep.set('im_wa', waClean(e.target.value) || null); $('#wasay').textContent = waSay(e.target.value.trim()); });
-// Redrawn only when the field is left, and a moment later, so the keyboard stays open while typing and the tap on Close still lands.
-document.addEventListener('change', e => { if (e.target.id === 'wanum') setTimeout(render, 350); });
 const tellOpen = () => { const k = DDS[DDS.length - 1]; return k?.startsWith('tell:') ? k.slice(5) : null; };
 // The message and the buttons follow the typing, without redrawing the sheet (that would close the keyboard).
-function tellLive(k) { const m = $('#tmsg'); if (m) m.textContent = tellMsg(k); document.querySelectorAll('[data-tcopy],[data-tshare]').forEach(b => { b.disabled = !tellReady(k); }); document.querySelectorAll('#dd [data-wa]').forEach(a => { a.toggleAttribute('aria-disabled', !tellReady(k)); a.href = waUrl(k); }); }
+function tellLive(k) { const m = $('#tmsg'); if (m) m.textContent = tellMsg(k); document.querySelectorAll('[data-tcopy],[data-tshare]').forEach(b => { b.disabled = !tellReady(k); }); }
 document.addEventListener('change', async e => {
   if (!e.target.dataset?.tphoto) return; const file = e.target.files?.[0]; if (!file) return;
   let bad = false; try { await photoSet(file); } catch { bad = true; }
@@ -2359,6 +2331,7 @@ async function tellClick(b) {
     catch (e) { if (e?.name !== 'AbortError') $('#ttold').textContent = 'Sharing did not work. Try again.'; }
     return true;
   }
+  if (b.dataset.tshare) { try { await navigator.share({ text: txt }); said('Shared with the coach.'); } catch {} return true; }
   try { await navigator.clipboard.writeText(txt); said('✓ Copied. Now paste it into the coach’s chat.'); }
   catch { const r = document.createRange(); r.selectNodeContents($('#tmsg')); const g = getSelection(); g.removeAllRanges(); g.addRange(r); $('#ttold').textContent = 'Copying was blocked here. The text is selected: press Copy.'; }
   return true;
@@ -2446,7 +2419,6 @@ document.addEventListener('click', async e => {
   if (e.target.closest('.fig') && !e.target.closest('.fig [data-dd]')) return;
   if (e.target.closest('[data-ddclose]')) return ddClose();
   if (e.target.closest('[data-ddback]')) return ddBack();
-  const wa = e.target.closest('[data-wa]'); if (wa) return waClick(wa, e);
   const dd = e.target.closest('[data-dd]'), bt = e.target.closest('button');
   if (dd && !(bt && bt !== dd && dd.contains(bt))) return ddOpen(dd.dataset.dd);
   const nd = e.target.closest('[data-nday]'); if (nd) return nutPick(nd.dataset.nday);
@@ -2586,7 +2558,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612230000';
+const APP_V = '202612230001';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
