@@ -132,7 +132,7 @@ function header() {
 const WK_KIND = { warmup: 'Warm-up', work: 'Main set', main: 'Main set', drills: 'Drills', recovery: 'Easy', steady: 'Steady', set: 'Set', cooldown: 'Cool-down' };
 const ZCOL = ['#64748b', '#60a5fa', '#22c55e', '#facc15', '#fb923c', '#ef4444'];
 const dashes = t => String(t).replace(/\s*-\s*(?=\d)/g, '–').replace(/<=\s*/g, '≤ ').replace(/>=\s*/g, '≥ ');
-const rng = (v, u) => Array.isArray(v) ? (v.filter(isNum).length === 2 ? `${v[0]}–${v[1]} ${u}` : null) : isNum(v) ? `≤ ${v} ${u}` : (v ? dashes(v) + (/\d$/.test(String(v)) ? ` ${u}` : '') : null);
+const rng = (v, u) => Array.isArray(v) ? (v.length === 2 && v.filter(isNum).length === 1 ? `${isNum(v[1]) ? '≤' : '≥'} ${isNum(v[1]) ? v[1] : v[0]} ${u}` : v.filter(isNum).length === 2 ? `${v[0]}–${v[1]} ${u}` : null) : isNum(v) ? `≤ ${v} ${u}` : (v ? dashes(v) + (/\d$/.test(String(v)) ? ` ${u}` : '') : null);
 // "Z3 (HR) / Z1 (pace)" names two zones for one easy step. It shows as an effort word, not as a zone colour that says "hard".
 const TWO_ZONES = /Z\s*[1-5]\b[^/]*\/\s*Z\s*[1-5]/i;
 const stepZ = x => TWO_ZONES.test(x?.zone || '') ? null : zNum(x?.zone);
@@ -164,6 +164,7 @@ function mkStep(sport, x, date) {
   if (x.rpe != null && x.rpe !== '') ch.push(['RPE', dashes(x.rpe)]);
   if (x.cadence_rpm != null) ch.push([sport === 'run' ? 'Cadence' : 'RPM', Array.isArray(x.cadence_rpm) ? `${x.cadence_rpm[0]}–${x.cadence_rpm[1]}` : String(x.cadence_rpm)]);
   if (x.target) ch.push(['Target', dashes(x.target)]);
+  for (let i = ch.length; i--;) if (ch[i][1] == null || ch[i][1] === '') ch.splice(i, 1); // never a chip with a name and no value
   const reps = isNum(x.reps) && x.reps > 1 ? x.reps : 1;
   const dur = isNum(x.min) ? x.min * 60 : isNum(x.sec) ? x.sec : isNum(x.m) ? x.m * 1.3 : isNum(x.km) ? x.km * 330 : secOf(x.amt) || 60;
   const restS = isNum(x.rest_sec) ? x.rest_sec : secOf(x.rest);
@@ -285,17 +286,22 @@ function groupSets(w) {
 // on a card they are left out, in the detail sheet they fold away.
 const NOTE_MAX = 70;
 // adj: what this morning changes (adjustOf). Its new length replaces the planned one on the step that gets shorter.
+const tgBox = ([k, v]) => `<span class="tg"><small>${esc(k)}</small><b>${esc(v)}</b></span>`;
+// The distance a planned session should come to: "~9.4 km", or metres in the pool.
+const distTxt = s => { const e = Coach.expectedKm(D, s); return !e ? '' : s.sport === 'swim' ? `~${(Math.round(e.km * 20) * 50).toLocaleString('en-US')} m` : `~${e.km >= 20 ? Math.round(e.km) : r1(e.km)} km`; };
 function wkView(s, card, adj) {
   const w = wkOf(s), cut = {}, asked = adj || (card && s.date === today() && D.daily.some(x => x.date === s.date && x.readiness_flag));
   if (isNum(adj?.min)) for (const g of Coach.segments(s, { min: adj.min })) if (g.sec && g.k !== 'rest') cut[g.step] = g.sec;
-  if (!w.steps.length && !w.tg.length) return s.description ? `<div class="desc">${esc(s.description)}</div>` : '';
+  const far = !card && (s.status || 'planned') === 'planned' ? distTxt(s) : '', farBox = far ? tgBox(['Est. distance', far]) : '';
+  if (far) w.tg = w.tg.filter(([k]) => k !== 'Distance');
+  if (!w.steps.length && !w.tg.length) return farBox ? `<div class="wo"><div class="tgs">${farBox}</div>${s.description ? `<div class="desc">${esc(s.description)}</div>` : ''}</div>` : s.description ? `<div class="desc">${esc(s.description)}</div>` : '';
   const col = x => x.kind === 'set' && !x.z ? sc(s.sport) : stepCol(x), isLong = x => x.note && x.note.length > NOTE_MAX, steps = groupSets(w);
   const name = x => x.n > 1 ? `${x.n} ${/superset/i.test(x.kl) ? 'supersets' : 'sets'}` : x.kl || WK_KIND[x.kind] || '';
   const more = w.steps.filter(isLong).map(x => [x.kl || WK_KIND[x.kind] || '', x.note]).concat(w.notes.map(n => ['', n]));
   const uniq = more.filter(([k, n], i) => more.findIndex(m => m[0] === k && m[1] === n) === i);
   return `<div class="wo">
     ${w.goal && !card ? `<div class="wgoal">${esc(w.goal)}</div>` : ''}
-    ${w.tg.length ? `<div class="tgs">${w.tg.map(([k, v]) => `<span class="tg"><small>${esc(k)}</small><b>${esc(v)}</b></span>`).join('')}</div>` : ''}
+    ${farBox || w.tg.length ? `<div class="tgs">${farBox}${w.tg.map(tgBox).join('')}</div>` : ''}
     ${steps.length > 1 && steps.some(x => x.kind !== 'set') ? wkProfile(w.steps) : ''}
     ${steps.length ? `<ol class="stp">${steps.map(x => `<li style="--k:${col(x)}"><span class="kl">${esc(name(x))}</span>
       <div class="sm">${x.amt ? (x.reps === 1 && cut[x.i] && Math.round(cut[x.i]) < Math.round(x.dur) ? `<s>${esc(x.amt)}</s> <b>${Math.round(cut[x.i] / 60)} min</b> ` : `<b>${esc(x.amt)}</b> `) : ''}${esc(x.text)}</div>
@@ -1501,6 +1507,7 @@ function validate(d) {
     if (s.sport != null && !SPORTS.includes(Coach.sportOf(s.sport))) E.push(`sessions[${i}].sport: "${s.sport}" is not one of ${SPORTS.join('|')}.`);
     if (s.status != null && !STATUS.includes(s.status)) E.push(`sessions[${i}].status: "${s.status}" is not one of ${STATUS.join('|')}.`);
     if (s.planned_min != null && !isNum(s.planned_min)) E.push(`sessions[${i}].planned_min: number or null.`);
+    if (s.planned_km != null && !isNum(s.planned_km)) E.push(`sessions[${i}].planned_km: number or null.`);
     if (s.actual != null && typeof s.actual !== 'object') E.push(`sessions[${i}].actual: object or null.`);
     // optional fields used by Form / race prediction / heat
     for (const k of ['load', 'rpe', 'temp_c', 'feels_like_c', 'humidity_pct']) if (s.actual && s.actual[k] != null && !isNum(s.actual[k])) E.push(`sessions[${i}].actual.${k}: number or null.`);
@@ -1706,7 +1713,7 @@ function ddSes(id) {
   const head = ddH(icoTitle(s), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${timeTxt(s) ? ' · ' + timeTxt(s) : ''}`)
     + `<p class="prow"><span class="pill lk eq"${ddA('sp:' + sp)}>All ${esc((SPORT_WORD[sp] || sp || 'session').toLowerCase())} ›</span>${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}${keyPill(s)}${statusPill(s)}</p>`;
   if (!done) return head + (long ? `<p class="nxl">${esc(long)}</p>` : '') + (plan ? safe('adjust', () => adjustBox(s)) + actions(s) : '')
-    + (s.description || s.workout ? h3(plan ? 'Workout' : 'What was planned') + `<div class="ddwo">${plan ? plannedView(s) : wkView(s)}</div>` : '')
+    + (s.description || s.workout || (plan && distTxt(s)) ? h3(plan ? 'Workout' : 'What was planned') + `<div class="ddwo">${plan ? plannedView(s) : wkView(s)}</div>` : '')
     + (plan ? safe('fuel', () => fuelBlock(s)) + wxBlock(s) : '')
     + safe('like', () => likeTable(s, like));
   return head + (s.review ? `<div class="ddrv">${reviewView(s)}</div>` : '') + actions(s)
@@ -2549,7 +2556,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612221439';
+const APP_V = '202612221656';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

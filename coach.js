@@ -385,6 +385,38 @@ const Coach = (() => {
     return L.length ? L.reduce((m, o) => sesMin(o) > sesMin(m) ? o : m) : null;
   }
 
+  // ---------- expected distance ----------
+  // How far a planned session should go: the coach's planned_km, else the workout's own distance, else the steps (time × pace, jogged
+  // rests too), else its minutes at my usual speed. by says which. null when there is nothing honest to say.
+  const paceMid = p => { const m = [...String(p || '').matchAll(/(\d{1,2}):(\d\d)/g)].slice(0, 2).map(x => +x[1] * 60 + +x[2]); return m.length ? avg(m) : null; };
+  function usualSpeed(D, s) { // km per minute
+    const sp = L => median(L.map(o => o.actual.km / o.actual.min)), ok = o => isNum(o.actual.km) && o.actual.km > 0 && o.actual.min > 0, like = similar(D, s).filter(ok);
+    if (like.length >= 2) return sp(like);
+    const L = arr(D.sessions).filter(o => o !== s && o.sport === s.sport && isDone(o) && o.date < s.date && o.date >= shift(s.date, -120) && ok(o)).slice(-10);
+    return L.length >= 2 ? sp(L) : null;
+  }
+  function expectedKm(D, s) {
+    const sp = s.sport, W = s.workout && typeof s.workout === 'object' ? s.workout : {}, T = W.targets || {}, pos = v => isNum(v) && v > 0;
+    if (!['run', 'bike', 'swim', 'hike'].includes(sp)) return null;
+    if (pos(s.planned_km)) return { km: s.planned_km, by: 'coach' };
+    if (pos(T.distance_km)) return { km: T.distance_km, by: 'coach' };
+    if (pos(T.distance_m)) return { km: T.distance_m / 1000, by: 'coach' };
+    const st = arr(W.steps).filter(Boolean), kmMin = p => p ? 60 / p / (sp === 'swim' ? 10 : 1) : null; // pace in s per km, or per 100 m in the pool
+    const paced = sp === 'run' || sp === 'swim', usual = usualSpeed(D, s), soft = x => ['warmup', 'cooldown', 'recovery', 'steady'].includes(x.kind);
+    const easyP = paced ? paceMid(st.find(x => soft(x) && paceMid(x.pace))?.pace) : null, easy = kmMin(easyP) ?? usual;
+    let km = 0, all = st.length > 0;
+    for (const x of st) {
+      const n = isNum(x.reps) && x.reps > 1 ? x.reps : 1, min = isNum(x.min) ? x.min : isNum(x.sec) ? x.sec / 60 : null;
+      const p = paced ? paceMid(x.pace && !wrongPace(st, x) ? x.pace : !soft(x) ? T.pace : null) : null, v = kmMin(p) ?? (soft(x) || !paced ? easy : usual);
+      const one = isNum(x.m) ? x.m / 1000 : isNum(x.km) ? x.km : min != null && v ? min * v : null;
+      if (one == null) { all = false; break; }
+      const rest = isNum(x.rest_sec) ? x.rest_sec : secOf(x.rest), moving = sp === 'bike' || (sp === 'run' && /jog|easy|run|float/i.test(`${x.rest || ''}`));
+      km += one * n + (n > 1 && rest && moving && easy ? rest / 60 * easy * (n - 1) : 0);
+    }
+    if (all && km > 0) return { km, by: 'steps' };
+    return usual && pos(s.planned_min) ? { km: usual * s.planned_min, by: 'usual' } : null;
+  }
+
   // ---------- records ----------
   // Best average power over about this long: whole sessions, or neighbouring laps inside one (a 20-minute test in a 40-minute ride).
   function bestPower(s, sec) {
@@ -632,7 +664,7 @@ const Coach = (() => {
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
-    WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
+    WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
     insights, wrongPace, dataCheck, secOf, segments, tellText
   };
 })();
