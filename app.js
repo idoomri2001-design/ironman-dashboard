@@ -1594,7 +1594,7 @@ let ddFrom = null; // what opened the first sheet: it gets the focus back when t
 function ddInert() { const on = DDS.length > 0; document.querySelectorAll('header.top,main,nav.tabs').forEach(x => { x.inert = on; }); document.body.style.overflow = on ? 'hidden' : ''; }
 // Previous and next day or week replace the open sheet, so Back still leads to where you came from.
 function ddGo(key) { if (!DDS.length) return ddOpen(key); DDS[DDS.length - 1] = key; ddDraw(); }
-function ddOpen(key) { if (key === 'tell:food' && tellState('food').sent) tellSave('food', {}); /* already sent: start a new meal */ if (key.startsWith('read:')) { readSet(key.slice(5), true); render(); } /* opened counts as read */ if (!DDS.length) ddFrom = key; DDS.push(key); try { history.pushState({ dd: DDS.length }, ''); } catch {} ddDraw(); }
+function ddOpen(key) { if (/^tell:food(:|$)/.test(key) && tellState(key.slice(5)).sent) tellSave(key.slice(5), {}); /* already sent: start a new meal */ if (key.startsWith('read:')) { readSet(key.slice(5), true); render(); } /* opened counts as read */ if (!DDS.length) ddFrom = key; DDS.push(key); try { history.pushState({ dd: DDS.length }, ''); } catch {} ddDraw(); }
 function ddClose() { const n = DDS.length; if (!n) return; DDS = []; ddDraw(); try { history.go(-n); } catch {} }
 function ddBack() { if (DDS.length <= 1) return ddClose(); DDS.pop(); ddDraw(); try { history.back(); } catch {} }
 window.addEventListener('popstate', () => { const n = history.state?.dd || 0; if (n < DDS.length) { DDS.length = n; ddDraw(); } });
@@ -1863,8 +1863,12 @@ let nutSel = null, nutSelOn = null;
 const nutPick = d => { nutSel = d; nutSelOn = today(); render(); };
 // Days the screen can show: every day with nutrition data, the days planned ahead too, plus today even before anything is logged (with the latest targets).
 function nutView() {
-  const ds = nutDays(), t = today(); if (!ds.length || ds.some(x => x.date === t)) return ds;
-  const past = ds.filter(x => x.date < t); return [...past, { date: t, empty: true, nutrition: { targets: noKcal(past[past.length - 1]?.nutrition.targets) } }, ...ds.filter(x => x.date > t)];
+  let ds = nutDays(); const t = today(); if (!ds.length) return ds;
+  // Past days with nothing written are shown too, empty, so food and burned calories can still be asked for.
+  const by = Object.fromEntries(ds.map(x => [x.date, x])), gaps = []; for (let d = ds[0].date; d < t; d = ymd(addD(pd(d), 1))) if (!by[d]) gaps.push({ date: d, empty: true, nutrition: {} });
+  if (gaps.length) ds = [...ds, ...gaps].sort((a, b) => a.date.localeCompare(b.date));
+  if (by[t]) return ds;
+  const past = ds.filter(x => x.date < t); return [...past, { date: t, empty: true, nutrition: { targets: noKcal(nutTargets({ date: t })) } }, ...ds.filter(x => x.date > t)];
 }
 // Today with food logged but no Garmin total yet: there is no balance to show, only what was eaten so far.
 const nutSoFar = x => x.date === today() && isNum(x.nutrition?.kcal_in) && nutBal(x.nutrition) == null;
@@ -1931,8 +1935,10 @@ function macRing(v, tg, l, c, left) {
   const p = isNum(v) && isNum(tg) && tg > 0 ? Math.min(100, v / tg * 100) : isNum(v) ? 100 : 0, d = isNum(tg) ? Math.round(tg - (isNum(v) ? v : 0)) : null;
   return `<div class="mr"><div class="ring" style="--p:${p};--c:${c}"><b>${isNum(v) ? Math.round(v) : '—'}<small>g</small></b></div><div class="ml2">${l}</div><div class="ms">${isNum(tg) ? `of ${Math.round(tg)} g` : '&nbsp;'}</div>${left && d != null ? `<div class="ms">${d > 0 ? `${d} left` : d >= -5 ? '✓' : `+${-d} over`}</div>` : ''}</div>`;
 }
-const eatBtn = () => `<div class="acts">${waBtn('eat', toldAt('food') ? `✓ ${esc(toldAt('food'))} · add more` : 'Tell the coach what you ate')}<button class="btn ghost"${ddA('tell:food')}>Usual meals</button></div><p class="sub" style="margin:10px 0 0">Copies the message and opens WhatsApp. Paste it in the coach’s chat.</p>`;
-const burnBtn = () => `<div class="acts">${waBtn('burn', toldAt('burn') ? `✓ Asked ${esc(toldAt('burn'))} · ask again` : 'Update burned calories')}</div>`;
+// Both work for today and for a day that is over: then the message names the date.
+const onDay = (k, date) => date && date < today() ? `${k}:${date}` : k;
+const eatBtn = date => { const f = onDay('food', date), told = toldAt(f); return `<div class="acts">${waBtn(onDay('eat', date), told ? `✓ ${esc(told)} · add more` : f === 'food' ? 'Tell the coach what you ate' : 'Add food to this day')}<button class="btn ghost"${ddA('tell:' + f)}>Usual meals</button></div><p class="sub" style="margin:10px 0 0">Copies the message and opens WhatsApp. Paste it in the coach’s chat.</p>`; };
+const burnBtn = date => { const k = onDay('burn', date), told = toldAt(k); return `<div class="acts">${waBtn(k, told ? `✓ Asked ${esc(told)} · ask again` : 'Update burned calories')}</div>`; };
 function nutTodayCard() {
   if (!nutDays().length) return '';
   const x = nutView().find(x => x.date === today()), n = x.nutrition, b = nutBal(n), S = nutState(n), P = Coach.foodPlan(n);
@@ -2045,17 +2051,17 @@ function scrFood() {
   return head + `
   <div class="wnav"><button data-nmove="-1" aria-label="Previous day"${i <= 0 ? ' disabled' : ''}>‹</button><div class="mid"><b>${isT ? 'Today' : esc(fd(x.date, { weekday: 'long' }))}</b><span class="sub">${esc(fd(x.date, { day: 'numeric', month: 'long' }))}</span></div><button data-nmove="1" aria-label="Next day"${i >= ds.length - 1 ? ' disabled' : ''}>›</button></div>
   ${isF ? futureFood(x) : left ? `<h2>So far today</h2><section class="card lf">${left}${n.note ? `<p class="lfk">${esc(n.note)}</p>` : ''}${eatBtn()}<p class="sub" style="margin:10px 0 0">Garmin gives the burned calories when the day is over. Then you get your balance.</p></section>`
-    : x.empty ? `<section class="card nh"><div class="nst"><span class="pill" style="--pc:var(--mute)">Nothing logged yet</span></div><p class="note">Send the coach what you eat during the day. Your meals, calories and balance show up here.</p>${eatBtn()}</section>` : `<section class="card nh">
+    : x.empty ? `<section class="card nh"><div class="nst"><span class="pill" style="--pc:var(--mute)">${isT ? 'Nothing logged yet' : 'Nothing logged'}</span></div><p class="note">${isT ? 'Send the coach what you eat during the day. Your meals, calories and balance show up here.' : 'There is no food and no burned total for this day. Ask the coach to add them.'}</p>${isT ? '' : burnBtn(x.date)}${eatBtn(x.date)}</section>` : `<section class="card nh">
     <div class="nst"><span class="pill" style="--pc:${S?.col || (sof ? 'var(--ink)' : 'var(--faint)')}">${S ? S.label : sof ? 'So far today' : 'No balance'}</span>${vsT ? `<span class="nvt" style="color:${vsT[1]}">${vsT[0]}</span>` : ''}${asm ? '<span class="nvt" style="color:var(--mute)">estimate</span>' : ''}</div>
     ${sof ? '' : `<div class="nbig" style="color:${S?.col || 'var(--ink)'}">${b != null ? sgn(b) : '—'}<small> kcal</small></div>`}
     ${tgtB != null && !sof ? `<div class="nsub">Target ${sgn(tgtB)} kcal</div>` : ''}
     ${bar('Eaten', unl ? null : n.kcal_in, 'var(--tint)', inSub, P)}
     ${bar(now ? `Burned ${now.by}` : 'Burned', n.kcal_out ?? now?.v, 'var(--bike)', outSub || (sof ? 'The day’s total comes from Garmin when the day is over. Then you get your balance.' : ''))}
-    ${isT ? burnBtn() : ''}
+    ${burnBtn(x.date)}
     ${planBox(x, 'n', true)}
     ${n.note ? `<p class="note">${esc(n.note)}</p>` : ''}
     ${n.estimated && !unl && !asm ? '<div class="nsub">Food calories are estimates.</div>' : ''}
-    ${isT ? eatBtn() : ''}
+    ${eatBtn(x.date)}
   </section>`}
   ${!isF && !left && (hasMac || MAC.some(([k]) => isNum(t[k]))) ? `<h2>Macros</h2><section class="card"><div class="mrs">${MAC.map(ring).join('')}</div>${hasMac ? '' : `<div class="nsub" style="margin-top:10px">${x.empty ? 'Your targets for the day.' : 'No food logged this day, so there are only targets.'}</div>`}</section>` : ''}
   ${meals.length ? `<h2>Meals</h2><div class="lgrp">${meals.map((m, mi) => `<div class="meal lk"${ddA(`meal:${x.date}:${mi}`)}><div><b>${esc(m.name || 'Meal')}${m.time ? ` <span>${esc(m.time)}</span>` : ''}</b>${m.items ? `<p>${esc(m.items)}</p>` : ''}</div>${isNum(m.kcal) ? `<em>${kc(m.kcal)}<small> kcal</small>${isNum(m.protein_g) ? `<small class="mp">${Math.round(m.protein_g)} g protein</small>` : ''}</em>` : ''}<i class="go1" aria-hidden="true">›</i></div>`).join('')}</div>` : ''}
@@ -2239,6 +2245,7 @@ document.addEventListener('input', e => { if (e.target.id !== 'hq') return; HS.q
 // not changed: the answers stay on this phone, for today only.
 const PAIN = ['Knee', 'Calf', 'Achilles', 'Foot', 'Hip', 'Hamstring', 'Lower back', 'Shoulder', 'Neck', 'Other'];
 const TELL_HINT = { run: 'For example: treadmill pace 6:00 /km', bike: 'For example: the last 10 minutes were hard', swim: 'For example: goggles leaked, stroke felt smooth', rings: 'For example: 5 supersets, 3 rounds, last one hard', hike: 'For example: 600 m of climbing, heavy backpack', climb: 'For example: 8 routes, forearms tired', mobility: 'For example: hips still tight on the left' };
+const isFood = k => /^food(:|$)/.test(k);
 const tellKey = k => k.startsWith('s:') ? k.slice(2) : k;
 const tellState = k => { const a = keep.get('im_tell'); return a?.day === today() && a.f?.[k] ? a.f[k] : {}; };
 const tellSave = (k, f) => { const a = keep.get('im_tell'), b = a?.day === today() ? a : { day: today(), f: {} }; b.f[k] = f; keep.set('im_tell', b); };
@@ -2267,19 +2274,19 @@ async function waClick(b) {
   const k = b.dataset.wa, sheet = tellOpen() === k, txt = tellMsg(k);
   if (!await copyTxt(txt)) { prompt('Copying was blocked. Copy this message yourself:', txt); }
   waOpen();
-  toldNow(k === 'eat' ? 'food' : tellKey(k)); if (sheet && k === 'food') tellSave(k, { ...tellState(k), sent: true });
+  toldNow(tellKey(k).replace(/^eat(?=:|$)/, 'food')); if (sheet && isFood(k)) tellSave(k, { ...tellState(k), sent: true });
   render(); const p = sheet && $('#ttold'); if (p) p.textContent = '✓ Copied. Paste it in the coach’s chat.';
 }
 function tellMsg(k) {
   const f = tellState(k);
   if (k.startsWith('s:')) return Coach.tellText('session', f, findSes(k.slice(2)));
-  if (k === 'food') return Coach.tellText('food', { ...f, time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
-  if (k === 'eat' || k === 'burn') return Coach.tellText(k, { time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
+  const nk = /^(food|eat|burn)(?::(.+))?$/.exec(k);
+  if (nk) return Coach.tellText(nk[1], { ...f, date: nk[2], time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
   if (k === 'fix') return Coach.tellText('fix', { items: Coach.dataCheck(D, today()).map(x => x.text) });
   if (k.startsWith('foods:')) { const d = k.slice(6); return Coach.tellText('foods', { date: d, items: mealsOf(D.daily.find(x => x.date === d)).filter(m => !foodsOf(m).length).map(m => `${m.name || 'Meal'}${m.time ? ` (${m.time})` : ''}${m.items ? `: ${m.items}` : ''}`) }); }
   return Coach.tellText(k, f);
 }
-const tellReady = k => { const f = tellState(k); return k === 'fix' || k === 'eat' || k === 'burn' || k.startsWith('foods:') || (k === 'food' ? arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
+const tellReady = k => { const f = tellState(k); return k === 'fix' || /^(eat|burn)(:|$)/.test(k) || k.startsWith('foods:') || (isFood(k) ? arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
 function ddTell(k) {
   const f = tellState(k), s = k.startsWith('s:') ? findSes(k.slice(2)) : null; if (k.startsWith('s:') && !s) return '<div class="empty">This session is no longer in the data.</div>';
   const q = (label, field, opts, multi) => `<div class="tq"><span id="tq_${field}">${label}</span><div class="opt${opts.length >= 10 && !multi ? ' ten' : ''}" role="group" aria-labelledby="tq_${field}">${opts.map(o => `<button data-tf="${field}" data-tv="${esc(o)}"${multi ? ' data-tm="1"' : ''} aria-pressed="${multi ? arr(f[field]).includes(String(o)) : String(f[field] ?? '') === String(o)}">${esc(o)}</button>`).join('')}</div></div>`;
@@ -2291,8 +2298,8 @@ function ddTell(k) {
     head = ddH('Tell the coach', `${icoTitle(s)} · ${esc(fd(s.date))}`);
     body = q('Did you do it?', 'done', ['All of it', 'Part of it', 'Skipped']) + (f.done === 'Skipped' ? q('Why?', 'why', ['No time', 'Tired', 'Sick', 'Pain', 'Weather', 'Travel'])
       : (f.done ? q('How hard was it? 1 = very easy, 10 = all out', 'rpe', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) + q('How did it feel?', 'feel', ['Great', 'Good', 'OK', 'Heavy', 'Bad']) : '')) + (f.done ? pain : '') + note(TELL_HINT[s.sport] || 'Anything the watch can’t see');
-  } else if (k === 'food') {
-    const M = knownMeals(); head = ddH('What did you eat?', 'Write it, or tap a meal you had before. Send photos in the coach’s chat');
+  } else if (isFood(k)) {
+    const M = knownMeals(); head = ddH(k === 'food' ? 'What did you eat?' : `What did you eat on ${esc(fd(k.slice(5)))}?`, 'Write it, or tap a meal you had before. Send photos in the coach’s chat');
     const meals = `<div class="tq"><span id="tq_food">Meals you log often</span><div class="fopt" role="group" aria-labelledby="tq_food">${M.map(m => `<button data-tf="items" data-tv="${esc(m.txt)}" data-tm="1" aria-pressed="${arr(f.items).includes(m.txt)}"><b>${esc(m.txt)}</b><small>${[isNum(m.kcal) ? `${kc(m.kcal)} kcal` : '', isNum(m.p) ? `${Math.round(m.p)} g protein` : ''].filter(Boolean).join(' · ')}</small></button>`).join('')}</div></div>`;
     body = note('For example: 3 eggs, 2 slices of bread, salad', 'Write what you ate') + (M.length ? meals : '');
   } else if (k === 'race') { head = ddH('Choose your race', 'The coach builds the plan back from this day'); body = `<div class="tq"><label for="trace">Race</label><input id="trace" data-tn="race" type="text" placeholder="For example: Ironman Barcelona" value="${esc(f.race || '')}"></div><div class="tq"><label for="tdate">Date</label><input id="tdate" data-tn="date" type="date" value="${esc(f.date || '')}"></div>`; }
@@ -2321,7 +2328,7 @@ async function tellClick(b) {
     return true;
   }
   if (!b.dataset.tcopy) return false;
-  const txt = tellMsg(k), said = t => { toldNow(tellKey(k)); if (k === 'food') tellSave(k, { ...tellState(k), sent: true }); render(); const p = $('#ttold'); if (p) p.textContent = t; };
+  const txt = tellMsg(k), said = t => { toldNow(tellKey(k)); if (isFood(k)) tellSave(k, { ...tellState(k), sent: true }); render(); const p = $('#ttold'); if (p) p.textContent = t; };
   try { await navigator.clipboard.writeText(txt); said('✓ Copied. Now paste it into the coach’s chat.'); }
   catch { const r = document.createRange(); r.selectNodeContents($('#tmsg')); const g = getSelection(); g.removeAllRanges(); g.addRange(r); $('#ttold').textContent = 'Copying was blocked here. The text is selected: press Copy.'; }
   return true;
@@ -2549,7 +2556,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612230012';
+const APP_V = '202612230016';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
