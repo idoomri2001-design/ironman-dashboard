@@ -22,26 +22,39 @@ const Coach = (() => {
 
   // ---------- sessions ----------
   const QUAL = /interval|tempo|threshold|vo2|ftp|css|test|sweet ?spot|race pace|hill|fartlek|quality|brick|max/i;
-  const isQ = s => s.quality === true || (s.quality !== false && QUAL.test(`${s.title || ''}`));
-  const isTest = s => /\btest\b/i.test(s.title || '');
+  // Extras: hikes, climbing and mobility. They are training the body feels (load, calories, form), but not swim, bike or run volume:
+  // their time is shown on its own as time done, never inside the hours, a target or a share of the plan. Nor are they ever key, quality or a test.
+  const EXTRA = ['hike', 'climb', 'mobility'];
+  const isExtra = s => EXTRA.includes(s.sport);
+  // The names the coach or Garmin may use for the same sport.
+  const SPORT_AS = { strength: 'rings', hiking: 'hike', trek: 'hike', trekking: 'hike', climbing: 'climb', rock_climbing: 'climb', indoor_climbing: 'climb', bouldering: 'climb' };
+  const sportOf = sp => { const k = typeof sp === 'string' ? sp.trim().toLowerCase().replace(/[\s-]+/g, '_') : ''; return Object.hasOwn(SPORT_AS, k) ? SPORT_AS[k] : EXTRA.includes(k) ? k : sp; };
+  const isQ = s => !isExtra(s) && (s.quality === true || (s.quality !== false && QUAL.test(`${s.title || ''}`)));
+  const isTest = s => !isExtra(s) && /\btest\b/i.test(s.title || '');
   const isLong = s => (s.sport === 'run' || s.sport === 'bike') && /\blong\b/i.test(s.title || '');
   const isStrength = s => s.sport === 'rings' || s.sport === 'strength';
-  // What a session is, for the rules: test, quality, long, strength, swim, or easy.
-  const kindOf = s => isStrength(s) ? 'strength' : isTest(s) ? 'test' : isQ(s) ? 'quality' : isLong(s) ? 'long' : s.sport === 'swim' ? 'swim' : 'easy';
+  // What a session is, for the rules: test, quality, long, strength, extra, swim, or easy.
+  const kindOf = s => isStrength(s) ? 'strength' : isExtra(s) ? 'extra' : isTest(s) ? 'test' : isQ(s) ? 'quality' : isLong(s) ? 'long' : s.sport === 'swim' ? 'swim' : 'easy';
   // The sessions that decide a week: hard runs and rides, the long run, the long ride, tests. Swims and strength are not key.
   const isKey = s => { const k = kindOf(s); return k === 'test' || k === 'long' || (k === 'quality' && s.sport !== 'swim'); };
   const sesId = s => [s.date, s.start || '', s.sport || '', s.title || ''].join('|');
   const sesMin = s => isNum(s.actual?.min) ? s.actual.min : null;
   // Strength supports the plan and is tracked as done or not done. Its time never counts in hours, done or planned.
   // It still counts as a session, and its load still counts in form and recovery.
-  const planMin = s => !isStrength(s) && isNum(s.planned_min) ? s.planned_min : 0;
+  const planMin = s => !isStrength(s) && !isExtra(s) && isNum(s.planned_min) ? s.planned_min : 0;
   // The Sheet's weekly targets were set with two strength sessions inside. Take them out, unless the target is already without them.
+  // The same goes for slots of extras (mobility): whatever the target was summed from, what is left is swim, bike and run.
+  const EXTRA_SLOT = /mobil|hik|climb/i;
   function enduranceTarget(w) {
-    const m = w?.slot_minutes, S = m?.strength_each; if (!isNum(w?.target_hours) || !isNum(S)) return w?.target_hours;
-    const t = w.target_hours * 60, E = Object.entries(m).reduce((a, [k, v]) => a + (k !== 'strength_each' && isNum(v) ? v : 0), 0);
-    return Math.abs(t - E - 2 * S) < Math.abs(t - E) ? (t - 2 * S) / 60 : w.target_hours;
+    const m = w?.slot_minutes; if (!isNum(w?.target_hours) || !m || typeof m !== 'object') return w?.target_hours;
+    const t = w.target_hours * 60, S = isNum(m.strength_each) ? 2 * m.strength_each : 0; let E = 0, X = 0;
+    for (const [k, v] of Object.entries(m)) if (k !== 'strength_each' && isNum(v)) EXTRA_SLOT.test(k) ? X += v : E += v;
+    const off = [0, S, X, S + X].reduce((b, x) => Math.abs(t - E - x) < Math.abs(t - E - b) ? x : b, 0); // what the target holds on top of E
+    return off ? (t - off) / 60 : w.target_hours;
   }
-  const doneMin = s => isStrength(s) ? 0 : s.status === 'done' ? (sesMin(s) ?? (isNum(s.planned_min) ? s.planned_min : 0)) : 0;
+  const timeDone = s => s.status === 'done' ? (sesMin(s) ?? (isNum(s.planned_min) ? s.planned_min : 0)) : 0;
+  const doneMin = s => isStrength(s) || isExtra(s) ? 0 : timeDone(s);
+  const extraMin = s => isExtra(s) ? timeDone(s) : 0;
   const isDone = s => s.status === 'done' && !!s.actual;
   const indoorRun = s => /treadmill/i.test(s.title || '') || (s.status === 'done' && /\bon (?:a|the) (?:\w+ )?treadmill\b|treadmill pace/i.test(s.description || '')), trail = s => /trail|mountain|\bmtb\b/i.test(s.title || '');
 
@@ -315,9 +328,9 @@ const Coach = (() => {
   const WEEK = { hold: 80, step: 90, offDays: 3, keyMissed: 2 };
   function weekTotals(D, n) {
     const w = arr(D.weeks).find(x => x.week === n) || null, ss = weekSes(D, n);
-    const done = ss.reduce((a, s) => a + doneMin(s), 0), planned = ss.reduce((a, s) => a + planMin(s), 0);
+    const done = ss.reduce((a, s) => a + doneMin(s), 0), planned = ss.reduce((a, s) => a + planMin(s), 0), extra = ss.reduce((a, s) => a + extraMin(s), 0);
     const target = isNum(w?.target_hours) ? w.target_hours * 60 : null, ref = target || planned || 0;
-    return { w, ss, done, planned, target, ref, pct: ref ? Math.round(done / ref * 100) : null };
+    return { w, ss, done, planned, extra, target, ref, pct: ref ? Math.round(done / ref * 100) : null };
   }
   // The week close-out the coach does on Saturday: hold the volume, follow the plan, or step up, and why.
   function weekCheck(D, n, t) {
@@ -404,7 +417,7 @@ const Coach = (() => {
   // Before, during and after, by length and effort. During: Jeukendrup 2014 (PMC4008807). After: ISSN position stand 2017 (PMC5596471).
   // Before: the coach's own rule, fasted sessions are easy only.
   function fuel(s) {
-    const m = isNum(s.planned_min) ? s.planned_min : sesMin(s); if (!isNum(m) || isStrength(s) || s.sport === 'mobility') return null;
+    const m = isNum(s.planned_min) ? s.planned_min : sesMin(s); if (!isNum(m) || isStrength(s) || s.sport === 'mobility' || s.sport === 'climb') return null;
     const k = kindOf(s), hard = k === 'quality' || k === 'test';
     const before = hard ? 'Eat carbs 2 to 3 hours before. Not a session to do fasted.' : m >= 90 ? 'A meal with carbs 2 to 3 hours before.' : m >= 60 ? 'A light snack with carbs helps. Fasted is fine only if you keep it easy.' : 'Nothing special. Fasted is fine at easy effort.';
     const during = m > 150 ? '60 to 90 g of carbs an hour, from mixed sources (glucose and fructose). Start in the first half hour.' : hard && m >= 60 ? '30 to 60 g of carbs an hour, and water.' : m >= 75 ? '30 to 60 g of carbs an hour. At easy effort the low end is enough.' : hard && m >= 45 ? 'Water. A gel halfway is optional.' : 'Water is enough.';
@@ -416,7 +429,7 @@ const Coach = (() => {
   // What a day is about, most fitting first: the coach's own pick, a test, a yellow or red morning, the sessions, a recovery week, rest.
   function readTopics(D, t) {
     const x = arr(D.daily).find(x => x.date === t), ss = arr(D.sessions).filter(s => s.date === t && s.status !== 'skipped'), L = [];
-    const order = { test: 0, quality: 1, long: 2, swim: 3, easy: 4, strength: 5 }, by = [...ss].sort((a, b) => order[kindOf(a)] - order[kindOf(b)]);
+    const order = { test: 0, quality: 1, long: 2, swim: 3, easy: 4, strength: 5, extra: 6 }, by = [...ss].sort((a, b) => order[kindOf(a)] - order[kindOf(b)]);
     for (const s of by) if (kindOf(s) === 'test') L.push({ tag: `${s.sport}:test`, s });
     if (['yellow', 'red'].includes(x?.readiness_flag)) L.push({ tag: 'flag', flag: x.readiness_flag });
     for (const s of by) if (kindOf(s) !== 'test') L.push({ tag: isStrength(s) ? 'strength' : `${s.sport}:${kindOf(s)}`, s });
@@ -543,6 +556,7 @@ const Coach = (() => {
     const ss = arr(D.sessions);
     for (const s of ss) {
       if (s.status === 'planned' && s.date < t) add(s, 'the day has passed but it is still marked planned');
+      if (isExtra(s)) continue; // an extra needs no steps and no review
       if (s.status === 'planned' && s.date >= t && s.date <= shift(t, 7)) {
         const st = arr(s.workout?.steps).filter(Boolean);
         if (!st.length) add(s, 'no workout steps yet');
@@ -615,7 +629,7 @@ const Coach = (() => {
 
   return {
     isNum, arr, pd, ymd, addD, shift, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
-    QUAL, isQ, isTest, isLong, isKey, isStrength, kindOf, sesId, sesMin, doneMin, planMin, enduranceTarget, isDone,
+    QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
     WEEK, weekTotals, weekCheck, effortSplit, similar, longestBefore, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,

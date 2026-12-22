@@ -1,13 +1,13 @@
 {
 // ---------- helpers ----------
 // Pure helpers and the coach's rules live in coach.js, where they are tested (tests/run.sh).
-const { isNum, arr, pd, ymd, addD, avg, median, cap1, r1, hm, mss, plural, isQ, kindOf, isKey, isStrength, sesId, doneMin, planMin, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf, secOf } = Coach;
+const { isNum, arr, pd, ymd, addD, avg, median, cap1, r1, hm, mss, plural, isQ, kindOf, isKey, isStrength, isExtra, sesId, doneMin, extraMin, planMin, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf, secOf } = Coach;
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const SPORTS = ['swim', 'bike', 'run', 'rings', 'mobility']; // old 'strength' sessions are shown as rings (one "Strength" sport)
+const SPORTS = ['swim', 'bike', 'run', 'rings', 'hike', 'climb', 'mobility']; // old 'strength' sessions are shown as rings (one "Strength" sport)
 const STATUS = ['planned', 'done', 'skipped', 'moved'];
 const FLAGS = ['green', 'yellow', 'red'];
-const SPORT_WORD = { swim: 'Swim', bike: 'Bike', run: 'Run', strength: 'Strength', rings: 'Strength', mobility: 'Mobility' };
+const SPORT_WORD = { swim: 'Swim', bike: 'Bike', run: 'Run', strength: 'Strength', rings: 'Strength', hike: 'Hiking', climb: 'Climbing', mobility: 'Mobility' };
 const SPORT_NAME = SPORT_WORD; // the word alone: charts, legends and sentences. Where it is drawn, spIc() puts the sport's icon in front.
 // Drawn line icons for the sports (24×24, stroked in the sport's colour), so every phone shows the same marks.
 const DUMBBELL = '<path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/>';
@@ -16,13 +16,16 @@ const SP_PATH = {
   bike: '<circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5h6L16 9l2.5 7.5M5.5 16.5 9.4 9H16M11.5 16.5 9 7.5M7.6 7.5h2.8M16 9l-.8-2.5h2.3"/>',
   run: '<circle cx="15.5" cy="4.5" r="2"/><path d="m13.6 8.4-2.6 5.1 3.4 2.6-1.1 4.6M11 13.5 8.6 17l-4.1.4M13.6 8.4 9.6 9 7.8 12M13.6 8.4l2.8 3.4 3.4-.4"/>',
   strength: DUMBBELL, rings: DUMBBELL,
+  hike: '<path d="M2.5 19.5 9 7.5l4 7.2M10.8 19.5l5-8 5.7 8z"/><path d="M2.5 19.5h8.3M7.2 10.9l1.9 1.5 1.7-1.6"/><circle cx="17.5" cy="5.5" r="1.8"/>',
+  climb: '<path d="M20.5 2.5v19M20.5 7l-3 1.2M20.5 14.5l-3.4 1.2"/><circle cx="10.5" cy="6" r="2"/><path d="m10.2 10 .3 5M10.2 10l3.6.6 3.4-2.6M10.2 10 6.6 8.4 5.8 4.6M10.5 15l3.8-1 2.6 2M10.5 15l-2.8 2.4.6 4"/>',
   mobility: '<circle cx="12" cy="4.6" r="2"/><path d="M12 8.6v4.6M12 9.8c-1.6 1.2-3.2 2.3-4.8 3.6M12 9.8c1.6 1.2 3.2 2.3 4.8 3.6M4.5 18.6c1.8-.9 3.6-1.9 5.2-3l2.3-1.6 2.3 1.6c1.6 1.1 3.4 2.1 5.2 3M7.5 18.6h9"/>'
 };
 // A sport's icon in its colour. say: the icon stands alone, so screen readers hear the sport's name.
 const spIc = (sp, say) => SP_PATH[sp] ? `<svg class="si" viewBox="0 0 24 24" style="--sc:${sc(sp === 'strength' ? 'rings' : sp)}"${say ? ` role="img" aria-label="${esc(SPORT_WORD[sp])}"` : ' aria-hidden="true"'}>${SP_PATH[sp]}</svg>` : '';
 // A sport's icon, or a plain dot in its colour when it has none.
 const spMark = sp => spIc(sp, 1) || `<span class="dot" style="background:${sc(sp)}"></span>`;
-const TSPORTS = SPORTS.filter(s => s !== 'rings'); // the sports that count in hours
+const TSPORTS = SPORTS.filter(s => s !== 'rings' && !Coach.EXTRA.includes(s)); // the sports that count in hours
+const timeMin = s => doneMin(s) + extraMin(s); // time done of one sport, extras too. For sums over sports use doneMin
 const sc = s => SPORTS.includes(s) ? `var(--${s})` : 'var(--mute)';
 const today = () => ymd(new Date());
 const fd = (s, o = { weekday: 'short', day: 'numeric', month: 'short' }) => { const d = pd(s); return d ? d.toLocaleDateString('en-GB', o) : '—'; };
@@ -34,7 +37,7 @@ const hms = sec => { const t = Math.round(sec); return `${Math.floor(t / 3600)}:
 const hh = h => isNum(h) ? hm(h * 60) : null;
 const hrs = m => hm(m);
 // slot_minutes keys are slot names (long_run, swim1, midweek_ride, strength_each…): map them to a sport.
-const slotSport = k => /swim/i.test(k) ? 'swim' : /ride|bike/i.test(k) ? 'bike' : /run/i.test(k) ? 'run' : /strength|ring/i.test(k) ? 'rings' : /mobil/i.test(k) ? 'mobility' : null;
+const slotSport = k => /swim/i.test(k) ? 'swim' : /ride|bike/i.test(k) ? 'bike' : /run/i.test(k) ? 'run' : /strength|ring/i.test(k) ? 'rings' : /mobil/i.test(k) ? 'mobility' : /hik/i.test(k) ? 'hike' : /climb/i.test(k) ? 'climb' : null;
 const slotName = k => String(k).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 
 // ---------- models (tune here) ----------
@@ -46,7 +49,7 @@ const FORM = {
   rampWarn: 7,          // Fitness rising more than this per week = ramping too fast
   minDays: 14,          // fewer days of training than this: no verdict yet
   raceLineDays: 112,    // show the race-day line on the main screens only in the last 16 weeks
-  loadPerMin: { run: 1.2, bike: 0.9, swim: 0.6, strength: 0.6, rings: 0.6, mobility: 0.2 }, // when my own history has too few sessions with load
+  loadPerMin: { run: 1.2, bike: 0.9, swim: 0.6, strength: 0.6, rings: 0.6, hike: 0.7, climb: 0.6, mobility: 0.2 }, // when my own history has too few sessions with load
 };
 // Race-time prediction. Optimistic and conservative ends of each factor; the headline is the middle, rounded.
 const RACE_MODEL = {
@@ -84,7 +87,7 @@ function assemble() {
   norm();
 }
 function norm() {
-  D.sessions = arr(D.sessions).filter(s => s && pd(s.date)).map(s => s.sport === 'strength' ? { ...s, sport: 'rings' } : s).sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
+  D.sessions = arr(D.sessions).filter(s => s && pd(s.date)).map(s => { const sport = Coach.sportOf(s.sport); return sport === s.sport ? s : { ...s, sport }; }).sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
   D.daily = arr(D.daily).filter(x => x && pd(x.date)).sort((a, b) => a.date.localeCompare(b.date));
   D.weeks = arr(D.weeks).filter(w => w && isNum(w.week)).map(w => ({ ...w, target_hours: Coach.enduranceTarget(w) })).sort((a, b) => a.week - b.week);
   D.phases = arr(D.phases).filter(Boolean);
@@ -492,7 +495,7 @@ const titleOf = s => (s.title || '').replace(/\s*\(quality\)/i, '').trim() || SP
 // A session's title with its sport's icon in front (HTML, already escaped).
 const icoTitle = s => `${spIc(s.sport, 1)}${esc(titleOf(s))}`;
 const star = s => isKey(s) ? '<i class="ks" role="img" aria-label="Key session">★</i>' : '';
-const sword = s => ({ run: 'run', bike: 'ride', swim: 'swim', rings: 'strength session' }[s.sport] || 'session');
+const sword = s => ({ run: 'run', bike: 'ride', swim: 'swim', rings: 'strength session', hike: 'hike', climb: 'climbing session', mobility: 'mobility session' }[s.sport] || 'session');
 const statusPill = s => s.status === 'planned' || !s.status ? '' : `<span class="pill s-${STATUS.includes(s.status) ? s.status : 'planned'}">${esc(cap1(s.status))}</span>`;
 const keyPill = s => isKey(s) ? '<span class="pill q">★ Key session</span>' : isQ(s) ? '<span class="pill q">Quality</span>' : '';
 
@@ -609,7 +612,8 @@ function weekGlance() {
 }
 // "5:02 of 8:30 target · 59%" with its bar: one way to show a week's progress, used on every screen.
 const doneLine = T => `<div class="v">${esc(hrs(T.done))}${T.pct != null ? `<small>of ${esc(hrs(T.ref))} ${T.target ? 'target' : 'planned'} · ${T.pct}%</small>` : ''}</div>
-    ${T.ref ? `<div class="meter" style="margin:10px 0 4px"><i style="width:${Math.min(100, T.done / T.ref * 100)}%;background:var(--done)"></i></div>` : ''}`;
+    ${T.ref ? `<div class="meter" style="margin:10px 0 4px"><i style="width:${Math.min(100, T.done / T.ref * 100)}%;background:var(--done)"></i></div>` : ''}${T.extra ? `<p class="nxl" style="margin:8px 0 4px">+ ${esc(hrs(T.extra))} extra (${esc(extraWords(T.ss))})</p>` : ''}`;
+const extraWords = ss => Coach.EXTRA.filter(k => ss.some(s => s.sport === k && extraMin(s))).map(k => SPORT_WORD[k].toLowerCase()).join(', ');
 // Small rows at the bottom of Today: the next test and how fresh you are.
 function todayRows() {
   const rows = [safe('test', nextTestRow), safe('form', formRow)].filter(Boolean);
@@ -691,19 +695,31 @@ function dayWord(d) {
 
 // The week in numbers, worked out here so the coach doesn't have to write it.
 function weekStats(T, a, b) {
-  const t = today(), due = T.ss.filter(s => s.date < t || (s.date === t && s.status !== 'planned')), done = due.filter(s => s.status === 'done');
+  const t = today(), main = T.ss.filter(s => !isExtra(s)), due = main.filter(s => s.date < t || (s.date === t && s.status !== 'planned')), done = due.filter(s => s.status === 'done');
   const score = avg(done.map(s => s.review?.score)), sl = avg(D.daily.filter(x => x.date >= a && x.date <= b && x.date <= t).map(x => x.sleep_hours));
-  return `<div class="mx3"><div><small>Sessions</small><b>${done.length}/${T.ss.length}</b><span>done</span></div><div><small>Avg score</small><b>${score != null ? r1(score) : '—'}</b><span>out of 10</span></div><div><small>Avg sleep</small><b>${sl != null ? hh(sl) : '—'}</b><span>a night</span></div></div>`;
+  return `<div class="mx3"><div><small>Sessions</small><b>${done.length}/${main.length}</b><span>done</span></div><div><small>Avg score</small><b>${score != null ? r1(score) : '—'}</b><span>out of 10</span></div><div><small>Avg sleep</small><b>${sl != null ? hh(sl) : '—'}</b><span>a night</span></div></div>`;
 }
 // Each sport against its own plan.
-function sportBars(ss, lk, ahead) {
+function sportBars(all, lk, ahead) {
+  const ss = all.filter(s => !isExtra(s)), ex = extraRows(all.filter(isExtra), lk); if (!ss.length && ex) return ex;
   const per = {}; for (const s of ss) { const k = s.sport || 'other'; per[k] ??= { p: 0, d: 0, n: 0, dn: 0 }; per[k].p += planMin(s); per[k].d += doneMin(s); per[k].n++; per[k].dn += s.status === 'done' ? 1 : 0; }
   const top = Math.max(1, ...Object.values(per).map(x => x.p));
   const cnt = k => { const { n, dn } = per[k]; return `<div class="srow lk"${lk ? ddA('sp:' + k) : ''}><span class="chip" style="--c0:${sc(k)}">${spIc(k)}${esc(SPORT_NAME[k])}</span>
       <span class="n">${ahead ? `<b>${plural(n, 'session')}</b>` : `<b>${dn}</b> of ${n} done${dn >= n ? ' <span class="ok">✓</span>' : ''}`}</span></div>`; };
-  return Object.keys(per).sort((x, y) => SPORTS.indexOf(x) - SPORTS.indexOf(y)).map(k => k === 'rings' ? cnt(k) : `<div class="srow lk"${lk ? ddA('sp:' + k) : ''}><span class="chip" style="--c0:${sc(k)}">${spIc(k) || '<span class="dot"></span>'}${esc(SPORT_NAME[k] || k)}</span>
+  return (Object.keys(per).sort((x, y) => SPORTS.indexOf(x) - SPORTS.indexOf(y)).map(k => k === 'rings' ? cnt(k) : `<div class="srow lk"${lk ? ddA('sp:' + k) : ''}><span class="chip" style="--c0:${sc(k)}">${spIc(k) || '<span class="dot"></span>'}${esc(SPORT_NAME[k] || k)}</span>
       <span class="n">${ahead ? `<b>${hm(per[k].p)}</b>` : `<b>${hm(per[k].d)}</b> / ${hm(per[k].p)}${per[k].p && per[k].d >= per[k].p ? ' <span class="ok">✓</span>' : ''}`}</span>
-      ${ahead ? `<div class="track"><i style="width:${per[k].p / top * 100}%;background:${sc(k)}"></i></div></div>` : `<div class="track"><i class="pl" style="width:100%;background:${sc(k)}"></i><i style="width:${per[k].p ? Math.min(100, per[k].d / per[k].p * 100) : per[k].d ? 100 : 0}%;background:${sc(k)}"></i></div></div>`}`).join('') || '<div class="nd">No sessions this week</div>';
+      ${ahead ? `<div class="track"><i style="width:${per[k].p / top * 100}%;background:${sc(k)}"></i></div></div>` : `<div class="track"><i class="pl" style="width:100%;background:${sc(k)}"></i><i style="width:${per[k].p ? Math.min(100, per[k].d / per[k].p * 100) : per[k].d ? 100 : 0}%;background:${sc(k)}"></i></div></div>`}`).join('') || '<div class="nd">No sessions this week</div>') + ex;
+}
+// Extras: time done, load and calories. No target and no bar, because nothing is asked of them.
+function extraRows(ss, lk) {
+  if (!ss.length) return '';
+  const R = formModel().R;
+  return `<p class="sub" style="margin:12px 0 2px">Extra · not in the weekly hours</p>` + Coach.EXTRA.filter(k => ss.some(s => s.sport === k)).map(k => {
+    const L = ss.filter(s => s.sport === k), dn = L.filter(s => s.status === 'done'), pl = L.filter(s => (s.status || 'planned') === 'planned').length;
+    const lds = dn.map(s => sesLoad(s, R)).filter(Boolean), ld = lds.reduce((a, x) => a + x.v, 0), cal = dn.reduce((a, s) => a + (smVal(s, 'calories') || 0), 0);
+    const sub = [ld ? `load ${lds.some(x => x.est) ? '~' : ''}${Math.round(ld)}` : '', cal ? `${kc(cal)} kcal` : '', dn.length && pl ? `${pl} planned` : ''].filter(Boolean).join(' · ');
+    return `<div class="srow lk"${lk ? ddA('sp:' + k) : ''}><span class="chip" style="--c0:${sc(k)}">${spIc(k)}${esc(SPORT_NAME[k])}</span>
+      <span class="n">${dn.length ? `<b>${hm(dn.reduce((a, s) => a + extraMin(s), 0))}</b> done` : pl ? `${pl} planned` : 'Skipped'}</span>${sub ? `<span class="sub" style="grid-column:1/-1">${sub}</span>` : ''}</div>`; }).join('');
 }
 // The weekly close-out the coach does, worked out live: is this week strong enough to add volume after it?
 function weekCheckCard(n) {
@@ -768,7 +784,7 @@ function weekRow(w, cur, mxH) {
   let x = '';
   if (open) {
     const [a, b] = weekRange(w.week), ss = a ? sesIn(a, b) : [];
-    const sm = w.slot_minutes || {};
+    const sm = Object.fromEntries(Object.entries(w.slot_minutes || {}).filter(([k]) => !Coach.EXTRA.includes(slotSport(k)))); // extras have no target
     x = `<div class="wkx">${Object.keys(sm).length ? `<div class="lg" style="margin-bottom:10px">${Object.keys(sm).map(k => `<span><i style="background:${sc(SPORTS.includes(k) ? k : slotSport(k))}"></i>${esc(slotSport(k) === 'rings' ? 'Strength' : SPORT_NAME[k] || slotName(k))}${slotSport(k) === 'rings' ? '' : ' ' + (hm(sm[k]) ?? '—')}</span>`).join('')}</div>` : ''}
       ${ss.length ? ss.map(s => `<div class="mini lk"${ddA('s:' + sesId(s))}><span class="dot" style="background:${sc(s.sport)}"></span><span class="mm">${esc(fd(s.date, { weekday: 'short' }))}</span><span class="tt">${esc(titleOf(s))} ${star(s)}</span>${rowEnd(s)}</div>`).join('') : '<span class="nd">Sessions not planned yet. The coach plans them closer to the week.</span>'}
       <p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-goweek="${w.week}">Open in week view</button><button class="btn ghost"${ddA('wk:' + w.week)}>Week details ›</button></p></div>`;
@@ -904,9 +920,9 @@ function loadRates() {
 const STR_MIN = 30; // only for the load of a strength session that has no time
 // One session's load: Garmin's if present, else time × my load-per-minute × effort (RPE, else HR vs my usual HR).
 function sesLoad(s, R) {
-  const a = s.actual || (isStrength(s) ? {} : null); if (!a) return null;
+  const a = s.actual || (isStrength(s) || isExtra(s) ? {} : null); if (!a) return null;
   if (isNum(a.load)) return { v: a.load, est: false };
-  const min = isNum(a.min) && a.min > 0 ? a.min : isStrength(s) ? STR_MIN : null; if (!min) return null;
+  const min = isNum(a.min) && a.min > 0 ? a.min : isStrength(s) ? STR_MIN : extraMin(s) || null; if (!min) return null;
   const r = R.lpm[s.sport]?.v ?? .8, rpe = isNum(a.rpe) ? a.rpe : isNum(s.rpe) ? s.rpe : null, mh = R.medHr[s.sport];
   const f = isNum(rpe) ? Math.max(.3, Math.min(2, rpe / 5)) : isNum(a.avg_hr) && mh ? Math.max(.6, Math.min(1.6, (a.avg_hr / mh) ** 2)) : 1;
   return { v: min * r * f, est: true };
@@ -1269,7 +1285,7 @@ function raceCard() {
 function adherenceCard(from, t) {
   const p0 = D.plan?.start_date || D.weeks[0]?.start; if (!p0) return '';
   const lo = from > p0 ? from : p0, ss = D.sessions.filter(s => s.date >= lo && s.date <= t && s.status !== 'planned');
-  const planned = ss.filter(s => isNum(s.planned_min) || isStrength(s));
+  const planned = ss.filter(s => !isExtra(s) && (isNum(s.planned_min) || isStrength(s)));
   const c = st => planned.filter(s => s.status === st).length;
   const q = planned.filter(isQ), qd = q.filter(s => s.status === 'done').length;
   const skip = {}; planned.filter(s => s.status === 'skipped').forEach(s => skip[s.sport] = (skip[s.sport] || 0) + 1);
@@ -1481,7 +1497,7 @@ function validate(d) {
   arr(d.sessions).forEach((s, i) => {
     if (!s || typeof s !== 'object') return E.push(`sessions[${i}]: not an object.`);
     if (!isDate(s.date)) E.push(`sessions[${i}].date: YYYY-MM-DD required.`);
-    if (s.sport != null && !SPORTS.includes(s.sport)) E.push(`sessions[${i}].sport: "${s.sport}" is not one of ${SPORTS.join('|')}.`);
+    if (s.sport != null && !SPORTS.includes(Coach.sportOf(s.sport))) E.push(`sessions[${i}].sport: "${s.sport}" is not one of ${SPORTS.join('|')}.`);
     if (s.status != null && !STATUS.includes(s.status)) E.push(`sessions[${i}].status: "${s.status}" is not one of ${STATUS.join('|')}.`);
     if (s.planned_min != null && !isNum(s.planned_min)) E.push(`sessions[${i}].planned_min: number or null.`);
     if (s.actual != null && typeof s.actual !== 'object') E.push(`sessions[${i}].actual: object or null.`);
@@ -1555,7 +1571,7 @@ function volWeeks(from, t) {
   return wks;
 }
 const wkLabel = w => w.pre ? fd(w.start, { day: 'numeric', month: 'short' }) : 'W' + w.week;
-const wkMin = (w, sp) => sesIn(w.start, w.end).filter(s => !sp || s.sport === sp).reduce((a, s) => a + doneMin(s), 0);
+const wkMin = (w, sp) => sesIn(w.start, w.end).filter(s => !sp || s.sport === sp).reduce((a, s) => a + (sp ? timeMin(s) : doneMin(s)), 0); // no sport: the week's hours, without extras
 const wkOpt = wks => ({ titles: wks.map(w => w.pre ? 'Week of ' + fd(w.start, { day: 'numeric', month: 'short', year: 'numeric' }) : `Week ${w.week} · ${fd(w.start, { day: 'numeric', month: 'short' })}`), dd: wks.map(w => w.pre ? null : 'wk:' + w.week) });
 const weekOf = date => Coach.weekOf(D, date);
 
@@ -1684,7 +1700,7 @@ function ddSes(id) {
   const s = findSes(id); if (!s) return '<div class="empty">This session is no longer in the data.</div>';
   const a = s.actual || {}, sp = s.sport, done = s.status === 'done', plan = (s.status || 'planned') === 'planned', wn = Coach.weekOfSes(D, s), dy = D.daily.find(d => d.date === s.date);
   const keys = ['min', 'km', 'pace', 'avg_hr', ...(sp === 'swim' ? SWIM_KEYS : ['avg_power']), 'load', 'calories'].filter(k => isNum(smVal(s, k)));
-  const pl = done && isNum(s.planned_min) && isNum(a.min) ? Math.round(a.min / s.planned_min * 100) : null, like = Coach.similar(D, s, 6);
+  const pl = done && !isExtra(s) && isNum(s.planned_min) && isNum(a.min) ? Math.round(a.min / s.planned_min * 100) : null, like = Coach.similar(D, s, 6);
   const L = plan ? Coach.longestBefore(D, s) : null, long = L && ['long', 'easy'].includes(kindOf(s)) && s.planned_min > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '';
   const head = ddH(icoTitle(s), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${timeTxt(s) ? ' · ' + timeTxt(s) : ''}`)
     + `<p class="prow"><span class="pill lk eq"${ddA('sp:' + sp)}>All ${esc((SPORT_WORD[sp] || sp || 'session').toLowerCase())} ›</span>${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}${keyPill(s)}${statusPill(s)}</p>`;
@@ -1736,8 +1752,8 @@ function ddSport(sp) {
   const farthest = done.filter(s => isNum(s.actual?.km)).sort((a, b) => b.actual.km - a.actual.km)[0];
   const skipped = all.filter(s => s.status === 'skipped').length;
   return ddH(esc(SPORT_NAME[sp] || sp), `${done.length} sessions done since ${esc(fd(done[0]?.date || all[0].date, { day: 'numeric', month: 'short', year: 'numeric' }))}`, sc(sp))
-    + sts([...(str ? [st('Last 12 weeks', plural(d12.length, 'session')), st('Per week · 12w', r1(d12.length / 12)), st('All time', plural(done.length, 'session'))] : [st('Last 12 weeks', hm(d12.reduce((a, s) => a + doneMin(s), 0)), null, `${d12.length} sessions`), st('Per week · 12w', hm(d12.reduce((a, s) => a + doneMin(s), 0) / 12)),
-      st('Distance · 12w', sum(d12, 'km') ? `${r1(sum(d12, 'km'))} km` : null), st('All time', hm(done.reduce((a, s) => a + doneMin(s), 0)), null, sum(done, 'km') ? `${Math.round(sum(done, 'km')).toLocaleString('en-US')} km` : '')]),
+    + sts([...(str ? [st('Last 12 weeks', plural(d12.length, 'session')), st('Per week · 12w', r1(d12.length / 12)), st('All time', plural(done.length, 'session'))] : [st('Last 12 weeks', hm(d12.reduce((a, s) => a + timeMin(s), 0)), null, `${d12.length} sessions`), st('Per week · 12w', hm(d12.reduce((a, s) => a + timeMin(s), 0) / 12)),
+      st('Distance · 12w', sum(d12, 'km') ? `${r1(sum(d12, 'km'))} km` : null), st('All time', hm(done.reduce((a, s) => a + timeMin(s), 0)), null, sum(done, 'km') ? `${Math.round(sum(done, 'km')).toLocaleString('en-US')} km` : '')]),
       ...(longest ? [st('Longest', hm(longest.actual.min), 's:' + sesId(longest), esc(fd(longest.date, { day: 'numeric', month: 'short', year: '2-digit' })))] : []),
       ...(farthest ? [st('Farthest', `${r1(farthest.actual.km)} km`, 's:' + sesId(farthest), esc(fd(farthest.date, { day: 'numeric', month: 'short', year: '2-digit' })))] : []),
       ...(skipped ? [st('Skipped', `${skipped}`)] : [])])
@@ -1751,7 +1767,7 @@ function ddSport(sp) {
 function ddWeek(nS) {
   const n = +nS, [a, b] = weekRange(n), T = Coach.weekTotals(D, n), w = T.w, ph = phaseById(w?.phase);
   if (!a) return '<div class="empty">This week is not in the plan.</div>';
-  const ss = T.ss, t = today(), cnt = q => ss.filter(s => (s.status || 'planned') === q).length, key = ss.filter(isKey);
+  const ss = T.ss, t = today(), main = ss.filter(s => !isExtra(s)), cnt = q => main.filter(s => (s.status || 'planned') === q).length, key = ss.filter(isKey);
   const [pa] = weekRange(n - 1), prevD = pa ? Coach.weekTotals(D, n - 1).done : null;
   const dd = D.daily.filter(x => x.date >= a && x.date <= b), da = k => avg(dd.map(x => x[k])), rec = ['sleep_hours', 'sleep_score', 'hrv_overnight_ms', 'rhr_bpm', 'readiness_score'].filter(k => isNum(da(k)));
   const past = D.weeks.filter(x => x.start <= t), lab = past.map(x => 'W' + x.week);
@@ -1759,9 +1775,9 @@ function ddWeek(nS) {
   const maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : n;
   return ddH(`Week ${n}`, `${esc(fd(a, { day: 'numeric', month: 'short' }))} – ${esc(fd(b, { day: 'numeric', month: 'short', year: 'numeric' }))}${ph ? ' · ' + esc(ph.name) : ''}${w?.recovery_week ? ' · Recovery week' : ''}`)
     + `<div class="ddnav">${n > 1 ? `<button class="btn ghost" data-ddgo="wk:${n - 1}">‹ Week ${n - 1}</button>` : ''}${n < maxW ? `<button class="btn ghost" data-ddgo="wk:${n + 1}">Week ${n + 1} ›</button>` : ''}${ph ? `<button class="btn ghost"${ddA('ph:' + ph.id)}>${esc(ph.name)} ›</button>` : ''}</div>`
-    + sts([...(a <= t ? [st('Done', hm(T.done) || '0:00', null, T.pct != null ? `${T.pct}% of ${T.target ? 'target' : 'planned'}` : '')] : []), ...(T.target ? [st('Target', hm(T.target))] : []), ...(T.planned ? [st('Planned', hm(T.planned))] : []),
+    + sts([...(a <= t ? [st('Done', hm(T.done) || '0:00', null, T.pct != null ? `${T.pct}% of ${T.target ? 'target' : 'planned'}` : '')] : []), ...(T.target ? [st('Target', hm(T.target))] : []), ...(T.planned ? [st('Planned', hm(T.planned))] : []), ...(T.extra ? [st('Extra', hm(T.extra), null, esc(extraWords(ss)))] : []),
       ...(a <= t && prevD != null ? [st('vs previous week', dlt(T.done, prevD, hm, true).replace(/<[^>]+>/g, '') || 'same')] : []),
-      ...(ss.length && a > t ? [st('Sessions', `${ss.length}`)] : ss.length ? [st('Sessions', `${cnt('done')} of ${ss.length}`, null, [cnt('planned') ? `${cnt('planned')} planned` : '', cnt('skipped') ? `${cnt('skipped')} skipped` : ''].filter(Boolean).join(' · ') || 'all done')] : []), ...(key.length ? [st('Key sessions', a > t ? `${key.length}` : `${key.filter(Coach.isDone).length} of ${key.length}`)] : [])])
+      ...(main.length && a > t ? [st('Sessions', `${main.length}`)] : main.length ? [st('Sessions', `${cnt('done')} of ${main.length}`, null, [cnt('planned') ? `${cnt('planned')} planned` : '', cnt('skipped') ? `${cnt('skipped')} skipped` : ''].filter(Boolean).join(' · ') || 'all done')] : []), ...(key.length ? [st('Key sessions', a > t ? `${key.length}` : `${key.filter(Coach.isDone).length} of ${key.length}`)] : [])])
     + h3('Sessions') + (ss.length ? ss.map(s => sesRow(s, null, { weekday: 'short', day: 'numeric' })).join('') : '<div class="nd">No sessions planned yet.</div>')
     + (ss.length ? h3('By sport · tap for history') + sportBars(ss, true, a > t) : '')
     + (rec.length ? h3('Recovery this week') + sts(rec.map(k => st(MET[k].l + ' avg', mFmt(k, da(k)), 'm:' + k))) : '')
@@ -1773,7 +1789,7 @@ function ddVol() {
   const wks = volWeeks(first, t), tot = wks.map(w => wkMin(w));
   const lastN = n => avg(tot.slice(-n)), peak = tot.length ? Math.max(...tot) : null, pi = tot.indexOf(peak);
   const recent = wks.slice(-52);
-  return ddH('Weekly volume', `Every week since ${esc(fd(first, { day: 'numeric', month: 'short', year: 'numeric' }))}. Strength is not in the hours`)
+  return ddH('Weekly volume', `Every week since ${esc(fd(first, { day: 'numeric', month: 'short', year: 'numeric' }))}. Strength, hiking, climbing and mobility are not in the hours`)
     + sts([st('This week', hm(tot[tot.length - 1])), st('Avg · 4 weeks', hm(lastN(4))), st('Avg · 12 weeks', hm(lastN(12))), st('Peak week', hm(peak), wks[pi] && !wks[pi].pre ? 'wk:' + wks[pi].week : null, wks[pi] ? esc(wkLabel(wks[pi])) : ''), st('Weeks trained', `${tot.filter(v => v > 0).length}`, null, `of ${tot.length}`)])
     + h3('Last 52 weeks') + ddc((W, H) => stackSvg(W, H, recent.map(wkLabel), TSPORTS.map(sp => ({ color: sc(sp), l: SPORT_NAME[sp], vals: recent.map(w => wkMin(w, sp) / 60) })), recent.map(w => isNum(w.target_hours) ? w.target_hours : null), wkOpt(recent)), 200)
     + `<div class="lg">${TSPORTS.map(s => `<span class="lk"${ddA('sp:' + s)}>${lgi(sc(s), SPORT_NAME[s] + ' ›').replace(/^<span>|<\/span>$/g, '')}</span>`).join('')}</div>`
@@ -2162,11 +2178,11 @@ function histMonth() {
   const t = today(), first = D.sessions[0]?.date || t, m = HS.m || t.slice(0, 7), a = pd(m + '-01'), days = new Date(a.getFullYear(), a.getMonth() + 1, 0).getDate();
   const last = (D.sessions[D.sessions.length - 1]?.date || t) > t ? D.sessions[D.sessions.length - 1].date : t;
   const by = {}; D.sessions.forEach(s => { if (s.date.slice(0, 7) === m) (by[s.date] ??= []).push(s); });
-  const done = Object.values(by).flat().filter(s => s.status === 'done'), per = {}; done.forEach(s => { per[s.sport] = (per[s.sport] || 0) + doneMin(s); });
+  const done = Object.values(by).flat().filter(s => s.status === 'done'), per = {}; done.forEach(s => { per[s.sport] = (per[s.sport] || 0) + timeMin(s); }); const xm = done.reduce((x, s) => x + extraMin(s), 0);
   const step = k => ymd(new Date(a.getFullYear(), a.getMonth() + k, 1)).slice(0, 7);
   const cells = Array(a.getDay()).fill('<span></span>').concat(Array.from({ length: days }, (_, i) => { const d = `${m}-${String(i + 1).padStart(2, '0')}`, L = by[d] || [], say = L.map(s => `${titleOf(s)} ${s.status}`).join(', ') || 'no sessions';
     return `<span class="${d === t ? 'now' : ''}${L.length ? ' has' : ''}"${L.length || d <= t ? ddA('day:' + d) : ''} aria-label="${esc(`${fd(d)}: ${say}`)}"><b>${i + 1}</b><em>${L.slice(0, 4).map(s => `<i class="${s.status === 'done' ? 'dn1' : s.status === 'skipped' ? 'sk1' : 'pl1'}" style="--s:${sc(s.sport)}"></i>`).join('')}</em></span>`; }));
-  return `<div class="wnav"><button data-hm="${step(-1)}" aria-label="Previous month"${step(-1) < first.slice(0, 7) ? ' disabled' : ''}>‹</button><div class="mid"><b>${esc(a.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }))}</b><span class="sub">${done.length ? `${hm(done.reduce((x, s) => x + doneMin(s), 0))} in ${plural(done.length, 'session')}` : 'No sessions done'}</span></div><button data-hm="${step(1)}" aria-label="Next month"${step(1) > last.slice(0, 7) ? ' disabled' : ''}>›</button></div>
+  return `<div class="wnav"><button data-hm="${step(-1)}" aria-label="Previous month"${step(-1) < first.slice(0, 7) ? ' disabled' : ''}>‹</button><div class="mid"><b>${esc(a.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }))}</b><span class="sub">${done.length ? `${hm(done.reduce((x, s) => x + doneMin(s), 0))} in ${plural(done.filter(s => !isExtra(s)).length, 'session')}${xm ? ` · + ${hm(xm)} extra` : ''}` : 'No sessions done'}</span></div><button data-hm="${step(1)}" aria-label="Next month"${step(1) > last.slice(0, 7) ? ' disabled' : ''}>›</button></div>
   <section class="card"><div class="cal hd">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(x => `<small>${x}</small>`).join('')}</div><div class="cal">${cells.join('')}</div>
     ${Object.keys(by).length ? `<div class="lg">${SPORTS.filter(k => k in per).map(k => `<span><i class="dt" style="background:${sc(k)}"></i>${esc(SPORT_WORD[k])} ${k === 'rings' ? `${done.filter(s => s.sport === k).length}×` : hm(per[k])}</span>`).join('')}${Object.values(by).flat().some(s => s.status === 'planned') ? '<span><i class="pl1" style="--s:var(--mute)"></i>Planned</span>' : ''}${Object.values(by).flat().some(s => s.status === 'skipped') ? '<span><i class="sk1"></i>Skipped</span>' : ''}</div>` : ''}</section>`;
 }
@@ -2205,7 +2221,7 @@ document.addEventListener('input', e => { if (e.target.id !== 'hq') return; HS.q
 // A few taps build one short message to paste into the coach's chat. Nothing is sent from here and the training data is
 // not changed: the answers stay on this phone, for today only.
 const PAIN = ['Knee', 'Calf', 'Achilles', 'Foot', 'Hip', 'Hamstring', 'Lower back', 'Shoulder', 'Neck', 'Other'];
-const TELL_HINT = { run: 'For example: treadmill pace 6:00 /km', bike: 'For example: the last 10 minutes were hard', swim: 'For example: goggles leaked, stroke felt smooth', rings: 'For example: 5 supersets, 3 rounds, last one hard' };
+const TELL_HINT = { run: 'For example: treadmill pace 6:00 /km', bike: 'For example: the last 10 minutes were hard', swim: 'For example: goggles leaked, stroke felt smooth', rings: 'For example: 5 supersets, 3 rounds, last one hard', hike: 'For example: 600 m of climbing, heavy backpack', climb: 'For example: 8 routes, forearms tired', mobility: 'For example: hips still tight on the left' };
 const tellKey = k => k.startsWith('s:') ? k.slice(2) : k;
 const tellState = k => { const a = keep.get('im_tell'); return a?.day === today() && a.f?.[k] ? a.f[k] : {}; };
 const tellSave = (k, f) => { const a = keep.get('im_tell'), b = a?.day === today() ? a : { day: today(), f: {} }; b.f[k] = f; keep.set('im_tell', b); };
@@ -2532,7 +2548,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612221417';
+const APP_V = '202612221426';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

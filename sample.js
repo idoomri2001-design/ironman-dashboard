@@ -80,6 +80,11 @@ window.makeSample = function () {
     }
   }
 
+  // Extras, on their own: time, load and calories, never part of the week's hours.
+  for (const [back, st, end, sport, title, min, km, hr, load, cal] of [[3, '16:00', '17:30', 'climb', 'Bouldering', 90, null, 112, null, 520], [4, '08:00', '11:20', 'hike', 'Hike in the hills', 200, 12.4, 108, 95, 1180], [11, '08:30', '10:30', 'hike', 'Morning hike', 120, 7.8, 104, 52, 690]]) {
+    const date = ymd(add(now, -back)); if (date >= ymd(start)) sessions.push({ date, start: st, end, sport, title, description: '', planned_min: null, status: 'done', actual: { min, km, avg_hr: hr, load, calories: cal } });
+  }
+
   const daily = [];
   let hrvHist = [];
   let i = 0;
