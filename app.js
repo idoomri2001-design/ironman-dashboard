@@ -1531,13 +1531,13 @@ const MET = {
   acute_load: { l: 'Acute load', up: null, c: 'var(--bike)' },
 };
 const mFmt = (k, v) => !isNum(v) ? null : MET[k]?.f ? MET[k].f(v) : `${r1(v)}${MET[k]?.u ? ' ' + MET[k].u : ''}`;
-const SMET = { min: 'Time', km: 'Distance', pace: 'Pace', avg_hr: 'Avg HR', avg_power: 'Avg power', load: 'Load', avg_swolf: 'SWOLF', avg_strokes_per_length: 'Strokes / 50m' };
+const SMET = { min: 'Time', km: 'Distance', pace: 'Pace', avg_hr: 'Avg HR', avg_power: 'Avg power', load: 'Load', calories: 'Calories', avg_swolf: 'SWOLF', avg_strokes_per_length: 'Strokes / 50m' };
 // Swim-only metrics, shown on done swims when Garmin synced them.
 const SWIM_KEYS = ['avg_swolf', 'avg_cadence', 'avg_strokes_per_length'];
 const findSes = id => D.sessions.find(s => sesId(s) === id) || null;
 const paceLbl = sp => sp === 'bike' ? 'Speed' : 'Pace';
 const smVal = (s, k) => k === 'min' && isStrength(s) ? null : k === 'pace' ? paceOf(s) : (isNum(s.actual?.[k]) ? s.actual[k] : null);
-const smFmt = (sp, k, v) => !isNum(v) ? null : k === 'pace' ? (sp === 'bike' ? `${r1(v)} km/h` : `${mss(v)} /${sp === 'swim' ? '100m' : 'km'}`) : k === 'min' ? hm(v) : k === 'km' ? `${r1(v)} km` : k === 'avg_hr' ? `${Math.round(v)} bpm` : k === 'avg_power' ? `${Math.round(v)} W` : k === 'avg_swolf' || k === 'avg_cadence' ? String(Math.round(v)) : `${r1(v)}`;
+const smFmt = (sp, k, v) => !isNum(v) ? null : k === 'pace' ? (sp === 'bike' ? `${r1(v)} km/h` : `${mss(v)} /${sp === 'swim' ? '100m' : 'km'}`) : k === 'min' ? hm(v) : k === 'km' ? `${r1(v)} km` : k === 'avg_hr' ? `${Math.round(v)} bpm` : k === 'avg_power' ? `${Math.round(v)} W` : k === 'calories' ? `${kc(v)} kcal` : k === 'avg_swolf' || k === 'avg_cadence' ? String(Math.round(v)) : `${r1(v)}`;
 const smLbl = (sp, k) => k === 'pace' ? paceLbl(sp) : k === 'avg_cadence' ? (sp === 'swim' ? 'Stroke Rate (spm)' : 'Cadence') : SMET[k] || k;
 const higherBetter = (sp, k) => k === 'pace' ? sp === 'bike' : k === 'avg_hr' || k === 'avg_cadence' ? null : k === 'avg_swolf' || k === 'avg_strokes_per_length' ? false : true;
 const TEST_SPORT = { CSS: 'swim', FTP: 'bike', LTHR: 'run' };
@@ -1683,7 +1683,7 @@ const fuelBlock = s => { const F = Coach.fuel(s); return !F ? '' : h3('Fuel') + 
 function ddSes(id) {
   const s = findSes(id); if (!s) return '<div class="empty">This session is no longer in the data.</div>';
   const a = s.actual || {}, sp = s.sport, done = s.status === 'done', plan = (s.status || 'planned') === 'planned', wn = Coach.weekOfSes(D, s), dy = D.daily.find(d => d.date === s.date);
-  const keys = ['min', 'km', 'pace', 'avg_hr', ...(sp === 'swim' ? SWIM_KEYS : ['avg_power']), 'load'].filter(k => isNum(smVal(s, k)));
+  const keys = ['min', 'km', 'pace', 'avg_hr', ...(sp === 'swim' ? SWIM_KEYS : ['avg_power']), 'load', 'calories'].filter(k => isNum(smVal(s, k)));
   const pl = done && isNum(s.planned_min) && isNum(a.min) ? Math.round(a.min / s.planned_min * 100) : null, like = Coach.similar(D, s, 6);
   const L = plan ? Coach.longestBefore(D, s) : null, long = L && ['long', 'easy'].includes(kindOf(s)) && s.planned_min > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '';
   const head = ddH(icoTitle(s), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${timeTxt(s) ? ' · ' + timeTxt(s) : ''}`)
@@ -2532,7 +2532,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612200143';
+const APP_V = '202612221417';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
