@@ -617,8 +617,8 @@ function weekGlance() {
   <section class="card"${ddA('wk:' + n)}>${doneLine(T)}${weekStrip(n)}
     ${left.length ? `<p class="nxl" style="margin-top:10px">${plural(left.length, 'session')} left${left.some(planMin) ? `, ${hm(left.reduce((x, s) => x + planMin(s), 0))} planned` : ''}</p>` : ''}</section>`;
 }
-// "5:02 of 8:30 target · 59%" with its bar: one way to show a week's progress, used on every screen.
-const doneLine = T => `<div class="v">${esc(hrs(T.done))}${T.pct != null ? `<small>of ${esc(hrs(T.ref))} ${T.target ? 'target' : 'planned'} · ${T.pct}%</small>` : ''}</div>
+// "5:02 of 8:30 planned · 59%" with its bar: one way to show a week's progress, used on every screen.
+const doneLine = T => `<div class="v">${esc(hrs(T.done))}${T.pct != null ? `<small>of ${esc(hrs(T.ref))} ${T.planned ? 'planned' : 'target'} · ${T.pct}%</small>` : ''}</div>
     ${T.ref ? `<div class="meter" style="margin:10px 0 4px"><i style="width:${Math.min(100, T.done / T.ref * 100)}%;background:var(--done)"></i></div>` : ''}${T.extra ? `<p class="nxl" style="margin:8px 0 4px">+ ${esc(hrs(T.extra))} extra (${esc(extraWords(T.ss))})</p>` : ''}`;
 const extraWords = ss => Coach.EXTRA.filter(k => ss.some(s => s.sport === k && extraMin(s))).map(k => SPORT_WORD[k].toLowerCase()).join(', ');
 // Small rows at the bottom of Today: the next test and how fresh you are.
@@ -732,14 +732,16 @@ function extraRows(ss, lk) {
 function weekCheckCard(n) {
   const K = Coach.weekCheck(D, n, today()); if (!K || !K.rows.length) return '';
   const nx = K.next, hrsN = nx && isNum(nx.hours) ? ` (${hh(nx.hours)})` : '', calm = 'var(--yellow)', good = 'var(--green)';
-  const V = !K.over ? (K.bad.length ? ['Adding volume will wait', calm, 'One of the checks below already says so. Finish the week calmly.'] : ['On track', good, 'Every check is fine so far.'])
+  // Once the coach has closed the week, that decision is the headline. The checks stay below it.
+  const V = K.call ? [K.call.go === 'hold' ? 'Coach’s decision: hold the volume' : 'Coach’s decision: move on', K.call.go === 'hold' ? calm : good, `${nx?.recovery ? `Next week is lighter by plan${hrsN}.` : K.call.go === 'hold' ? 'Repeat this week’s hours before adding more.' : `Next week as planned${hrsN}.`}${K.call.why ? ` Reason: ${K.call.why}.` : ''}`]
+    : !K.over ? (K.bad.length ? ['Adding volume will wait', calm, 'One of the checks below already says so. Finish the week calmly.'] : ['On track', good, 'Every check is fine so far.'])
     : nx?.recovery ? [K.verdict === 'hold' ? 'Recovery week comes at the right time' : 'Good week. Recovery week is next', K.verdict === 'hold' ? calm : good, `Next week is lighter by plan${hrsN}. ${K.verdict === 'hold' ? 'After it, repeat this volume before adding more.' : 'After it the volume can grow.'}`]
       : K.verdict === 'hold' ? ['Hold the volume', calm, 'Repeat this week’s hours before adding more.'] : K.verdict === 'step' ? ['Ready for the next step', good, `Strong week. Next week can go up as planned${hrsN}.`] : ['Follow the plan', good, `Next week as planned${hrsN}.`];
   const sym = r => r.ok === true ? ['✓', 'ok', 'OK'] : r.ok === false ? ['!', 'no', 'Not met'] : ['·', 'na', 'Open'];
   return `<h2>Week check</h2><section class="card wck"><b class="wv" style="color:${V[1]}">${esc(V[0])}</b><p>${esc(V[2])}</p>
     ${K.rows.map(r => { const y = sym(r); return `<div class="chk"><i class="${y[1]}" role="img" aria-label="${y[2]}">${y[0]}</i><span>${esc(r.k)}<small>${esc(r.need)}</small></span><b>${esc(r.v)}</b></div>`; }).join('')}
     ${K.miss.length ? `<p class="sub">Missed: ${esc(K.miss.map(titleOf).join(', '))}</p>` : ''}${K.cut.length ? `<p class="sub">Cut short: ${esc(K.cut.map(titleOf).join(', '))}</p>` : ''}
-    <p class="sub">The plan’s own rules. The coach makes the final call.</p></section>`;
+    <p class="sub">${K.call ? 'The checks are the plan’s own rules. The coach made the final call.' : 'The plan’s own rules. The coach makes the final call.'}</p></section>`;
 }
 function scrWeek() {
   const cur = curWeekNo(), maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : cur, n = weekSel ?? cur;
@@ -1326,10 +1328,10 @@ function scrTrends() {
   const stP = { run: steadyPts('run', from), bike: steadyPts('bike', from) }, stX = { run: Coach.steadyTrend(D, 'run', t), bike: Coach.steadyTrend(D, 'bike', t) };
   for (const sp of ['run', 'bike']) charts.push(['cStd_' + sp, (W, H) => steadySvg(W, H, stP[sp], sp)]);
 
-  // 3. consistency: each week's hours against its target (the same number as on the Week screen); easy-session HR against the caps
+  // 3. consistency: each week's hours against its planned sessions (the same number as on the Week screen); easy-session HR against the caps
   const adh = wks.map(w => w.pre ? null : Coach.weekTotals(D, w.week).pct), cwk = curWeekNo();
   const aw = wks.map((w, i) => i).filter(i => !wks[i].pre), awo = wkOpt(aw.map(i => wks[i]));
-  charts.push(['cAdh', (W, H) => lineSvg(W, H, aw.map(i => wx[i]), [{ l: 'Done', f: pf, vals: aw.map(i => adh[i]), color: 'var(--done)', bars: true, lab: true, bc: (v, i) => wks[aw[i]].week === cwk ? 'var(--mute)' : v >= 80 ? 'var(--done)' : v >= 50 ? 'var(--yellow)' : 'var(--red)' }, { l: 'Target', f: pf, flat: 100, color: 'var(--faint)', fl: '100%' }], { zero: true, fmt: pf, ...awo })]);
+  charts.push(['cAdh', (W, H) => lineSvg(W, H, aw.map(i => wx[i]), [{ l: 'Done', f: pf, vals: aw.map(i => adh[i]), color: 'var(--done)', bars: true, lab: true, bc: (v, i) => wks[aw[i]].week === cwk ? 'var(--mute)' : v >= 80 ? 'var(--done)' : v >= 50 ? 'var(--yellow)' : 'var(--red)' }, { l: 'Planned', f: pf, flat: 100, color: 'var(--faint)', fl: '100%' }], { zero: true, fmt: pf, ...awo })]);
   const p0 = D.plan?.start_date || D.weeks[0]?.start || t;
   // Easy sessions: one dot per day with an easy session, green under the coach's cap, red over it.
   const dx = []; for (let d = pd(from); ymd(d) <= t; d = addD(d, 1)) dx.push(ymd(d));
@@ -1370,7 +1372,7 @@ function scrTrends() {
   const sleepM = sleepModel();
   const stdV = sp => { const x = stX[sp], S = STD[sp]; return x ? `${S.f(x.now)} ${S.u} <span class="d ${Math.abs(x.pct) < 1.5 || x.n < 3 ? 'eq' : x.pct > 0 ? 'up' : 'dn'}">${steadyWord(sp, x)}</span>` : ''; };
   const effSub = [stX.run ? `Run ${stdV('run')}` : '', stX.bike ? `Bike ${stdV('bike')}` : ''].filter(Boolean).join(' · ') || 'No data yet';
-  const conSub = [nowAdh != null ? `${nowAdh}% of this week’s target so far` : '', disc ? `${esc(disc)} easy sessions under cap` : ''].filter(Boolean).join(' · ') || 'No data yet';
+  const conSub = [nowAdh != null ? `${nowAdh}% of this week’s plan so far` : '', disc ? `${esc(disc)} easy sessions under cap` : ''].filter(Boolean).join(' · ') || 'No data yet';
   const volSub = [lastW != null ? `${hh(lastW)} this week` : '', cumD.length ? `${hh(cd)} of ${hh(ct)} since the start` : ''].filter(Boolean).join(' · ') || 'No data yet';
   const recSub = [h7 != null ? `HRV ${esc(h7)} (7d)` : '', rh != null ? `Resting HR ${esc(rh)}` : '', sh != null ? `Sleep ${hh(sh)}` : ''].filter(Boolean).join(' · ') || 'HRV, resting HR, sleep, load';
   return `<h1>Progress</h1><p class="h1s">How your fitness is moving</p>
@@ -1395,8 +1397,8 @@ function scrTrends() {
   ${fold('con', 'Consistency', conSub, `
   ${safe('effort', effortCard)}
   ${safe('adherence', () => adherenceCard(from, t))}
-  ${chartBox('cAdh', 'Target time done each week', nowAdh != null ? `${nowAdh}% <span class="sub">this week so far</span>` : null, lgd('var(--done)', '80%+') + lgd('var(--yellow)', '50–79%') + lgd('var(--red)', 'under 50%') + lgd('var(--mute)', 'this week'), null)}
-  ${note('Hours done against the week’s target hours. Weeks before the plan have no target, so no bar.')}
+  ${chartBox('cAdh', 'Planned time done each week', nowAdh != null ? `${nowAdh}% <span class="sub">this week so far</span>` : null, lgd('var(--done)', '80%+') + lgd('var(--yellow)', '50–79%') + lgd('var(--red)', 'under 50%') + lgd('var(--mute)', 'this week'), null)}
+  ${note('Hours done against the swim, bike and run hours planned for the week. Weeks before the plan have no bar.')}
   ${multiBox('Easy sessions: average heart rate', disc ? `<span style="font-size:15px">${esc(disc)} <span class="sub">under cap</span></span>` : '', [['run', 'Easy runs'], ['bike', 'Easy rides']].map(([sp, l]) => ({ id: 'cEasy_' + sp, label: `<span class="dot" style="background:${sc(sp)}"></span>${l}` })), lgd('var(--green)', 'Under the cap') + lgd('var(--red)', 'Over the cap'), 'heat')}
   ${note('Each dot is one easy session. Green is at or under the easy heart-rate cap of that day, where easy sessions should stay. The count above is since the plan started (or for this range).')}
   `)}
@@ -1783,7 +1785,7 @@ function ddWeek(nS) {
   const maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : n;
   return ddH(`Week ${n}`, `${esc(fd(a, { day: 'numeric', month: 'short' }))} – ${esc(fd(b, { day: 'numeric', month: 'short', year: 'numeric' }))}${ph ? ' · ' + esc(ph.name) : ''}${w?.recovery_week ? ' · Recovery week' : ''}`)
     + `<div class="ddnav">${n > 1 ? `<button class="btn ghost" data-ddgo="wk:${n - 1}">‹ Week ${n - 1}</button>` : ''}${n < maxW ? `<button class="btn ghost" data-ddgo="wk:${n + 1}">Week ${n + 1} ›</button>` : ''}${ph ? `<button class="btn ghost"${ddA('ph:' + ph.id)}>${esc(ph.name)} ›</button>` : ''}</div>`
-    + sts([...(a <= t ? [st('Done', hm(T.done) || '0:00', null, T.pct != null ? `${T.pct}% of ${T.target ? 'target' : 'planned'}` : '')] : []), ...(T.target ? [st('Target', hm(T.target))] : []), ...(T.planned ? [st('Planned', hm(T.planned))] : []), ...(T.extra ? [st('Extra', hm(T.extra), null, esc(extraWords(ss)))] : []),
+    + sts([...(a <= t ? [st('Done', hm(T.done) || '0:00', null, T.pct != null ? `${T.pct}% of ${T.planned ? 'planned' : 'target'}` : '')] : []), ...(T.target ? [st('Target', hm(T.target))] : []), ...(T.planned ? [st('Planned', hm(T.planned))] : []), ...(T.extra ? [st('Extra', hm(T.extra), null, esc(extraWords(ss)))] : []),
       ...(a <= t && prevD != null ? [st('vs previous week', dlt(T.done, prevD, hm, true).replace(/<[^>]+>/g, '') || 'same')] : []),
       ...(main.length && a > t ? [st('Sessions', `${main.length}`)] : main.length ? [st('Sessions', `${cnt('done')} of ${main.length}`, null, [cnt('planned') ? `${cnt('planned')} planned` : '', cnt('skipped') ? `${cnt('skipped')} skipped` : ''].filter(Boolean).join(' · ') || 'all done')] : []), ...(key.length ? [st('Key sessions', a > t ? `${key.length}` : `${key.filter(Coach.isDone).length} of ${key.length}`)] : [])])
     + h3('Sessions') + (ss.length ? ss.map(s => sesRow(s, null, { weekday: 'short', day: 'numeric' })).join('') : '<div class="nd">No sessions planned yet.</div>')
@@ -2556,7 +2558,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612221656';
+const APP_V = '202612222353';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
