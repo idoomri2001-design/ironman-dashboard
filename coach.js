@@ -661,6 +661,9 @@ const Coach = (() => {
     } else if (kind === 'race') { P.push(`My race: ${f.race || '…'}${f.date ? `, on ${f.date}` : ''}.`); end.push('Please set plan.race (name and date) in the Sheet and tell me what it changes in the plan.'); }
     else if (kind === 'food') { P.push(`Food log${f.time ? `, ${f.time}` : ''}:`); arr(f.items).forEach(x => P.push(`- ${x}`)); if (f.photo) P.push('- The meal in the attached photo');
       end.push(f.photo ? 'Please estimate the calories, protein, carbs and fat from the photo, tell me what you counted, and add it to today\'s nutrition as an estimate, with the values of each food.' : 'Please add it to today\'s nutrition, with the values of each food.'); }
+    else if (kind === 'eat') P.push(`Food log${f.time ? `, ${f.time}` : ''}:\n- `);
+    // The day is still open, so the number goes in its own field: kcal_out would close the day and show a wrong balance.
+    else if (kind === 'burn') { P.push(`Calories burned so far today${f.time ? ` (${f.time})` : ''}?`); end.push('Please read the total from Garmin (active + resting), tell me the number, and save it in today\'s nutrition as kcal_out_now, with the time in kcal_out_now_at (HH:MM). Until the day is over kcal_out, balance_kcal and status stay null. Keep the rest as it is.'); }
     else if (kind === 'fix') { P.push('Please fix these in the Sheet:'); arr(f.items).forEach(x => P.push(`- ${x}`)); }
     else if (kind === 'foods') { P.push(`Please break down these meals by food (${dLong(f.date)}):`); arr(f.items).forEach(x => P.push(`- ${x}`)); end.push('Save a foods list on each meal in the Sheet: food, amount, kcal, protein_g, carbs_g, fat_g, and the vitamins and minerals it is a good source of. Keep the rest of the day as it is.'); }
     const sep = kind === 'food' || kind === 'foods' || kind === 'fix' ? '\n' : ' ';
