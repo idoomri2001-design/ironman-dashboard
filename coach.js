@@ -250,6 +250,85 @@ const Coach = (() => {
       bed: bt ? (bt >= R.bedtime_after && bt < '12:00' ? 'warn' : 'ok') : null
     };
   }
+  // The colour the rules give a morning, from Garmin's numbers alone. Only four measures count: sleep, resting HR, HRV, bedtime.
+  // Red: two severe, one severe with a warning, or under 5 h of sleep. Yellow: HRV off balance, two warnings, or one severe. Green: the rest.
+  // Green needs sleep, resting HR and HRV to be there. With one of them missing and nothing wrong, the colour stays open (null).
+  const RULES_FROM = '2026-12-22', FLAG_N = { green: 0, yellow: 1, red: 2 }; // the rules were agreed on that day; earlier mornings keep the coach's colour
+  function ruleFlag(D, x) {
+    if (!x) return null;
+    const R = Object.assign({}, READY_DEF, D.readiness_rules || {}), c = checks(D, x), L = [c.sleep, c.rhr, c.hrv, c.bed], bad = L.filter(v => v === 'bad').length, warn = L.filter(v => v === 'warn').length;
+    const off = v => v === 'bad' || v === 'warn', why = [], veryShort = isNum(x.sleep_hours) && x.sleep_hours < R.sleep_h[0];
+    if (off(c.sleep)) why.push([isNum(x.sleep_score) && x.sleep_score < R.sleep_score[1] ? `sleep score ${x.sleep_score}` : '', isNum(x.sleep_hours) && x.sleep_hours < R.sleep_h[1] ? `${hm(x.sleep_hours * 60)} h of sleep` : ''].filter(Boolean).join(', '));
+    if (off(c.rhr)) why.push(`resting HR ${x.rhr_bpm}`);
+    if (off(c.hrv)) why.push(`HRV ${String(x.hrv_status).toLowerCase()}`);
+    if (off(c.bed)) why.push(`bedtime ${c.bt}`);
+    const flag = bad >= 2 || (bad && warn) || veryShort ? 'red' : bad || warn >= 2 || c.hrv === 'warn' ? 'yellow' : c.sleep && c.rhr && c.hrv ? 'green' : null;
+    return flag ? { flag, why } : null;
+  }
+
+  // ---------- reading the coach's data ----------
+  // The coach writes the Sheet by hand, so a field can come under another name or a number as text. Read what was meant instead of hiding it,
+  // and work out here what is plain arithmetic: the morning colour, a day's food totals and its balance. Works on copies and can run twice.
+  const TXT = /(^|_)(id|label|name|pace|note|time|date|start|end|title|kind|status|at)$/;
+  const nums = o => { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = { ...o }; for (const [k, v] of Object.entries(r)) if (typeof v === 'string' && !TXT.test(k) && /^-?\d+(\.\d+)?$/.test(v.trim())) r[k] = +v; return r; };
+  const VERDICTS = ['on_target', 'harder', 'easier', 'partial', 'missed'], asList = v => typeof v === 'string' ? (v.trim() ? [v.trim()] : []) : v;
+  function tidyLaps(laps, steps) {
+    const L = laps.map(l => { const x = nums(l); return x && typeof x === 'object' && !isNum(x.sec) && isNum(x.min) ? { ...x, sec: Math.round(x.min * 60) } : x; });
+    if (!steps.length || L.some(l => isNum(l?.step))) return L;
+    // No lap says which step it belongs to. One lap per step is clear; else only what the names make clear.
+    if (L.length === steps.length) return L.map((l, i) => l && ({ ...l, step: i + 1 }));
+    const at = f => { const I = steps.map((x, i) => f(x) ? i + 1 : 0).filter(Boolean); return I.length === 1 ? I[0] : null; };
+    const W = at(x => x?.kind === 'warmup'), M = at(x => ['work', 'main'].includes(x?.kind)), C = at(x => x?.kind === 'cooldown');
+    return L.map(l => { const n = String(l?.label || ''), k = /^warm/i.test(n) ? W : /^rep\b/i.test(n) ? M : /^cool/i.test(n) ? C : null; return k ? { ...l, step: k } : l; });
+  }
+  function tidySession(s) {
+    const r = nums(s);
+    if (r.actual && typeof r.actual === 'object') {
+      const a = r.actual = nums(r.actual);
+      if (!isNum(a.sec) && isNum(a.min)) a.sec = Math.round(a.min * 60);
+      if (a.avg_cadence == null && isNum(a.cadence)) a.avg_cadence = a.cadence;
+      if (a.max_cadence == null && isNum(a.cadence_max)) a.max_cadence = a.cadence_max;
+      if (Array.isArray(a.laps)) a.laps = tidyLaps(a.laps, arr(r.workout?.steps));
+    }
+    if (r.review && typeof r.review === 'object') {
+      const v = r.review = nums(r.review);
+      if (!v.verdict && VERDICTS.includes(v.status)) v.verdict = v.status;
+      for (const k of ['went_well', 'next_time']) if (typeof v[k] === 'string') v[k] = asList(v[k]);
+    }
+    return r;
+  }
+  const FOOD_SUM = [['kcal_in', 'kcal', 30], ['protein_g', 'protein_g', 3], ['carbs_g', 'carbs_g', 3], ['fat_g', 'fat_g', 3]];
+  // Where the coach's total for a day is not the sum of its meals. A total that no meal breaks down cannot be checked.
+  function foodSlips(n) {
+    const M = arr(n?.meals).filter(Boolean), out = []; if (!M.length) return out;
+    for (const [k, mk, tol] of FOOD_SUM) { if (!M.every(m => isNum(m[mk]))) continue; const sum = r1(M.reduce((a, m) => a + m[mk], 0)); if (!isNum(n[k]) || Math.abs(sum - n[k]) > Math.max(tol, sum * .02)) out.push({ k, said: isNum(n[k]) ? n[k] : null, sum }); }
+    return out;
+  }
+  const balState = b => b <= -150 ? 'deficit' : b >= 150 ? 'surplus' : 'balanced';
+  function tidyFood(n, date) {
+    const r = nums(n);
+    if (!arr(r.meals).length && arr(r.foods).length) r.meals = r.foods.filter(f => f && typeof f === 'object').map(f => ({ time: f.time, name: f.name || f.food, kcal: f.kcal, protein_g: f.protein_g, carbs_g: f.carbs_g, fat_g: f.fat_g, estimated: true, foods: [f] }));
+    if (Array.isArray(r.meals)) r.meals = r.meals.map(nums);
+    if (date < RULES_FROM) return r;
+    const slips = foodSlips(r); for (const x of slips) r[x.k] = x.sum;
+    if (slips.length) r.slips = [...arr(n.slips), ...slips];
+    if (isNum(r.kcal_in) && isNum(r.kcal_out)) { const b = Math.round(r.kcal_in - r.kcal_out); if (!isNum(r.balance_kcal) || Math.abs(r.balance_kcal - b) > 3) { if (isNum(r.balance_kcal)) r.bal_said = r.balance_kcal; r.balance_kcal = b; } r.status = balState(r.balance_kcal); }
+    return r;
+  }
+  function tidy(D) {
+    D.sessions = arr(D.sessions).filter(s => s && typeof s === 'object').map(tidySession);
+    D.daily = arr(D.daily).filter(x => x && typeof x === 'object').map(x => { const r = nums(x); if (r.nutrition && typeof r.nutrition === 'object') r.nutrition = tidyFood(r.nutrition, String(r.date || '')); return r; });
+    // Colours come last: the resting-HR rule looks at the two weeks before, so those numbers must be clean first.
+    for (const x of D.daily) {
+      if (!x || !(x.date >= RULES_FROM)) continue;
+      const said = 'flag_said' in x ? x.flag_said : x.readiness_flag ?? null, ru = ruleFlag(D, x); if (!ru) continue;
+      // The coach may be stricter than the rules (pain, illness, a bad feeling), never milder.
+      if (said in FLAG_N && FLAG_N[said] >= FLAG_N[ru.flag]) { delete x.flag_said; x.readiness_flag = said; continue; }
+      x.flag_said = said; x.readiness_flag = ru.flag;
+    }
+    return D;
+  }
+
   // What pushed the mornings off green: how often each measure was flagged on yellow and red mornings.
   const CAUSE = { hrv: 'HRV off balance', bed: 'late bedtime', rhr: 'high resting HR', sleep: 'short or poor sleep' };
   function flagCauses(D, from, t) {
@@ -591,8 +670,40 @@ const Coach = (() => {
     const n = v => String(v || '').replace(/[^\d:–-]/g, '').replace(/–/g, '-');
     return arr(steps).some(o => o !== x && ['warmup', 'cooldown', 'recovery', 'steady'].includes(o.kind) && o.pace && n(o.pace) === n(x.pace));
   }
-  function dataCheck(D, t) {
-    const out = [], add = (s, text) => out.push({ id: s ? sesId(s) : null, text: s ? `${s.title || s.sport} (${s.date}): ${text}` : text });
+  // What the coach must fill in, and by when. now = minutes since midnight: today's morning and yesterday's food are due at 10:00,
+  // a session of today three hours after it started.
+  const MUST = { from: '2026-12-23', morning: 600, after: 180,
+    day: ['sleep_score', 'sleep_hours', 'bedtime', 'wake_time', 'rhr_bpm', 'hrv_overnight_ms', 'hrv_status', 'readiness_flag', 'readiness_score', 'readiness_reason'],
+    food: ['kcal_in', 'protein_g', 'carbs_g', 'fat_g', 'kcal_out', 'balance_kcal'], review: ['verdict', 'score', 'headline', 'summary', 'went_well', 'next_time'] };
+  const lacks = (o, L) => L.filter(k => { const v = o?.[k]; return v == null || v === '' || (Array.isArray(v) && !v.length); });
+  function owed(D, t, now = 0) {
+    const out = [], add = (s, text) => out.push({ id: s ? sesId(s) : null, text: s ? `${s.title || s.sport} (${s.date}): ${text}` : text }), from = shift(t, -7) > MUST.from ? shift(t, -7) : MUST.from;
+    for (let d = from; d <= t; d = shift(d, 1)) {
+      const x = arr(D.daily).find(y => y.date === d);
+      if (d < t || now >= MUST.morning) { const m = hasMorning(x) ? lacks({ ...x, ...('flag_said' in x ? { readiness_flag: x.flag_said } : {}) }, MUST.day) : null; if (!m) add(null, `${d}: no Garmin morning data yet`); else if (m.length) add(null, `${d}: the morning is missing ${m.join(', ')}`); }
+      if (d < shift(t, -1) || (d < t && now >= MUST.morning)) { const n = x?.nutrition, guess = n?.estimated === true && isNum(n.kcal_in) && !arr(n.meals).length, m = lacks(n, MUST.food).filter(k => !(guess && /_g$/.test(k))); /* a day nobody logged has an average intake and no macros */ if (m.length) add(null, `${d}: the food day is not closed, missing ${m.join(', ')}`); }
+    }
+    for (const s of arr(D.sessions)) {
+      if (s.status === 'planned' && s.date === t && toMin(s.start) != null && now > toMin(s.start) + (isNum(s.planned_min) ? s.planned_min : 0) + MUST.after) add(s, 'should be over by now, but it is still marked planned');
+      if (isExtra(s) || !isDone(s) || s.date < from || s.date > t) continue;
+      const a = lacks(s.actual, ['min', 'avg_hr', 'load', 'calories', 'rpe', ...(isStrength(s) ? [] : ['km', 'laps'])]), r = lacks(s.review, MUST.review);
+      if (a.length) add(s, `actual is missing ${a.join(', ')}`);
+      if (r.length) add(s, r.length === MUST.review.length ? 'no coach review' : `the review is missing ${r.join(', ')}`);
+    }
+    for (const s of arr(D.sessions)) {
+      if (s.status !== 'planned' || isExtra(s) || isStrength(s) || s.date < t || s.date > shift(t, 7)) continue;
+      const m = [...lacks(s, ['start', 'planned_min', 'planned_km']), ...lacks(s.workout, ['goal', 'conditions'])]; if (m.length) add(s, `the plan is missing ${m.join(', ')}`);
+    }
+    // From the day after a week ends: the week is closed in the log, and the new one has sessions.
+    const cur = arr(D.weeks).find(w => w.start <= t && t <= w.end), prev = cur && arr(D.weeks).find(w => w.week === cur.week - 1);
+    if (cur && (t > cur.start || now >= MUST.morning)) {
+      if (prev && prev.end >= MUST.from && !arr(D.coach_log).some(x => new RegExp(`^\\s*Week ${prev.week} closed\\b`, 'i').test(x?.change || ''))) add(null, `Week ${prev.week} is over but not closed in coach_log`);
+      if (!weekSes(D, cur.week).length) add(null, `Week ${cur.week} has started but has no sessions`);
+    }
+    return out;
+  }
+  function dataCheck(D, t, now = 0) {
+    const out = owed(D, t, now), seen = s => s.date >= MUST.from && s.date > shift(t, -8), add = (s, text) => out.push({ id: s ? sesId(s) : null, text: s ? `${s.title || s.sport} (${s.date}): ${text}` : text });
     const ss = arr(D.sessions);
     for (const s of ss) {
       if (s.status === 'planned' && s.date < t) add(s, 'the day has passed but it is still marked planned');
@@ -604,12 +715,25 @@ const Coach = (() => {
         const tm = st.map(x => (isNum(x.min) ? x.min : isNum(x.sec) ? x.sec / 60 : null)), reps = x => isNum(x.reps) && x.reps > 1 ? x.reps : 1;
         if (!isStrength(s) && st.length && tm.every(isNum) && isNum(s.planned_min)) { const tot = st.reduce((a, x, i) => a + tm[i] * reps(x) + (isNum(x.rest_sec) ? x.rest_sec / 60 * reps(x) : 0), 0); if (Math.abs(tot - s.planned_min) > Math.max(6, s.planned_min * .2)) add(s, `the steps add up to ${Math.round(tot)} min, the session says ${s.planned_min}`); }
       }
-      if (isDone(s) && s.date > shift(t, -14) && s.date < t) {
+      if (isDone(s) && s.date > shift(t, -14) && s.date < t && !seen(s)) { // owed() covers the last week
         if (!s.review) add(s, 'no coach review');
         if (!isNum(s.actual.avg_hr)) add(s, 'no average heart rate');
       }
     }
-    for (let i = 1; i <= 3; i++) { const d = shift(t, -i); if (d >= (D.plan?.start_date || d) && !arr(D.daily).some(x => x.date === d && hasMorning(x))) add(null, `No Garmin morning data for ${d}`); }
+    for (let i = 1; i <= 3; i++) { const d = shift(t, -i); if (d < MUST.from && d >= (D.plan?.start_date || d) && !arr(D.daily).some(x => x.date === d && hasMorning(x))) add(null, `No Garmin morning data for ${d}`); }
+    for (const x of arr(D.daily)) {
+      if (!x || !(x.date > shift(t, -14)) || x.date > t) continue;
+      if (x.flag_said) { const ru = ruleFlag(D, x); if (ru) add(null, `${x.date}: the morning is ${ru.flag} by the rules (${ru.why.join(', ')}), but it says ${x.flag_said}${isNum(x.readiness_score) ? ` ${x.readiness_score}` : ''}. Fix readiness_flag, readiness_score and readiness_reason`); }
+      const n = x.nutrition || {}, NM = { kcal_in: 'kcal_in', protein_g: 'protein_g', carbs_g: 'carbs_g', fat_g: 'fat_g' };
+      for (const s of arr(n.slips)) add(null, `${x.date}: nutrition.${NM[s.k]} is ${s.said ?? 'missing'}, but the meals add up to ${s.sum}`);
+      if (isNum(n.bal_said)) add(null, `${x.date}: balance_kcal is ${n.bal_said}, but eaten minus burned is ${n.balance_kcal}`);
+    }
+    // The coach's close-out of a week against the sessions themselves.
+    for (const w of arr(D.weeks)) {
+      if (!w?.end || w.end < shift(t, -14) || w.end > t) continue;
+      const L = arr(D.coach_log).filter(x => new RegExp(`^\\s*Week ${w.week} closed\\b`, 'i').test(x?.change || '')), m = L.length ? /\((\d+)\s*%\)/.exec(L[L.length - 1].change) : null, T = weekTotals(D, w.week);
+      if (m && T.pct != null && Math.abs(+m[1] - T.pct) >= 3) add(null, `Week ${w.week} was closed at ${m[1]}%, but the sessions give ${T.pct}% (${Math.round(T.done)} of ${Math.round(T.ref)} min)`);
+    }
     for (const x of arr(D.tests)) if (x && x.done && !x.result) add(null, `${x.test} test of ${x.done}: done but no result`); else if (x && pd(x.done)) for (const k of ['LTHR', 'FTP']) if (String(x.test || '').toUpperCase().includes(k) && !testList({ tests: [x] }, k).length) add(null, `${x.test} test of ${x.done}: no number found. Send ${TESTS[k].key}`);
     return out;
   }
@@ -676,8 +800,8 @@ const Coach = (() => {
     isNum, arr, pd, ymd, addD, shift, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
-    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
+    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, ruleFlag, tidy, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
     WEEK, weekTotals, weekCall, weekCheck, effortSplit, similar, longestBefore, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
-    insights, wrongPace, dataCheck, secOf, segments, tellText
+    insights, wrongPace, owed, dataCheck, secOf, segments, tellText
   };
 })();

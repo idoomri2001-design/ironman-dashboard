@@ -464,7 +464,7 @@ nav.tabs a[aria-current=page] svg{stroke:var(--tint)}
 .dn1,.pl1,.sk1,.no1{width:9px;height:9px;border-radius:50%;flex:none}.dn1{background:var(--s)}.pl1{box-shadow:inset 0 0 0 1.8px var(--s)}.sk1{background:linear-gradient(45deg,transparent 40%,var(--mute) 40% 60%,transparent 60%),linear-gradient(-45deg,transparent 40%,var(--mute) 40% 60%,transparent 60%);border-radius:0}.no1{width:5px;height:5px;margin-top:2px;background:var(--line)}
 .news{margin:0 0 12px;padding-block:2px}.news summary{font:600 16px var(--h)}.news[open]{padding-bottom:16px}.news ul{margin:4px 0 14px;padding:0;list-style:none;display:grid;gap:7px;font-size:15px;line-height:1.4;color:var(--ink2)}.news li b{color:var(--ink)}
 /* readiness: details under one line */
-.rd{gap:12px}.rd .rnote summary{font-size:13.5px;color:var(--mute);min-height:36px;font-weight:500;justify-content:space-between;gap:8px}.rd .rnote summary::after,.news summary::after{content:'›';font:500 20px/1 var(--f);color:var(--mute);transform:rotate(90deg);transition:transform .15s}.rd .rnote[open] summary::after,.news[open] summary::after{transform:rotate(-90deg)}.news summary{justify-content:space-between}
+.rd{gap:12px}.rd .rnote summary{font-size:13.5px;color:var(--mute);min-height:36px;font-weight:500;justify-content:space-between;gap:8px}.rd .rnote summary::after,.news summary::after,.owe summary::after{content:'›';font:500 20px/1 var(--f);color:var(--mute);transform:rotate(90deg);transition:transform .15s}.rd .rnote[open] summary::after,.news[open] summary::after{transform:rotate(-90deg)}.news summary{justify-content:space-between}
 .rsum i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--q);margin:0 4px 0 7px}.rin{display:grid;gap:12px;padding-top:6px}
 summary{list-style:none}summary::-webkit-details-marker{display:none}
 .dfull summary::after,.card details:not(.rnote):not(.news):not(.fplan) summary::after{content:'›';margin-inline-start:6px;color:var(--mute);transition:transform .15s}.dfull[open]>summary::after{transform:rotate(90deg)}
@@ -521,6 +521,7 @@ input[type=search],.tell input{width:100%;min-height:46px;border-radius:14px;bor
 .zsrcs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}.zsrc{display:inline-flex;gap:6px;align-items:baseline;font-size:13px;font-weight:600;color:var(--mute);border:1px solid var(--line);border-radius:99px;padding:3px 10px}.zsrc small{font-weight:500;color:var(--faint)}.ztb td[rowspan]{border-bottom:0}.zsrc.t{color:var(--ink);border-color:var(--green)}
 .ztb{margin-top:12px}.ztb td{padding:9px 4px;font:500 15px var(--c)}.ztb td:first-child{font-family:var(--f)}.ztb th:not(:first-child),.ztb td:not(:first-child){text-align:right;white-space:nowrap}.ztb i{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:7px;font:800 12px var(--c);font-style:normal;color:#000;margin-inline-end:8px}.ztb tr:last-child td{border-bottom:0}
 .tst{display:flex;gap:12px;align-items:center;padding:11px 0;min-height:56px}.tst+.tst{border-top:.5px solid var(--line)}.tst>span:not(.pill){flex:1}.tst b{font-size:16px;font-weight:600}.tst em{font:600 16px var(--c);font-style:normal;color:var(--green);margin-inline-start:6px}.tst small{display:block;font-size:13px;color:var(--mute)}
+.owe{margin:12px 0;padding-block:4px}.owe summary{display:flex;align-items:center;gap:12px;min-height:52px}.owe summary>i{flex:none;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font:800 15px/1 var(--f);color:var(--yellow);background:color-mix(in srgb,var(--yellow) 18%,transparent)}.owe summary>span{flex:1;min-width:0}.owe summary b{display:block;font:700 16px/1.25 var(--h)}.owe summary small{display:block;font-size:13.5px;color:var(--mute)}.owe[open]{padding-bottom:16px}.owe .dck{margin-top:6px;overflow-wrap:anywhere}
 .dck{margin:0 0 12px;padding:0;list-style:none;display:grid;gap:8px;font-size:15px;line-height:1.4}.dck li{padding-inline-start:20px;position:relative}.dck li::before{content:'!';position:absolute;left:2px;font-weight:800;color:var(--yellow)}
 /* wide screens: two columns where it helps */
 @media(min-width:1000px){main.wide,.top .in.wide{max-width:1140px}.wide .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 32px;align-items:start}.wide .cols>div>h2:first-child,.wide .cols>div>.card:first-child,.wide .cols>div>.tn:first-child{margin-top:0}}
@@ -632,10 +633,10 @@ window.splashOff = () => { const s = document.getElementById('splash'); if (!s |
 <a href="#food"><svg viewBox="0 0 24 24"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 8h3"/></svg>Nutrition</a>
 <a href="#plan"><svg viewBox="0 0 24 24"><path d="M4 20V10M9 20V6M14 20v-8M19 20V4"/></svg>Plan</a>
 </div></nav>
-<script src="config.js?v=202612230016"></script>
-<script src="sample.js?v=202612230016"></script>
-<script src="coach.js?v=202612230016"></script>
-<script src="reads.js?v=202612230016"></script>
-<script src="app.js?v=202612230016"></script>
+<script src="config.js?v=202612250751"></script>
+<script src="sample.js?v=202612250751"></script>
+<script src="coach.js?v=202612250751"></script>
+<script src="reads.js?v=202612250751"></script>
+<script src="app.js?v=202612250751"></script>
 </body>
 </html>

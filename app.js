@@ -92,6 +92,7 @@ function norm() {
   D.daily = arr(D.daily).filter(x => x && pd(x.date)).sort((a, b) => a.date.localeCompare(b.date));
   D.weeks = arr(D.weeks).filter(w => w && isNum(w.week)).map(w => ({ ...w, target_hours: Coach.enduranceTarget(w) })).sort((a, b) => a.week - b.week);
   D.phases = arr(D.phases).filter(Boolean);
+  Coach.tidy(D);
 }
 function useSample(msg) { D = makeSample(); norm(); SRC = 'sample'; NOTE = msg; render(); }
 
@@ -477,7 +478,7 @@ function readyChecks(m) {
     { l: 'Sleep', v: isNum(m.sleep_hours) ? hh(m.sleep_hours) : null, sub: isNum(m.sleep_score) ? `score ${m.sleep_score}` : '', lv: sleepLv, dd: 'm:sleep_hours' },
     { l: 'HRV', v: isNum(m.hrv_overnight_ms) ? String(m.hrv_overnight_ms) : null, sub: m.hrv_status ? cap1(hs) : isNum(m.hrv_7d_ms) && isNum(m.hrv_overnight_ms) ? vs(m.hrv_overnight_ms, m.hrv_7d_ms, '7d') : 'ms', lv: hrvLv, dd: 'm:hrv_overnight_ms' },
     { l: 'Resting HR', v: isNum(m.rhr_bpm) ? String(m.rhr_bpm) : null, sub: isNum(rhr14) && isNum(m.rhr_bpm) ? vs(m.rhr_bpm, rhr14, '14d') : 'bpm', lv: rhrLv, dd: 'm:rhr_bpm' },
-    { l: 'Coach score', v: isNum(m.readiness_score) ? String(Math.round(m.readiness_score)) : null, sub: isNum(m.readiness_score) ? 'of 100' : 'not set', lv: isNum(m.readiness_score) ? { green: 'ok', yellow: 'warn', red: 'bad' }[m.readiness_flag] || null : null, dd: 'm:readiness_score' },
+    { l: 'Coach score', v: isNum(m.readiness_score) ? String(Math.round(m.readiness_score)) : null, sub: !isNum(m.readiness_score) ? 'not set' : 'of 100', lv: isNum(m.readiness_score) && !m.flag_said ? { green: 'ok', yellow: 'warn', red: 'bad' }[m.readiness_flag] || null : null, dd: 'm:readiness_score' },
     { l: 'Bedtime', v: bt, sub: btLv === 'warn' ? 'late' : '', lv: btLv, extra: true },
     { l: 'Body Battery', v: isNum(m.body_battery_charged) ? '+' + m.body_battery_charged : null, sub: 'charged', lv: null, extra: true, dd: 'm:body_battery_charged' }
   ];
@@ -510,7 +511,7 @@ const keyPill = s => isKey(s) ? '<span class="pill q">★ Key session</span>' : 
 // The coach's own change for the day comes first. Without one, the plan's rules for a yellow or red morning are shown (coach.js).
 function adjustOf(s) {
   const t = today(), m = s.date === t && s.status === 'planned' ? D.daily.find(x => x.date === t) : null; if (!m) return null;
-  return Coach.adjust(D, s, m.readiness_flag, { planChange: m.plan_change, redBefore: D.daily.find(x => x.date === ymd(addD(pd(t), -1)))?.readiness_flag === 'red' });
+  return Coach.adjust(D, s, m.readiness_flag, { planChange: m.flag_said ? null : m.plan_change, redBefore: D.daily.find(x => x.date === ymd(addD(pd(t), -1)))?.readiness_flag === 'red' });
 }
 function adjustBox(s) {
   const a = adjustOf(s); if (!a) return '';
@@ -656,15 +657,19 @@ function newsCard() {
   return `<details class="card news"${ddKeep('news')}><summary>${esc(NEWS.title)}</summary><ul>${NEWS.items.map(([k, v]) => `<li><b>${esc(k)}</b> ${esc(v)}</li>`).join('')}</ul><button class="btn ghost" data-news="${esc(NEWS.id)}">Got it</button></details>`;
 }
 
+// When the coach's colour is milder than the rules allow, or not there yet, the app shows the rules' colour and says so.
+const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const ruleWhy = x => 'flag_said' in x ? Coach.ruleFlag(D, x) : null;
+const ruleTxt = (x, r) => `By the plan’s rules this morning is ${r.flag}${r.why.length ? `: ${r.why.join(' and ')}` : ''}.`;
 function readyCard(m, dy, ld, fl, ftxt, fcol) {
   if (!dy) return `<section class="card rd"><div class="rdh"><span class="rdb" style="--c:var(--faint)">–</span><div><div class="rl">No readiness yet today</div><div class="rs2">${ld ? `Last Garmin morning: ${esc(fd(ld.date))}` : 'Waiting for the morning check-in'}</div></div></div>
     <button class="btn ghost"${ddA('tell:morning').replace(/ role="button" tabindex="0"/, '')}>${toldAt('morning') ? `✓ Sent ${esc(toldAt('morning'))}` : 'Morning check-in'}</button>${readyMore('', [], '')}</section>`;
   const C = readyChecks(m), word = { green: 'Green · ', yellow: 'Yellow · ', red: 'Red · ', none: '' }[fl];
   const tile = c => `<div class="rq"${c.dd ? ddA(c.dd) : ''}${c.lv ? ` style="--q:${LV[c.lv][1]}"` : ''}><small>${esc(c.l)}</small><b>${c.v != null ? esc(c.v) : '—'}</b><span>${c.lv ? `<i aria-label="${LV[c.lv][2]}">${LV[c.lv][0]}</i> ` : ''}${esc(c.sub || '')}</span></div>`;
-  const extra = C.filter(c => c.extra && c.v != null), why = m.readiness_reason || null, note = m.note || '', short = !why && note && note.length <= 160;
+  const ru = ruleWhy(m), said = ru && m.flag_said, extra = C.filter(c => c.extra && c.v != null), why = ru ? ruleTxt(m, ru) + (said ? ` The coach wrote ${said}${isNum(m.readiness_score) ? `, ${Math.round(m.readiness_score)}` : ''}.` : '') : m.readiness_reason || null, note = [said ? m.readiness_reason && `The coach wrote: ${m.readiness_reason}` : ru ? m.readiness_reason : '', m.note].filter(Boolean).join(' '), short = !why && note && note.length <= 160;
   const chip = c => `<span${c.lv ? ` style="--q:${LV[c.lv][1]}"` : ''}${c.dd ? ddA(c.dd) : ''}>${c.lv && c.lv !== 'ok' ? `<i>${LV[c.lv][0]}</i> ` : ''}${esc(c.l)} <b>${esc(c.v)}</b>${c.sub ? ' ' + esc(c.sub) : ''}</span>`;
   return `<section class="card rd" style="--fc:${fcol}">
-    <div class="rdh"><span class="rdb" aria-hidden="true">${{ green: '✓', yellow: '!', red: '✕', none: '–' }[fl]}</span><div><div class="rk">Coach readiness</div><div class="rl">${esc(word + ftxt)}</div>
+    <div class="rdh"><span class="rdb" aria-hidden="true">${{ green: '✓', yellow: '!', red: '✕', none: '–' }[fl]}</span><div><div class="rk">${ru ? 'Readiness by the rules' : 'Coach readiness'}</div><div class="rl">${esc(word + ftxt)}</div>
       ${why ? `<div class="rwhy">${esc(why)}</div>` : short ? `<div class="rwhy">${esc(note)}</div>` : `<div class="rs2">${fl === 'none' ? 'The coach sets it after the morning check-in' : 'The coach gave no reason'}</div>`}</div></div>
     <div class="rgrid">${C.filter(c => !c.extra).map(tile).join('')}</div>
     ${readyMore(extra.length ? `<div class="rmore">${extra.map(chip).join('')}</div>` : '', extra, note && !short ? note : '')}
@@ -677,6 +682,13 @@ function readyMore(chips, extra, note) {
   if (!chips && !strip && !note) return '';
   return `<details class="rnote"${ddKeep('ready')}><summary><span class="rsum">${sum ? `14 days: ${sum}` : 'Details'}</span></summary><div class="rin">${chips}${strip}${note ? `<p>${esc(note)}</p>` : ''}</div></details>`;
 }
+// Everything the coach still owes or got wrong, in one line on the Today screen. Tap to see it; one button sends it to him.
+function owedCard() {
+  const L = Coach.dataCheck(D, today(), nowMin()); if (!L.length || SRC === 'sample') return '';
+  const told = toldAt('fix');
+  return `<details class="card owe"${ddKeep('owe')}><summary><i aria-hidden="true">!</i><span><b>Waiting for the coach</b><small>${plural(L.length, 'thing')} missing or wrong${told ? ` · sent ${esc(told)}` : ''}</small></span></summary>
+    <ul class="dck">${L.map(x => `<li${x.id ? ddA('s:' + x.id) : ''}>${esc(x.text)}</li>`).join('')}</ul><div class="acts"><button class="btn ghost" data-dd="tell:fix">${told ? 'Send again' : 'Send the list to the coach'}</button></div></details>`;
+}
 function scrToday() {
   const t = today(), dy = D.daily.find(x => x.date === t && Coach.hasMorning(x)) || null, ld = dy || lastDaily(), m = dy || {};
   const fl = FLAGS.includes(m.readiness_flag) ? m.readiness_flag : 'none';
@@ -686,6 +698,7 @@ function scrToday() {
   return `<div class="rf"><div><h1>Today</h1><p class="h1s">${esc(fd(t, { weekday: 'long', day: 'numeric', month: 'long' }))}</p></div>${API ? refreshBtn() : ''}</div>
   ${safe('news', newsCard)}
   <div class="cols"><div>${safe('readiness', () => readyCard(m, dy, ld, fl, ftxt, fcol))}
+  ${safe('owed', owedCard)}
   ${safe('training', () => todayTraining(sess, m))}
   ${safe('read', readCard)}</div>
   <div>${safe('tonight', tonightCard)}
@@ -741,7 +754,7 @@ function weekCheckCard(n) {
   return `<h2>Week check</h2><section class="card wck"><b class="wv" style="color:${V[1]}">${esc(V[0])}</b><p>${esc(V[2])}</p>
     ${K.rows.map(r => { const y = sym(r); return `<div class="chk"><i class="${y[1]}" role="img" aria-label="${y[2]}">${y[0]}</i><span>${esc(r.k)}<small>${esc(r.need)}</small></span><b>${esc(r.v)}</b></div>`; }).join('')}
     ${K.miss.length ? `<p class="sub">Missed: ${esc(K.miss.map(titleOf).join(', '))}</p>` : ''}${K.cut.length ? `<p class="sub">Cut short: ${esc(K.cut.map(titleOf).join(', '))}</p>` : ''}
-    <p class="sub">${K.call ? 'The checks are the plan’s own rules. The coach made the final call.' : 'The plan’s own rules. The coach makes the final call.'}</p></section>`;
+    <p class="sub">${K.call?.go === 'go' && K.bad.length ? `By the plan’s own rules the volume would wait: ${esc(K.bad.map(r => `${r.k.toLowerCase()} ${r.v} (${r.need})`).join(', '))}. The coach decided to move on.` : K.call ? 'The checks are the plan’s own rules. The coach made the final call.' : 'The plan’s own rules. The coach makes the final call.'}</p></section>`;
 }
 function scrWeek() {
   const cur = curWeekNo(), maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : cur, n = weekSel ?? cur;
@@ -786,7 +799,7 @@ function scrPlan() {
   ${ph.map(phaseBox).join('')}
   ${W.filter(w => !ph.some(p => p.id === w.phase)).map(w => weekRow(w, cur, mxH)).join('')}
   <h2>More</h2>
-  <div class="lgrp"><a class="lrow" href="#tests">Zones and tests</a><a class="lrow" href="#history">History and records</a><a class="lrow" href="#log">Coach log and data${(n => n ? `<span class="bdg">${n}</span>` : '')(Coach.dataCheck(D, today()).length)}</a></div>`;
+  <div class="lgrp"><a class="lrow" href="#tests">Zones and tests</a><a class="lrow" href="#history">History and records</a><a class="lrow" href="#log">Coach log and data${(n => n ? `<span class="bdg">${n}</span>` : '')(Coach.dataCheck(D, today(), nowMin()).length)}</a></div>`;
 }
 function weekRow(w, cur, mxH) {
   const open = planOpen === w.week;
@@ -1467,7 +1480,7 @@ function scrTests() {
 let logAll = false;
 // Slips in the data that the app found on its own. The coach fixes them; the button writes the request.
 function dataCheckCard() {
-  const L = Coach.dataCheck(D, today());
+  const L = Coach.dataCheck(D, today(), nowMin());
   return `<h2>Data check</h2><section class="card">${L.length ? `<p class="sub" style="margin:0 0 8px">${plural(L.length, 'thing')} for the coach to fix:</p><ul class="dck">${L.map(x => `<li${x.id ? ddA('s:' + x.id) : ''}>${esc(x.text)}</li>`).join('')}</ul><div class="acts"><button class="btn ghost"${ddA('tell:fix')}>Ask the coach to fix ${L.length === 1 ? 'it' : 'them'}</button></div>` : '<b class="up">✓ Everything looks right</b><p class="sub" style="margin:4px 0 0">Upcoming workouts, results and the last Garmin mornings are complete.</p>'}</section>`;
 }
 
@@ -1679,9 +1692,9 @@ function ddDay(date) {
     const fl = FLAGS.includes(x.readiness_flag) ? x.readiness_flag : null, hrv = isNum(x.hrv_overnight_ms), slp = isNum(x.sleep_hours);
     const in2 = [...(hrv ? ['hrv_7d_ms', 'hrv_status'] : []), ...(slp ? ['bedtime', 'wake_time'] : [])], has = Object.keys(MET).filter(k => isNum(x[k]) && !in2.includes(k));
     const sub = { sleep_hours: [x.bedtime, x.wake_time].filter(Boolean).join(' to '), hrv_overnight_ms: [x.hrv_status ? cap1(String(x.hrv_status).toLowerCase()) : '', isNum(x.hrv_7d_ms) ? `7-day ${r1(x.hrv_7d_ms)}` : ''].filter(Boolean).join(', ') };
-    const extra = Object.entries(x).filter(([k, v]) => !MET[k] && !in2.includes(k) && !['date', 'training_readiness', 'readiness_flag', 'readiness_reason', 'plan_change', 'note'].includes(k) && v != null && typeof v !== 'object'), short = extra.filter(([, v]) => String(v).length <= 22), long = extra.filter(([, v]) => String(v).length > 22);
+    const extra = Object.entries(x).filter(([k, v]) => !MET[k] && !in2.includes(k) && !['date', 'training_readiness', 'readiness_flag', 'flag_said', 'readiness_reason', 'plan_change', 'note'].includes(k) && v != null && typeof v !== 'object'), short = extra.filter(([, v]) => String(v).length <= 22), long = extra.filter(([, v]) => String(v).length > 22);
     const para = (k, v) => v ? `<p class="dtx"><b>${esc(k)}</b> ${esc(v)}</p>` : '';
-    body = (fl ? `<div class="adj" style="--fc:var(--${fl})"><b>${FLAG_SYM[fl]} ${cap1(fl)} morning</b>${x.readiness_reason ? `<p>${esc(x.readiness_reason)}</p>` : ''}</div>` : x.readiness_reason ? para('Morning.', x.readiness_reason) : '')
+    body = (fl ? `<div class="adj" style="--fc:var(--${fl})"><b>${FLAG_SYM[fl]} ${cap1(fl)} morning</b>${ruleWhy(x) ? `<p>${esc(ruleTxt(x, ruleWhy(x)).replace('this morning is', 'it was'))}${x.flag_said ? ` The coach wrote ${esc(x.flag_said)}:` : ''}</p>` : ''}${x.readiness_reason ? `<p>${esc(x.readiness_reason)}</p>` : ''}</div>` : x.readiness_reason ? para('Morning.', x.readiness_reason) : '')
       + para('Changed that day.', x.plan_change)
       + (has.length ? sts(has.map(k => st(MET[k].l, mFmt(k, x[k]), 'm:' + k, esc(sub[k] || '')))) : '')
       + (short.length || b != null ? sts([...short.map(([k, v]) => st(zlbl(k), cap1(String(v)))), ...(b != null ? [st('Calorie balance', sgn(b), null, nutAssumed(n) ? 'estimate' : '')] : [])]) : '')
@@ -2282,7 +2295,7 @@ function tellMsg(k) {
   if (k.startsWith('s:')) return Coach.tellText('session', f, findSes(k.slice(2)));
   const nk = /^(food|eat|burn)(?::(.+))?$/.exec(k);
   if (nk) return Coach.tellText(nk[1], { ...f, date: nk[2], time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
-  if (k === 'fix') return Coach.tellText('fix', { items: Coach.dataCheck(D, today()).map(x => x.text) });
+  if (k === 'fix') return Coach.tellText('fix', { items: Coach.dataCheck(D, today(), nowMin()).map(x => x.text) });
   if (k.startsWith('foods:')) { const d = k.slice(6); return Coach.tellText('foods', { date: d, items: mealsOf(D.daily.find(x => x.date === d)).filter(m => !foodsOf(m).length).map(m => `${m.name || 'Meal'}${m.time ? ` (${m.time})` : ''}${m.items ? `: ${m.items}` : ''}`) }); }
   return Coach.tellText(k, f);
 }
@@ -2450,7 +2463,9 @@ document.addEventListener('click', async e => {
   }
   else if (t.id === 'cpy') {
     // Full export (all history), used to seed the Google Sheet. If the clipboard is blocked, show it to select by hand.
-    const txt = JSON.stringify(D), n = `${D.sessions.length} sessions, ${D.daily.length} days`;
+    // The coach's own words go out, not what the app worked out on top of them.
+    const own = x => { const { flag_said, ...o } = x, n = o.nutrition; if ('flag_said' in x) o.readiness_flag = flag_said; if (n && (n.slips || 'bal_said' in n)) { const { slips, bal_said, ...m } = n; arr(slips).forEach(s => { m[s.k] = s.said; }); if (isNum(bal_said)) m.balance_kcal = bal_said; o.nutrition = m; } return o; };
+    const txt = JSON.stringify({ ...D, daily: D.daily.map(own) }), n = `${D.sessions.length} sessions, ${D.daily.length} days`;
     try { await navigator.clipboard.writeText(txt); $('#cpyMsg').textContent = `Copied: ${n}.`; }
     catch { $('#cpyMsg').innerHTML = `Copy was blocked here. Select all the text below and copy it (${esc(n)}):<textarea id="cpyTxt" readonly spellcheck="false" style="min-height:120px;margin-top:8px"></textarea>`; const a = $('#cpyTxt'); a.value = txt; a.focus(); a.select(); }
   }
@@ -2512,9 +2527,9 @@ async function apiLoad1(quiet) {
     }
     lastLoad = Date.now(); UPD = j.updates || [];
     if (!j.data) return useSample('Connected, but the Sheet has no data yet. Import it there (Ironman → Import JSON…). Showing sample data.');
-    const same = SRC === 'api' && JSON.stringify(j.data) === localStorage.getItem(CK);
+    const raw = JSON.stringify(j.data), same = SRC === 'api' && raw === localStorage.getItem(CK); // the copy is kept as it came, before norm() changes it
     D = j.data; norm(); SRC = 'api'; NOTE = '';
-    try { localStorage.setItem(CK, JSON.stringify(j.data)); localStorage.setItem(CKT, new Date().toISOString()); } catch {}
+    try { localStorage.setItem(CK, raw); localStorage.setItem(CKT, new Date().toISOString()); } catch {}
     loading = false;
     if (!same || !quiet || inflight?.loud) render();
   } catch (e) {
@@ -2556,7 +2571,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612230016';
+const APP_V = '202612250751';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
