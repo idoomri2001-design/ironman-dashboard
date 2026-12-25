@@ -682,12 +682,11 @@ function readyMore(chips, extra, note) {
   if (!chips && !strip && !note) return '';
   return `<details class="rnote"${ddKeep('ready')}><summary><span class="rsum">${sum ? `14 days: ${sum}` : 'Details'}</span></summary><div class="rin">${chips}${strip}${note ? `<p>${esc(note)}</p>` : ''}</div></details>`;
 }
-// Everything the coach still owes or got wrong, in one line on the Today screen. Tap to see it; one button sends it to him.
+// Everything the coach still owes or got wrong, folded into one line on the Today screen. The coach opens this list and works through it, so there is nothing to send.
 function owedCard() {
   const L = Coach.dataCheck(D, today(), nowMin()); if (!L.length || SRC === 'sample') return '';
-  const told = toldAt('fix');
-  return `<details class="card owe"${ddKeep('owe')}><summary><i aria-hidden="true">!</i><span><b>Waiting for the coach</b><small>${plural(L.length, 'thing')} missing or wrong${told ? ` · sent ${esc(told)}` : ''}</small></span></summary>
-    <ul class="dck">${L.map(x => `<li${x.id ? ddA('s:' + x.id) : ''}>${esc(x.text)}</li>`).join('')}</ul><div class="acts"><button class="btn ghost" data-dd="tell:fix">${told ? 'Send again' : 'Send the list to the coach'}</button></div></details>`;
+  return `<details class="card owe"${ddKeep('owe')}><summary><i aria-hidden="true">!</i><span><b>Waiting for the coach</b><small>${plural(L.length, 'thing')} missing or wrong</small></span></summary>
+    <ul class="dck">${L.map(x => `<li${x.id ? ddA('s:' + x.id) : ''}>${esc(x.text)}</li>`).join('')}</ul><p class="sub" style="margin:0">Nothing for you to do. An item goes away once the coach fixes it.</p></details>`;
 }
 function scrToday() {
   const t = today(), dy = D.daily.find(x => x.date === t && Coach.hasMorning(x)) || null, ld = dy || lastDaily(), m = dy || {};
@@ -2571,7 +2570,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612250751';
+const APP_V = '202612250753';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
