@@ -272,8 +272,28 @@ const Coach = (() => {
   const TXT = /(^|_)(id|label|name|pace|note|time|date|start|end|title|kind|status|at)$/;
   const nums = o => { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = { ...o }; for (const [k, v] of Object.entries(r)) if (typeof v === 'string' && !TXT.test(k) && /^-?\d+(\.\d+)?$/.test(v.trim())) r[k] = +v; return r; };
   const VERDICTS = ['on_target', 'harder', 'easier', 'partial', 'missed'], asList = v => typeof v === 'string' ? (v.trim() ? [v.trim()] : []) : v;
+  // Running dynamics from the chest strap: ground contact time, its balance (left side), vertical oscillation and ratio, stride length.
+  const DYN = ['gct_ms', 'gct_balance_left_pct', 'vertical_osc_cm', 'vertical_ratio_pct', 'stride_m'];
+  const DYN_AS = { gct_ms: ['avg_gct_ms', 'ground_contact_ms', 'ground_contact_time_ms', 'avg_ground_contact_time_ms', 'gct'], gct_balance_left_pct: ['gct_balance_pct', 'gct_balance', 'ground_contact_balance', 'gct_left_pct'],
+    vertical_osc_cm: ['avg_vertical_osc_cm', 'vertical_oscillation_cm', 'avg_vertical_oscillation_cm', 'vertical_osc', 'vertical_oscillation'], vertical_ratio_pct: ['avg_vertical_ratio_pct', 'vertical_ratio', 'avg_vertical_ratio'], stride_m: ['avg_stride_m', 'stride_length_m', 'avg_stride_length_m', 'stride_length'] };
+  function dynOf(o) {
+    if (!o || typeof o !== 'object') return o;
+    for (const k of DYN) {
+      let v = o[k] ?? DYN_AS[k].map(a => o[a]).find(x => x != null);
+      if (typeof v === 'string') { const n = v.match(/\d+(?:\.\d+)?/g); v = n ? (k === 'gct_balance_left_pct' && /^\s*[\d.]+\s*%?\s*R/i.test(v) ? r1(100 - +n[0]) : +n[0]) : null; } // "50.7% L / 49.3% R"
+      if (!isNum(v)) continue;
+      o[k] = k === 'stride_m' && v > 10 ? Math.round(v) / 100 : k === 'vertical_osc_cm' && v > 30 ? r1(v / 10) : v; // Garmin exports use cm for the stride and mm for the bounce
+    }
+    return o;
+  }
+  // What is usual for a run at this pace: the last runs within 20 s per km that have the number. Form changes with pace, so an easy run is never compared with a fast one.
+  function dynUsual(D, s, k) {
+    const p = paceOf(s); if (!isNum(p)) return null;
+    const L = arr(D.sessions).filter(o => o !== s && o.sport === 'run' && isDone(o) && isNum(o.actual?.[k]) && (o.date + (o.start || '')) < (s.date + (s.start || '')) && Math.abs((paceOf(o) ?? 1e9) - p) <= 20).slice(-6);
+    return L.length >= 3 ? { v: avg(L.map(o => o.actual[k])), n: L.length } : null;
+  }
   function tidyLaps(laps, steps) {
-    const L = laps.map(l => { const x = nums(l); return x && typeof x === 'object' && !isNum(x.sec) && isNum(x.min) ? { ...x, sec: Math.round(x.min * 60) } : x; });
+    const L = laps.map(l => { const x = dynOf(nums(l)); return x && typeof x === 'object' && !isNum(x.sec) && isNum(x.min) ? { ...x, sec: Math.round(x.min * 60) } : x; });
     if (!steps.length || L.some(l => isNum(l?.step))) return L;
     // No lap says which step it belongs to. One lap per step is clear; else only what the names make clear.
     if (L.length === steps.length) return L.map((l, i) => l && ({ ...l, step: i + 1 }));
@@ -285,6 +305,7 @@ const Coach = (() => {
     const r = nums(s);
     if (r.actual && typeof r.actual === 'object') {
       const a = r.actual = nums(r.actual);
+      if (r.sport === 'run') dynOf(a);
       if (!isNum(a.sec) && isNum(a.min)) a.sec = Math.round(a.min * 60);
       if (a.avg_cadence == null && isNum(a.cadence)) a.avg_cadence = a.cadence;
       if (a.max_cadence == null && isNum(a.cadence_max)) a.max_cadence = a.cadence_max;
@@ -672,7 +693,7 @@ const Coach = (() => {
   }
   // What the coach must fill in, and by when. now = minutes since midnight: today's morning and yesterday's food are due at 10:00,
   // a session of today three hours after it started.
-  const MUST = { from: '2026-12-23', morning: 600, after: 180,
+  const MUST = { from: '2026-12-23', dyn: '2026-12-26', morning: 600, after: 180,
     day: ['sleep_score', 'sleep_hours', 'bedtime', 'wake_time', 'rhr_bpm', 'hrv_overnight_ms', 'hrv_status', 'readiness_flag', 'readiness_score', 'readiness_reason'],
     food: ['kcal_in', 'protein_g', 'carbs_g', 'fat_g', 'kcal_out', 'balance_kcal'], review: ['verdict', 'score', 'headline', 'summary', 'went_well', 'next_time'] };
   const lacks = (o, L) => L.filter(k => { const v = o?.[k]; return v == null || v === '' || (Array.isArray(v) && !v.length); });
@@ -688,6 +709,8 @@ const Coach = (() => {
       if (isExtra(s) || !isDone(s) || s.date < from || s.date > t) continue;
       const a = lacks(s.actual, ['min', 'avg_hr', 'load', 'calories', 'rpe', ...(isStrength(s) ? [] : ['km', 'laps'])]), r = lacks(s.review, MUST.review);
       if (a.length) add(s, `actual is missing ${a.join(', ')}`);
+      // null says the strap was not worn. Only a field that was never written is asked for.
+      if (s.sport === 'run' && s.date >= MUST.dyn) { const d = DYN.filter(k => !(k in s.actual)); if (d.length) add(s, `no running dynamics: ${d.join(', ')} (null if the chest strap was not worn)`); }
       if (r.length) add(s, r.length === MUST.review.length ? 'no coach review' : `the review is missing ${r.join(', ')}`);
     }
     for (const s of arr(D.sessions)) {
@@ -800,7 +823,7 @@ const Coach = (() => {
     isNum, arr, pd, ymd, addD, shift, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
-    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, ruleFlag, tidy, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
+    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, ruleFlag, tidy, DYN, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
     WEEK, weekTotals, weekCall, weekCheck, effortSplit, similar, longestBefore, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
     insights, wrongPace, owed, dataCheck, secOf, segments, tellText
   };

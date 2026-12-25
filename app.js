@@ -412,7 +412,7 @@ function lapsBlock(s) {
     R.splice(0, R.length, ...KEEP.map(m => R.find(r => r[0] === m)).filter(r => r && (r[1] != null || r[2] != null)));
     const tbl = st ? `<div class="pva"><span></span><b>Planned</b><b>Actual</b>${R.map(([m, p, a]) => `<span class="m">${m}</span><span class="p">${p ?? '—'}</span><span class="a">${a ?? '—'}</span>`).join('')}</div>`
       : `<div class="pva one"><span></span><b>Actual</b>${R.filter(r => r[2] != null).map(([m, , a]) => `<span class="m">${m}</span><span class="a">${a}</span>`).join('')}</div>`;
-    return `<li style="--k:${zcol(z)}"><div class="lh"><span class="kl">${esc(head)}</span><span class="lt">${tk}</span></div>${tbl}${own(l) || wordy(l) ? `<div class="sx">${esc([wordy(l) ? l.label : '', own(l)].filter(Boolean).join('. '))}</div>` : ''}</li>`;
+    return `<li style="--k:${zcol(z)}"><div class="lh"><span class="kl">${esc(head)}</span><span class="lt">${tk}</span></div>${tbl}${sp === 'run' && Coach.DYN.some(k => isNum(l[k])) ? `<div class="sx">${esc([['gct_ms', 'contact '], ['gct_balance_left_pct', 'L/R '], ['vertical_osc_cm', 'bounce '], ['stride_m', 'stride ']].filter(([k]) => isNum(l[k])).map(([k, w]) => w + DYN_F[k](l[k])).join(' · '))}</div>` : ''}${own(l) || wordy(l) ? `<div class="sx">${esc([wordy(l) ? l.label : '', own(l)].filter(Boolean).join('. '))}</div>` : ''}</li>`;
   }).join('');
   // One summary per repeated step: how the reps went against the target.
   const sum = Object.values(grp).filter(g => g.n > 1 && !side(g.st)).map(g => `<div class="lsum"><b>${esc(g.st.label || WK_KIND[g.st.kind] || 'Set')} · ${g.n} reps</b>
@@ -1569,15 +1569,17 @@ const MET = {
   acute_load: { l: 'Acute load', up: null, c: 'var(--bike)' },
 };
 const mFmt = (k, v) => !isNum(v) ? null : MET[k]?.f ? MET[k].f(v) : `${r1(v)}${MET[k]?.u ? ' ' + MET[k].u : ''}`;
-const SMET = { min: 'Time', km: 'Distance', pace: 'Pace', avg_hr: 'Avg HR', avg_power: 'Avg power', load: 'Load', calories: 'Calories', avg_swolf: 'SWOLF', avg_strokes_per_length: 'Strokes / 50m' };
+const SMET = { min: 'Time', km: 'Distance', pace: 'Pace', avg_hr: 'Avg HR', avg_power: 'Avg power', load: 'Load', calories: 'Calories', avg_swolf: 'SWOLF', avg_strokes_per_length: 'Strokes / 50m', gct_ms: 'Ground contact', gct_balance_left_pct: 'Left / right', vertical_osc_cm: 'Bounce', vertical_ratio_pct: 'Vertical ratio', stride_m: 'Stride length' };
 // Swim-only metrics, shown on done swims when Garmin synced them.
 const SWIM_KEYS = ['avg_swolf', 'avg_cadence', 'avg_strokes_per_length'];
 const findSes = id => D.sessions.find(s => sesId(s) === id) || null;
 const paceLbl = sp => sp === 'bike' ? 'Speed' : 'Pace';
 const smVal = (s, k) => k === 'min' && isStrength(s) ? null : k === 'pace' ? paceOf(s) : (isNum(s.actual?.[k]) ? s.actual[k] : null);
-const smFmt = (sp, k, v) => !isNum(v) ? null : k === 'pace' ? (sp === 'bike' ? `${r1(v)} km/h` : `${mss(v)} /${sp === 'swim' ? '100m' : 'km'}`) : k === 'min' ? hm(v) : k === 'km' ? `${r1(v)} km` : k === 'avg_hr' ? `${Math.round(v)} bpm` : k === 'avg_power' ? `${Math.round(v)} W` : k === 'calories' ? `${kc(v)} kcal` : k === 'avg_swolf' || k === 'avg_cadence' ? String(Math.round(v)) : `${r1(v)}`;
+const DYN_KEYS = ['avg_cadence', ...Coach.DYN];
+const DYN_F = { gct_ms: v => `${Math.round(v)} ms`, gct_balance_left_pct: v => `${r1(v)} / ${r1(100 - v)}`, vertical_osc_cm: v => `${r1(v)} cm`, vertical_ratio_pct: v => `${r1(v)}%`, stride_m: v => `${v.toFixed(2)} m` };
+const smFmt = (sp, k, v) => !isNum(v) ? null : DYN_F[k] ? DYN_F[k](v) : k === 'pace' ? (sp === 'bike' ? `${r1(v)} km/h` : `${mss(v)} /${sp === 'swim' ? '100m' : 'km'}`) : k === 'min' ? hm(v) : k === 'km' ? `${r1(v)} km` : k === 'avg_hr' ? `${Math.round(v)} bpm` : k === 'avg_power' ? `${Math.round(v)} W` : k === 'calories' ? `${kc(v)} kcal` : k === 'avg_swolf' || k === 'avg_cadence' ? String(Math.round(v)) : `${r1(v)}`;
 const smLbl = (sp, k) => k === 'pace' ? paceLbl(sp) : k === 'avg_cadence' ? (sp === 'swim' ? 'Stroke Rate (spm)' : 'Cadence') : SMET[k] || k;
-const higherBetter = (sp, k) => k === 'pace' ? sp === 'bike' : k === 'avg_hr' || k === 'avg_cadence' ? null : k === 'avg_swolf' || k === 'avg_strokes_per_length' ? false : true;
+const higherBetter = (sp, k) => k === 'pace' ? sp === 'bike' : k === 'avg_hr' || k === 'avg_cadence' || DYN_F[k] ? null : k === 'avg_swolf' || k === 'avg_strokes_per_length' ? false : true;
 const TEST_SPORT = { CSS: 'swim', FTP: 'bike', LTHR: 'run' };
 const zlbl = k => k === 'css_s_per_100' ? 'CSS pace' : k.replace(/_/g, ' ').replace(/\bw\b/, '(W)').replace(/\bbpm\b/, '(bpm)').replace(/\bftp\b/i, 'FTP').replace(/\bz(\d)\b/i, 'Z$1').replace(/\bhr\b/i, 'HR').replace(/\blthr\b/i, 'LTHR').replace(/^./, c => c.toUpperCase());
 const zfmt = v => Array.isArray(v) ? v.map(x => esc(x)).join('–') : (v && typeof v === 'object' ? esc(JSON.stringify(v)) : esc(v));
@@ -1718,6 +1720,16 @@ function likeTable(s, like) {
     + `<table class="cmp"><thead><tr><th>Date</th>${K.map(k => `<th>${esc(hd[k])}</th>`).join('')}</tr></thead><tbody>${done ? row(s, 'This one', true) : ''}${like.map(o => row(o, fd(o.date, { day: 'numeric', month: 'short', ...(o.date.slice(0, 4) !== today().slice(0, 4) ? { year: '2-digit' } : {}) }))).join('')}</tbody></table>`;
 }
 const fuelBlock = s => { const F = Coach.fuel(s); return !F ? '' : h3('Fuel') + `<div class="fl3">${[['Before', F.before], ['During', F.during], ['After', F.after]].map(([k, v]) => `<div><b>${k}</b><span>${esc(v)}</span></div>`).join('')}</div>`; };
+// How the run looked: cadence, and the chest strap's running dynamics when the coach sent them. Each number against the usual at this pace.
+function dynBlock(s) {
+  if (s.sport !== 'run') return '';
+  const K = DYN_KEYS.filter(k => isNum(smVal(s, k))); if (!K.length) return '';
+  const U = Object.fromEntries(K.map(k => [k, Coach.dynUsual(D, s, k)])), n = Math.max(0, ...Object.values(U).map(u => u?.n || 0)), L = s.actual.gct_balance_left_pct, side = isNum(L) && (L > 52 || L < 48) ? (L > 50 ? 'left' : 'right') : null;
+  const d = k => { const u = U[k]; if (!u || k === 'gct_balance_left_pct') return ''; const x = smVal(s, k) - u.v, z = { avg_cadence: 1, gct_ms: 3, vertical_osc_cm: .2, vertical_ratio_pct: .2, stride_m: .02 }[k]; return `<span class="eq">${Math.abs(x) < z ? 'as usual' : `${x > 0 ? '+' : '−'}${esc(k === 'stride_m' ? Math.abs(x).toFixed(2) : String(k === 'gct_ms' || k === 'avg_cadence' ? Math.round(Math.abs(x)) : r1(Math.abs(x))))} vs usual`}</span>`; };
+  return h3('Running form · tap for history') + sts(K.map(k => st(smLbl('run', k), k === 'avg_cadence' ? `${Math.round(smVal(s, k))} spm` : smFmt('run', k, smVal(s, k)), 'sm:run:' + k, k === 'gct_balance_left_pct' ? `<span class="eq">${side ? `more time on the ${side}` : '% of contact, even'}</span>` : d(k))))
+    + (n ? `<p class="sub" style="margin:0">Usual = up to ${n} earlier runs at about this pace.</p>` : '')
+    + (side ? `<p class="sub" style="margin:4px 0 0">Over 52% on one side. Tell the coach if a knee, shin or hamstring hurts.</p>` : '');
+}
 function ddSes(id) {
   const s = findSes(id); if (!s) return '<div class="empty">This session is no longer in the data.</div>';
   const a = s.actual || {}, sp = s.sport, done = s.status === 'done', plan = (s.status || 'planned') === 'planned', wn = Coach.weekOfSes(D, s), dy = D.daily.find(d => d.date === s.date);
@@ -1733,6 +1745,7 @@ function ddSes(id) {
   return head + (s.review ? `<div class="ddrv">${reviewView(s)}</div>` : '') + actions(s)
     + (keys.length ? h3('Activity · tap for history') + sts(keys.map(k => st(smLbl(sp, k), k === 'min' && isNum(durSec(a)) ? hms(durSec(a)) : smFmt(sp, k, smVal(s, k)), 'sm:' + sp + ':' + k, k === 'min' && pl != null ? `<span class="${pl >= 90 ? 'up' : 'eq'}">${pl}% of ${esc(hm(s.planned_min))}</span>` : ''))) : '<div class="nd">No activity data synced.</div>')
     + safe('like', () => likeTable(s, like))
+    + safe('form', () => dynBlock(s))
     + safe('drift', () => driftBlock(s))
     + safe('laps', () => lapsBlock(s))
     + wxBlock(s)
@@ -1753,11 +1766,11 @@ function ddSesMetric(arg) {
   const best = hb == null ? null : ss.reduce((b, s) => b == null || (hb ? smVal(s, k) > smVal(b, k) : smVal(s, k) < smVal(b, k)) ? s : b, null);
   const last = ss.slice(-60), xs = last.map(s => s.date), lv = last.map(s => smVal(s, k));
   const roll = lv.map((_, i) => avg(lv.slice(Math.max(0, i - 4), i + 1)));
-  const axis = k === 'pace' ? (sp === 'bike' ? r1 : mss) : k === 'min' ? hm : r1;
+  const axis = k === 'stride_m' ? v => v.toFixed(2) : k === 'pace' ? (sp === 'bike' ? r1 : mss) : k === 'min' ? hm : r1;
   return ddH(`${esc(SPORT_NAME[sp] || sp)} · ${esc(L)}`, `${ss.length} sessions with data`, sc(sp))
     + sts([st('Latest', f(vals[vals.length - 1]), 's:' + sesId(ss[ss.length - 1]), esc(fd(ss[ss.length - 1].date, { day: 'numeric', month: 'short' }))),
       st('Avg · last 4 weeks', f(avg(in4)), null, in4.length ? `${in4.length} sessions` : 'no sessions'), st('Avg · all', f(avg(vals))),
-      best ? st(hb ? 'Best' : 'Fastest', f(smVal(best, k)), 's:' + sesId(best), esc(fd(best.date, { day: 'numeric', month: 'short', year: '2-digit' }))) : st('Range', `${String(f(Math.min(...vals))).replace(/ .*$/, '')}–${f(Math.max(...vals))}`)])
+      best ? st(hb ? 'Best' : 'Fastest', f(smVal(best, k)), 's:' + sesId(best), esc(fd(best.date, { day: 'numeric', month: 'short', year: '2-digit' }))) : st('Range', k === 'gct_balance_left_pct' ? `${r1(Math.min(...vals))}–${r1(Math.max(...vals))}` : `${String(f(Math.min(...vals))).replace(/ .*$/, '')}–${f(Math.max(...vals))}`)])
     + h3(`Per session · last ${last.length}`) + ddc((W, H) => lineSvg(W, H, xs, [{ l: L, f, vals: lv, color: sc(sp), dots: true, w: 1.2, op: .75 }, { l: '5-session avg', f, vals: roll, color: 'var(--accent)', w: 2.5 }], { fmt: axis, inv: k === 'pace' && sp !== 'bike', zero: k === 'min' || k === 'km', dd: last.map(s => 's:' + sesId(s)), titles: last.map(s => fd(s.date, { weekday: 'short', day: 'numeric', month: 'short', year: '2-digit' }) + ' · ' + (s.title || '')) }))
     + `<div class="lg">${lgi(sc(sp), 'Each session')}${lgi('var(--accent)', '5-session avg')}${k === 'pace' && sp !== 'bike' ? '<span>Higher = faster</span>' : ''}</div>`
     + h3('Sessions') + ss.slice(-20).reverse().map(s => sesRow(s, f(smVal(s, k)))).join('');
@@ -1769,7 +1782,7 @@ function ddSport(sp) {
   const str = sp === 'rings', since = ymd(addD(pd(t), -83)), d12 = done.filter(s => s.date >= since);
   const sum = (a, k) => a.reduce((x, s) => x + (isNum(s.actual?.[k]) ? s.actual[k] : 0), 0);
   const wks = volWeeks(ymd(addD(pd(t), -26 * 7)), t), lab = wks.map(wkLabel), vals = wks.map(w => str ? sesIn(w.start, w.end).filter(s => s.sport === sp && s.status === 'done').length : wkMin(w, sp) / 60);
-  const keys = ['pace', 'avg_hr', 'avg_power', 'km', 'min'].filter(k => done.some(s => isNum(smVal(s, k))));
+  const keys = ['pace', 'avg_hr', 'avg_power', 'km', 'min', ...(sp === 'run' ? DYN_KEYS : [])].filter(k => done.some(s => isNum(smVal(s, k))));
   const longest = str ? null : done.filter(s => isNum(s.actual?.min)).sort((a, b) => b.actual.min - a.actual.min)[0];
   const farthest = done.filter(s => isNum(s.actual?.km)).sort((a, b) => b.actual.km - a.actual.km)[0];
   const skipped = all.filter(s => s.status === 'skipped').length;
@@ -2570,7 +2583,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612250753';
+const APP_V = '202612250803';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
