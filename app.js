@@ -509,13 +509,20 @@ const keyPill = s => isKey(s) ? '<span class="pill q">★ Key session</span>' : 
 
 // ---------- today against this morning ----------
 // The coach's own change for the day comes first. Without one, the plan's rules for a yellow or red morning are shown (coach.js).
-function adjustOf(s) {
-  const t = today(), m = s.date === t && s.status === 'planned' ? D.daily.find(x => x.date === t) : null; if (!m) return null;
+function adviceRaw(s, m) {
+  if (s.status !== 'planned') return null; const t = today();
   return Coach.adjust(D, s, m.readiness_flag, { planChange: m.flag_said ? null : m.plan_change, redBefore: D.daily.find(x => x.date === ymd(addD(pd(t), -1)))?.readiness_flag === 'red' });
 }
+// "I'm doing it as planned": the athlete's own answer to the advice, on this phone and for today only. Or the coach wrote it down.
+const ownDay = () => { const a = keep.get('im_own'); return a?.day === today() ? arr(a.ids) : []; };
+function ownSet(id, on) { const L = ownDay().filter(x => x !== id); if (on) L.push(id); keep.set('im_own', L.length ? { day: today(), ids: L } : null); }
+const adviceOf = s => { const m = s.date === today() ? D.daily.find(x => x.date === s.date) : null, a = m && adviceRaw(s, m); return a ? { a, tap: ownDay().includes(sesId(s)), said: Coach.ownChoice(s, m.readiness_flag) } : null; };
+function adjustOf(s) { const x = adviceOf(s); return !x || x.tap || x.said ? null : x.a; }
 function adjustBox(s) {
-  const a = adjustOf(s); if (!a) return '';
-  return `<div class="adj" style="--fc:var(--${a.flag})"><b>${esc(a.head)}</b><p>${esc(a.why)}${a.twice ? ' Second red morning in a row: rest is the better choice.' : ''}</p><small>${a.own ? 'From the coach’s conditions for this session.' : 'From the plan’s rules.'} The coach has the last word.</small></div>`;
+  const x = adviceOf(s); if (!x) return '';
+  const a = x.a, id = esc(sesId(s)), moves = a.skip || a.easy || (isNum(a.min) && isNum(a.was) && a.min < a.was);
+  if (x.tap || x.said) return !moves ? '' : `<div class="adj own" style="--fc:var(--tint)"><b>As planned: your choice</b><p>${a.flag === 'red' ? 'This is a red morning, so rest is still the safer option.' : 'This is a yellow morning.'} Stop on pain, and cut it short if your heart rate climbs at the same pace.</p>${x.tap ? `<button class="lnkb" data-own="${id}" data-on="">Show the advice again</button>` : ''}</div>`;
+  return `<div class="adj" style="--fc:var(--${a.flag})"><b>${esc(a.head)}</b><p>${esc(a.why)}${a.twice ? ' Second red morning in a row: rest is the better choice.' : ''}</p><small>${a.own ? 'From the coach’s conditions for this session.' : 'From the plan’s rules.'} The coach has the last word.</small>${moves ? `<button class="lnkb" data-own="${id}" data-on="1">I’m doing it as planned</button>` : ''}</div>`;
 }
 function actions(s) {
   if (s.date !== today() || s.review || !['planned', 'done'].includes(s.status || 'planned')) return '';
@@ -2449,6 +2456,7 @@ document.addEventListener('click', async e => {
   if (!t) return;
   if (t.dataset.tf || t.dataset.tcopy) return tellClick(t);
   if (t.dataset.ddgo) return ddGo(t.dataset.ddgo);
+  if ('own' in t.dataset) { ownSet(t.dataset.own, !!t.dataset.on); render(); return; }
   if (t.dataset.rdone) { const id = t.dataset.rdone; readSet(id, !readLog().read[id]); render(); }
   if (t.dataset.news) { keep.set('im_news', t.dataset.news); render(); }
   else if (t.dataset.hm) { HS.m = t.dataset.hm; render(); }
@@ -2583,7 +2591,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612250803';
+const APP_V = '202612260909';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

@@ -286,10 +286,12 @@ const Coach = (() => {
     }
     return o;
   }
+  // The belt sets the pace, but the watch guesses the distance, so on a treadmill its stride and the ratio built on it are not to be trusted.
+  const BELT = ['stride_m', 'vertical_ratio_pct'];
   // What is usual for a run at this pace: the last runs within 20 s per km that have the number. Form changes with pace, so an easy run is never compared with a fast one.
   function dynUsual(D, s, k) {
-    const p = paceOf(s); if (!isNum(p)) return null;
-    const L = arr(D.sessions).filter(o => o !== s && o.sport === 'run' && isDone(o) && isNum(o.actual?.[k]) && (o.date + (o.start || '')) < (s.date + (s.start || '')) && Math.abs((paceOf(o) ?? 1e9) - p) <= 20).slice(-6);
+    const p = paceOf(s), belt = BELT.includes(k); if (!isNum(p) || (belt && indoorRun(s))) return null;
+    const L = arr(D.sessions).filter(o => o !== s && o.sport === 'run' && isDone(o) && !(belt && indoorRun(o)) && isNum(o.actual?.[k]) && (o.date + (o.start || '')) < (s.date + (s.start || '')) && Math.abs((paceOf(o) ?? 1e9) - p) <= 20).slice(-6);
     return L.length >= 3 ? { v: avg(L.map(o => o.actual[k])), n: L.length } : null;
   }
   function tidyLaps(laps, steps) {
@@ -301,15 +303,37 @@ const Coach = (() => {
     const W = at(x => x?.kind === 'warmup'), M = at(x => ['work', 'main'].includes(x?.kind)), C = at(x => x?.kind === 'cooldown');
     return L.map(l => { const n = String(l?.label || ''), k = /^warm/i.test(n) ? W : /^rep\b/i.test(n) ? M : /^cool/i.test(n) ? C : null; return k ? { ...l, step: k } : l; });
   }
+  // Distance, time and cadence give the stride. A lap whose stride says otherwise carries the numbers of another lap: better none than wrong ones.
+  function lapDyn(l) {
+    if (!l || ![l.km, l.sec, l.cadence, l.stride_m].every(isNum) || l.km < .2 || !(l.sec > 0) || !(l.cadence > 0) || !(l.stride_m > 0)) return l;
+    if (Math.abs(l.km * 60000 / l.sec / l.cadence / l.stride_m - 1) <= .08) return l;
+    const r = { ...l }; for (const k of DYN) r[k] = null; return r;
+  }
+  // A planned workout under the names the app reads.
+  const STEP_AS = { hr_bpm: ['hr', 'hr_range', 'hr_range_bpm', 'heart_rate'], cadence_rpm: ['cadence', 'cadence_spm'], power_w: ['power', 'watts'], pace: ['pace_range', 'target_pace'], text: ['description', 'desc'], label: ['name'] };
+  function tidyWork(w, s) {
+    const r = { ...w }, easy = !isQ(s);
+    for (const k of ['conditions', 'notes']) if (typeof r[k] === 'string') r[k] = asList(r[k]);
+    if (!r.garmin && r.garmin_name) r.garmin = r.garmin_name;
+    if (Array.isArray(r.steps)) r.steps = r.steps.map(q => {
+      if (!q || typeof q !== 'object') return q;
+      const x = nums(q), n = String(x.label || x.name || x.text || '');
+      for (const [k, L] of Object.entries(STEP_AS)) if (x[k] == null) { const a = L.find(a => x[a] != null); if (a) x[k] = x[a]; }
+      if (!x.kind) x.kind = /^warm/i.test(n) ? 'warmup' : /^cool/i.test(n) ? 'cooldown' : /^(rest|recover)/i.test(n) ? 'recovery' : isStrength(s) ? 'set' : easy ? 'steady' : 'work';
+      return x;
+    });
+    return r;
+  }
   function tidySession(s) {
     const r = nums(s);
+    if (r.workout && typeof r.workout === 'object' && !Array.isArray(r.workout)) r.workout = tidyWork(r.workout, r);
     if (r.actual && typeof r.actual === 'object') {
       const a = r.actual = nums(r.actual);
       if (r.sport === 'run') dynOf(a);
       if (!isNum(a.sec) && isNum(a.min)) a.sec = Math.round(a.min * 60);
       if (a.avg_cadence == null && isNum(a.cadence)) a.avg_cadence = a.cadence;
       if (a.max_cadence == null && isNum(a.cadence_max)) a.max_cadence = a.cadence_max;
-      if (Array.isArray(a.laps)) a.laps = tidyLaps(a.laps, arr(r.workout?.steps));
+      if (Array.isArray(a.laps)) a.laps = tidyLaps(a.laps, arr(r.workout?.steps)).map(l => r.sport === 'run' && !indoorRun(r) ? lapDyn(l) : l);
     }
     if (r.review && typeof r.review === 'object') {
       const v = r.review = nums(r.review);
@@ -326,10 +350,13 @@ const Coach = (() => {
     return out;
   }
   const balState = b => b <= -150 ? 'deficit' : b >= 150 ? 'surplus' : 'balanced';
+  // "vitamin_d_mcg" is vit_d_mcg. A food may also keep its vitamins one level down, in its own micros.
+  const vit = o => { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = nums(o); for (const k of Object.keys(r)) if (/^vitamin_/.test(k)) { const n = k.replace('vitamin_', 'vit_').replace('vit_b12', 'b12'); if (r[n] == null) r[n] = r[k]; delete r[k]; } return r; };
+  const tidyMeal = m => { const r = nums(m); if (r && Array.isArray(r.foods)) r.foods = r.foods.map(f => f && typeof f === 'object' ? vit({ ...(f.micros && typeof f.micros === 'object' ? f.micros : {}), ...f }) : f); return r; };
   function tidyFood(n, date) {
-    const r = nums(n);
+    const r = nums(n); for (const k of ['micros', 'micro_targets']) if (r[k]) r[k] = vit(r[k]);
     if (!arr(r.meals).length && arr(r.foods).length) r.meals = r.foods.filter(f => f && typeof f === 'object').map(f => ({ time: f.time, name: f.name || f.food, kcal: f.kcal, protein_g: f.protein_g, carbs_g: f.carbs_g, fat_g: f.fat_g, estimated: true, foods: [f] }));
-    if (Array.isArray(r.meals)) r.meals = r.meals.map(nums);
+    if (Array.isArray(r.meals)) r.meals = r.meals.map(tidyMeal);
     if (date < RULES_FROM) return r;
     const slips = foodSlips(r); for (const x of slips) r[x.k] = x.sum;
     if (slips.length) r.slips = [...arr(n.slips), ...slips];
@@ -381,6 +408,14 @@ const Coach = (() => {
   const lowHr = D => isNum(D.zones?.run?.z3_floor_bpm) ? D.zones.run.z3_floor_bpm : isNum(D.zones?.run?.hr_max_bpm) ? Math.round(D.zones.run.hr_max_bpm * .7) : null;
   // What the plan's rules do to a session on a yellow or red morning. Returns null when there is nothing to change:
   // a green morning, a session the coach already adapted, or a day the coach already decided on (plan_change).
+  // The athlete may decide to do the session as planned. When the coach wrote that down for this colour ("Yellow morning, ... chose the full 75"),
+  // the advice has been answered. Only a sentence that names the colour of this morning counts: a decision about something else must not hide it.
+  function ownChoice(s, flag) {
+    if (!s || !['yellow', 'red'].includes(flag)) return false;
+    const T = [s.description, ...asArr(s.workout?.conditions), ...asArr(s.workout?.notes)].filter(x => typeof x === 'string').flatMap(x => x.split(/[.!?;\n]+/));
+    return T.some(x => new RegExp(`\\b${flag}\\b`, 'i').test(x) && /\b(chose|chosen|decided|despite|anyway)\b|\b(per|by) (\w+['’]?s? ){0,2}decision\b|\w['’]s decision\b/i.test(x) && !/\bnot\b|\bcut\b|shorten|instead/i.test(x));
+  }
+  const asArr = v => Array.isArray(v) ? v : v == null ? [] : [v];
   function adjust(D, s, flag, o = {}) {
     if (!s || s.status !== 'planned' || !['yellow', 'red'].includes(flag) || o.planChange) return null;
     if (/\bcut\b|shorten|reduced|low hr|\blight\b/i.test(s.title || '')) return null;
@@ -823,7 +858,7 @@ const Coach = (() => {
     isNum, arr, pd, ymd, addD, shift, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
-    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, ruleFlag, tidy, DYN, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, bedMin, bedStats, tonight,
+    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, ruleFlag, tidy, DYN, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
     WEEK, weekTotals, weekCall, weekCheck, effortSplit, similar, longestBefore, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
     insights, wrongPace, owed, dataCheck, secOf, segments, tellText
   };
