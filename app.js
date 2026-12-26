@@ -752,7 +752,7 @@ function weekCheckCard(n) {
   const K = Coach.weekCheck(D, n, today()); if (!K || !K.rows.length) return '';
   const nx = K.next, hrsN = nx && isNum(nx.hours) ? ` (${hh(nx.hours)})` : '', calm = 'var(--yellow)', good = 'var(--green)';
   // Once the coach has closed the week, that decision is the headline. The checks stay below it.
-  const V = K.call ? [K.call.go === 'hold' ? 'Coach’s decision: hold the volume' : 'Coach’s decision: move on', K.call.go === 'hold' ? calm : good, `${nx?.recovery ? `Next week is lighter by plan${hrsN}.` : K.call.go === 'hold' ? 'Repeat this week’s hours before adding more.' : `Next week as planned${hrsN}.`}${K.call.why ? ` Reason: ${K.call.why}.` : ''}`]
+  const V = K.call ? [K.call.go === 'hold' ? 'Coach’s decision: hold the volume' : K.call.go === 'plan' ? 'Coach’s decision: follow the plan' : 'Coach’s decision: move on', K.call.go === 'hold' ? calm : good, `${nx?.recovery ? `Next week is lighter by plan${hrsN}.` : K.call.go === 'hold' ? 'Repeat this week’s hours before adding more.' : `Next week as planned${hrsN}.`}${K.call.why ? ` Reason: ${K.call.why}.` : ''}`]
     : !K.over ? (K.bad.length ? ['Adding volume will wait', calm, 'One of the checks below already says so. Finish the week calmly.'] : ['On track', good, 'Every check is fine so far.'])
     : nx?.recovery ? [K.verdict === 'hold' ? 'Recovery week comes at the right time' : 'Good week. Recovery week is next', K.verdict === 'hold' ? calm : good, `Next week is lighter by plan${hrsN}. ${K.verdict === 'hold' ? 'After it, repeat this volume before adding more.' : 'After it the volume can grow.'}`]
       : K.verdict === 'hold' ? ['Hold the volume', calm, 'Repeat this week’s hours before adding more.'] : K.verdict === 'step' ? ['Ready for the next step', good, `Strong week. Next week can go up as planned${hrsN}.`] : ['Follow the plan', good, `Next week as planned${hrsN}.`];
@@ -760,7 +760,17 @@ function weekCheckCard(n) {
   return `<h2>Week check</h2><section class="card wck"><b class="wv" style="color:${V[1]}">${esc(V[0])}</b><p>${esc(V[2])}</p>
     ${K.rows.map(r => { const y = sym(r); return `<div class="chk"><i class="${y[1]}" role="img" aria-label="${y[2]}">${y[0]}</i><span>${esc(r.k)}<small>${esc(r.need)}</small></span><b>${esc(r.v)}</b></div>`; }).join('')}
     ${K.miss.length ? `<p class="sub">Missed: ${esc(K.miss.map(titleOf).join(', '))}</p>` : ''}${K.cut.length ? `<p class="sub">Cut short: ${esc(K.cut.map(titleOf).join(', '))}</p>` : ''}
-    <p class="sub">${K.call?.go === 'go' && K.bad.length ? `By the plan’s own rules the volume would wait: ${esc(K.bad.map(r => `${r.k.toLowerCase()} ${r.v} (${r.need})`).join(', '))}. The coach decided to move on.` : K.call ? 'The checks are the plan’s own rules. The coach made the final call.' : 'The plan’s own rules. The coach makes the final call.'}</p></section>`;
+    <p class="sub">${K.call && K.call.go !== 'hold' && K.bad.length ? `By the plan’s own rules the volume would wait: ${esc(K.bad.map(r => `${r.k.toLowerCase()} ${r.v} (${r.need})`).join(', '))}. The coach decided to move on.` : K.call ? 'The checks are the plan’s own rules. The coach made the final call.' : 'The plan’s own rules. The coach makes the final call.'}</p></section>`;
+}
+// What the extras gave this week, in words: what they train, and whether they stood in for easy sessions that were missed.
+const EX_GIVES = { hike: 'Easy endurance and time on your feet', climb: 'Pulling and grip strength', mobility: 'Range of motion and recovery' };
+function extrasBox(T, n, over) {
+  const X = Coach.extrasOf(D, T.ss, today()); if (!X) return ''; const said = Coach.extrasSaid(D, n);
+  const hike = X.by.some(x => x.k === 'hike'), what = X.gap.map(s => titleOf(s)).join(', '), sp = [...new Set(X.gap.map(s => s.sport))].map(k => k === 'bike' ? 'the bike' : 'your running').join(' or ');
+  const say = !hike ? '' : X.miss ? (X.share == null || !X.load ? '' : X.share >= .8 ? `You missed ${hm(X.miss)} of easy training (${what}). The hiking gave about the same training load, so your easy endurance is covered.`
+      : X.share >= .3 ? `You missed ${hm(X.miss)} of easy training (${what}). The hiking made up about ${Math.round(X.share * 10) * 10}% of its load.` : `You missed ${hm(X.miss)} of easy training (${what}). The hiking was too light to make up for it.`) + (X.load && X.share >= .3 ? ` It is not practice for ${sp}, so the week’s percentage stays the same.` : '')
+    : over ? 'No easy run or ride was missed, so the hiking came on top of the plan.' : '';
+  return `<div class="exb"><b>What the extras gave you</b>${X.by.map(x => `<p>${esc(SPORT_NAME[x.k])}: ${esc(EX_GIVES[x.k].replace(/^./, c => c.toLowerCase()))}.</p>`).join('')}${say ? `<p>${esc(say)}</p>` : ''}${said ? `<p class="sub">The coach wrote: ${esc(said)}.</p>` : ''}</div>`;
 }
 function scrWeek() {
   const cur = curWeekNo(), maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : cur, n = weekSel ?? cur;
@@ -778,7 +788,7 @@ function scrWeek() {
     <div>${ds.length ? ds.map(row).join('') : `<span class="nd">${dd > t && !T.ss.length ? '—' : 'Rest'}</span>`}${planBox(x, 'w')}</div></div>`; }).join('')}
   ${moved.length ? `<div class="day"><div class="dl"><small>Moved</small></div><div>${moved.map(s => row(s).replace('<span class="tt">', `<span class="mm">${esc(fd(s.date, { weekday: 'short', day: 'numeric' }))}</span><span class="tt">`)).join('')}</div></div>` : ''}</section>
   <div class="lg" style="margin:8px 0 0"><span><i class="ks" style="all:unset;color:var(--planned)">★</i> key session</span>${scored ? '<span>✓ on target</span><span>▲ harder</span><span>▼ easier</span><span>◐ partly done</span>' : ''}</div></div>
-  <div>${T.ss.length ? `<h2>By sport</h2><section class="card">${sportBars(T.ss, true, a && a > t)}</section>` : ''}
+  <div>${T.ss.length ? `<h2>By sport</h2><section class="card">${sportBars(T.ss, true, a && a > t)}${safe('extras', () => extrasBox(T, n, b < t || (b === t && !T.ss.some(s => s.status === 'planned'))))}</section>` : ''}
   ${safe('week check', () => weekCheckCard(n))}</div></div>`;
 }
 
@@ -1821,7 +1831,7 @@ function ddWeek(nS) {
       ...(a <= t && prevD != null ? [st('vs previous week', dlt(T.done, prevD, hm, true).replace(/<[^>]+>/g, '') || 'same')] : []),
       ...(main.length && a > t ? [st('Sessions', `${main.length}`)] : main.length ? [st('Sessions', `${cnt('done')} of ${main.length}`, null, [cnt('planned') ? `${cnt('planned')} planned` : '', cnt('skipped') ? `${cnt('skipped')} skipped` : ''].filter(Boolean).join(' · ') || 'all done')] : []), ...(key.length ? [st('Key sessions', a > t ? `${key.length}` : `${key.filter(Coach.isDone).length} of ${key.length}`)] : [])])
     + h3('Sessions') + (ss.length ? ss.map(s => sesRow(s, null, { weekday: 'short', day: 'numeric' })).join('') : '<div class="nd">No sessions planned yet.</div>')
-    + (ss.length ? h3('By sport · tap for history') + sportBars(ss, true, a > t) : '')
+    + (ss.length ? h3('By sport · tap for history') + sportBars(ss, true, a > t) + safe('extras', () => extrasBox(T, n, b < t || (b === t && !ss.some(s => s.status === 'planned')))) : '')
     + (rec.length ? h3('Recovery this week') + sts(rec.map(k => st(MET[k].l + ' avg', mFmt(k, da(k)), 'm:' + k))) : '')
     + (past.length ? h3('Done vs target · every plan week so far') + ddc((W, H) => stackSvg(W, H, lab, stacks, mk, wkOpt(past)), 170) + '<div class="lg"><span>White tick = target hours</span></div>' : '');
 }
@@ -2591,7 +2601,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612260909';
+const APP_V = '202612262002';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

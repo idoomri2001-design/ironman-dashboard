@@ -468,11 +468,27 @@ const Coach = (() => {
     const target = isNum(w?.target_hours) ? w.target_hours * 60 : null, ref = planned || target || 0;
     return { w, ss, done, planned, extra, target, ref, pct: ref ? Math.round(done / ref * 100) : null };
   }
+  // What the extras gave the week. They never enter the percentage: a hike is not a swim, a ride or a run. But an easy session that was missed
+  // is mostly missing easy endurance, and a hike gives that. The two are compared by training load, not by time, because an hour of hiking is lighter than an hour on the bike.
+  // Long and hard sessions and swims are not made up: those are missed for what they teach. "ex.min" is how much of the missed easy time the hikes stand in for.
+  const EASY_LOAD = { run: 1.5, bike: .8 }; // load per easy minute, until there are three sessions of your own
+  function extrasOf(D, ss, t) {
+    const L = ss.filter(s => isExtra(s) && extraMin(s) > 0); if (!L.length) return null;
+    const sum = a => a.reduce((x, y) => x + y, 0), ld = s => isNum(s.actual?.load) ? s.actual.load : 0;
+    const by = EXTRA.map(k => { const q = L.filter(s => s.sport === k); return { k, n: q.length, min: sum(q.map(extraMin)), load: sum(q.map(ld)) }; }).filter(x => x.n);
+    const rate = sp => { const r = arr(D.sessions).filter(s => s.sport === sp && isDone(s) && s.date <= t && ['easy', 'long'].includes(kindOf(s)) && ld(s) > 0 && sesMin(s) > 0).slice(-8).map(s => ld(s) / sesMin(s)); return r.length >= 3 ? median(r) : EASY_LOAD[sp]; };
+    const gap = ss.filter(s => ['run', 'bike'].includes(s.sport) && kindOf(s) === 'easy' && planMin(s) && (s.status !== 'planned' || s.date < t))
+      .map(s => ({ s, min: Math.max(0, planMin(s) - doneMin(s)) })).filter(x => x.min >= 10 && x.min > planMin(x.s) * .2).map(x => ({ ...x, load: x.min * rate(x.s.sport) }));
+    const need = sum(gap.map(x => x.load)), miss = sum(gap.map(x => x.min)), have = by.find(x => x.k === 'hike')?.load || 0, share = need ? Math.min(1, have / need) : null;
+    return { by, load: sum(by.map(x => x.load)), gap: gap.map(x => x.s), miss, share, min: share ? miss * share : 0 };
+  }
   // The coach's own decision for a week, from its close-out line in the log: "Week 4 closed: ... Decision: advance (reason)."
+  const closeLog = (D, n) => { const L = arr(D.coach_log).filter(x => x && new RegExp(`^\\s*Week ${n} closed\\b`, 'i').test(x.change || '')).sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))); return L.length ? L[L.length - 1].change : ''; };
+  // What the coach wrote there about the extras: "Extras: hikes 5:02, load 50, covered low-aerobic volume."
+  const extrasSaid = (D, n) => (/\bExtras?:\s*(.+?)(?=\.\s|\.?$)/i.exec(closeLog(D, n)) || [])[1] || '';
   function weekCall(D, n) {
-    const L = arr(D.coach_log).filter(x => x && new RegExp(`^\\s*Week ${n} closed\\b`, 'i').test(x.change || '')).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-    const s = L.length ? L[L.length - 1].change : '', m = /\bDecision:\s*([^.(]+)(?:\(([^)]*)\))?/i.exec(s), said = m ? m[1] : s;
-    const go = /\b(?:hold|held|repeat)\b/i.test(said) ? 'hold' : m && /\b(?:advance|step up|move on|progress|follow the plan)\b/i.test(said) ? 'go' : null;
+    const s = closeLog(D, n), m = /\bDecision:\s*([^.(]+)(?:\(([^)]*)\))?/i.exec(s), said = m ? m[1] : s;
+    const go = /\b(?:hold|held|repeat)\b/i.test(said) ? 'hold' : m && /\bas planned\b/i.test(said) ? 'plan' : m && /\b(?:advance|step up|move on|progress|follow the plan)\b/i.test(said) ? 'go' : null;
     return go ? { go, why: (m?.[2] || '').trim() } : null;
   }
   // The week close-out the coach does on Saturday: hold the volume, follow the plan, or step up, and why.
@@ -483,15 +499,17 @@ const Coach = (() => {
     const days = arr(D.daily).filter(x => x.date >= a && x.date <= b && x.date <= t), red = days.filter(x => x.readiness_flag === 'red').length, yellow = days.filter(x => x.readiness_flag === 'yellow').length;
     const key = T.ss.filter(isKey), miss = key.filter(s => s.status === 'skipped' || past(s)), cut = key.filter(s => s.status === 'done' && !isTest(s) && isNum(s.planned_min) && isNum(sesMin(s)) && sesMin(s) < s.planned_min * .8);
     const drifts = T.ss.filter(s => kindOf(s) === 'long' || doneMin(s) >= 45).map(driftOf).filter(isNum), drift = drifts.length ? Math.max(...drifts) : null;
-    const rows = [];
-    if (T.pct != null) rows.push({ k: 'Time done', v: `${T.pct}%`, need: `${WEEK.hold}% or more`, ok: T.pct >= WEEK.hold ? true : over ? false : null });
+    const rows = [], ex = extrasOf(D, T.ss, t);
+    // Short on time only because easy sessions were missed, and the hikes stood in for them: no reason to hold back. It never counts as a strong week.
+    const made = T.pct != null && T.pct < WEEK.hold && !!ex && ex.min > 0 && (T.done + ex.min) / T.ref * 100 >= WEEK.hold;
+    if (T.pct != null) rows.push({ k: 'Time done', v: `${T.pct}%`, need: made ? `${WEEK.hold}% or more. The hiking makes up the easy part` : `${WEEK.hold}% or more`, ok: T.pct >= WEEK.hold || made ? true : over ? false : null });
     if (key.length) rows.push({ k: 'Key sessions', v: `${key.filter(s => s.status === 'done').length} of ${key.length}`, need: 'at most 1 missed or cut short', ok: miss.length + cut.length < WEEK.keyMissed ? (over || !left ? true : null) : false });
     if (days.length) rows.push({ k: 'Yellow and red mornings', v: `${yellow + red}`, need: `at most ${WEEK.offDays - 1}`, ok: yellow + red < WEEK.offDays ? (over ? true : null) : false });
     if (drift != null) rows.push({ k: 'Heart-rate drift, long sessions', v: `${drift}%`, need: `under ${DRIFT.good}%`, ok: drift < DRIFT.good });
     const bad = rows.filter(r => r.ok === false);
     const verdict = bad.length ? 'hold' : !over ? 'open' : T.pct >= WEEK.step && !red && !miss.length ? 'step' : 'plan';
     const nx = arr(D.weeks).find(x => x.week === n + 1) || null;
-    return { n, a, b, over, left, rows, bad, verdict, call: over ? weekCall(D, n) : null, key, miss, cut, red, yellow, drift, next: nx ? { week: nx.week, recovery: !!nx.recovery_week, hours: nx.target_hours ?? null } : null, ...T };
+    return { n, a, b, over, left, rows, bad, ex, made, verdict, call: over ? weekCall(D, n) : null, key, miss, cut, red, yellow, drift, next: nx ? { week: nx.week, recovery: !!nx.recovery_week, hours: nx.target_hours ?? null } : null, ...T };
   }
 
   // ---------- easy against hard ----------
@@ -859,7 +877,7 @@ const Coach = (() => {
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, ruleFlag, tidy, DYN, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
-    WEEK, weekTotals, weekCall, weekCheck, effortSplit, similar, longestBefore, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
+    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, effortSplit, similar, longestBefore, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
     insights, wrongPace, owed, dataCheck, secOf, segments, tellText
   };
 })();
