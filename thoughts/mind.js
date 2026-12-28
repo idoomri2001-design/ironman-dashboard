@@ -19,7 +19,7 @@ const Mind = (() => {
       .filter(w => w.length > 1 && !STOP.has(w)).map(stem).filter(w => w.length > 1);
   }
   const bag = s => { const m = new Map(); for (const w of words(s)) m.set(w, (m.get(w) || 0) + 1); return m; };
-  const textOf = t => `${t.text} ${t.urlTitle || ''}`;
+  const textOf = t => `${t.text} ${t.urlTitle || ''} ${t.by || ''}`;
 
   function weigher(bags) {
     const df = new Map();

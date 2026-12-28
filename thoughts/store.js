@@ -98,7 +98,7 @@ const Store = (() => {
       const mine = items.get(x.id);
       if (typeof x.was === 'string' && mine) {
         if (mine.data.deleted || (mine.data.book === x.data.book && (mine.data.text !== x.was || x.was === x.data.text))) continue;
-        items.set(x.id, { ...mine, data: { ...mine.data, book: x.data.book, text: mine.data.text === x.was ? x.data.text : mine.data.text }, updated: Math.max(Date.now(), mine.updated + 1), dirty: true }); n++; continue;
+        items.set(x.id, { ...mine, data: { ...mine.data, book: x.data.book, text: mine.data.text === x.was ? x.data.text : mine.data.text, ...(x.data.by && !mine.data.by && { by: x.data.by }) }, updated: Math.max(Date.now(), mine.updated + 1), dirty: true }); n++; continue;
       }
       if (x.updated > (items.get(x.id)?.updated ?? -1)) { items.set(x.id, { id: x.id, kind: x.kind, data: x.data, updated: x.updated, dirty: true }); n++; }
     }
