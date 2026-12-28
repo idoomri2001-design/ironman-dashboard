@@ -27,7 +27,8 @@ const Store = (() => {
   const list = kind => [...items.values()].filter(x => x.kind === kind && !x.data.deleted).map(show);
   const thoughts = () => sorted ||= list('thought').sort((a, b) => b.created - a.created); // shared by all who ask: not to be changed in place
   // Books are real ones, with a title and an author. (Before, a book was a question; those are left out, and their thoughts show under הגות.)
-  const books = () => list('book').filter(b => b.title).sort((a, b) => a.order - b.order);
+  const titled = () => list('book').filter(b => b.title).sort((a, b) => a.order - b.order), books = () => titled().filter(b => !b.waiting);
+  const toRead = () => titled().filter(b => b.waiting); // not on the shelf yet
 
   /* ---- what was deleted, or cut short, stays here for 30 days ---- */
   const shrank = (a = '', b = '') => a.length > 80 && b.length < a.length * .6;
@@ -158,7 +159,7 @@ const Store = (() => {
 
   copySoon(4000);
   return {
-    ready, read, write, forget, thoughts, books, sync, ask, signIn, signOut, dump, restore, newId, bin, bringBack, copy, copies: copies.all, fillFrom, rescue,
+    ready, read, write, forget, thoughts, books, toRead, sync, ask, signIn, signOut, dump, restore, newId, bin, bringBack, copy, copies: copies.all, fillFrom, rescue,
     thought: id => { const x = items.get(id); return x?.kind === 'thought' ? show(x) : undefined; }, book: id => { const b = show(items.get(id)); return b?.title ? b : undefined; },
     saveThought: t => put(t.id, 'thought', strip(t)), saveBook: b => put(b.id, 'book', strip(b)),
     removeThought: t => put(t.id, 'thought', { deleted: true }), removeBook: b => put(b.id, 'book', { deleted: true }),

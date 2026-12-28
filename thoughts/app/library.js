@@ -18,15 +18,31 @@ function bookForm(b, done, cancel) {
   return el('form.stack', { onsubmit: e => { e.preventDefault(); if (title.value.trim()) done({ ...b, title: title.value.trim(), author: author.value.trim() }); else title.focus(); } },
     el('label', {}, 'שם הספר', title), el('label', {}, 'מאת', author), el('.row', {}, el('button.act.main', {}, b.title ? 'שמירה' : 'הוספה'), cancel && button('ביטול', cancel, 'quiet')));
 }
-let adding = false;
+let adding = false; // 'shelf', 'queue', or the id of a waiting book whose details are being changed
+const lastOrder = l => Math.max(0, ...l.map(x => x.order)) + 1;
+let readOpen = false;
+function queue(toggle) { // books that wait to be read, to be ticked off. Only one that passages are kept from goes to the shelf
+  const all = Store.toRead(), list = all.filter(b => !b.read), done = all.filter(b => b.read).sort((a, b) => b.read - a.read), save = b => { if (guarded(() => Store.saveBook(b))) toggle(false, 'queue'); };
+  const change = (b, now, said) => { if (guarded(now)) { render(); toast(said, 'ביטול', () => { guarded(() => Store.saveBook(b)); render(); }); } };
+  const shelve = b => { const { waiting, read, ...rest } = b; change(b, () => Store.saveBook({ ...rest, order: lastOrder(Store.books()) }), `„${b.title}” עבר לספרים`); };
+  const tick = b => { const { read, ...rest } = b; change(b, () => Store.saveBook(read ? rest : { ...b, read: Date.now() }), read ? 'חזר לרשימה' : `קראת את „${b.title}”`); };
+  const row = (b, i) => adding === b.id ? el('li.changing', {}, bookForm(b, save, () => toggle(false, 'queue'))) : el('li', {},
+    el('label', {}, el('input', { type: 'checkbox', checked: !!b.read, onchange: () => tick(b) }), el('span.titles', {}, el('span.name', { ...tongue(b.title) }, b.title), b.author && [' ', el('small', {}, b.author)])),
+    more(el('summary.icon', { 'aria-label': `עוד על ${b.title}`, title: 'עוד' }, icon('more')), !b.read && i > 0 && button('לראש הרשימה', () => change(b, () => Store.saveBook({ ...b, order: list[0].order - 1 }), 'עבר לראש הרשימה'), 'quiet'),
+      button('לשמור ממנו קטעים', () => shelve(b), 'quiet'), button('עריכת פרטים', () => toggle(b.id), 'quiet'), button('הסרה', () => change(b, () => Store.removeBook(b), 'הוסר מהרשימה'), 'quiet')));
+  return el('section.queue', { 'aria-label': 'מחכים לקריאה' }, el('.head', {}, el('h2', {}, 'מחכים לקריאה'), adding !== 'queue' && button([icon('plus'), 'הוספה'], () => toggle('queue'), 'act', { 'data-keep': 'queue', 'aria-label': 'הוספת ספר לרשימה' })),
+    adding === 'queue' && bookForm({}, b => save({ ...b, id: Store.newId(), waiting: true, order: lastOrder(list) }), () => toggle(false, 'queue')),
+    list.length ? el('ul', { role: 'list' }, list.map(row)) : adding !== 'queue' && el('p.lead', {}, done.length ? 'הרשימה ריקה.' : 'ספרים ששווה להגיע אליהם.'),
+    done.length > 0 && el('details.read', { open: readOpen || done.some(b => b.id === adding), ontoggle: e => { if (e.target === e.currentTarget) readOpen = e.target.open; } }, el('summary', {}, `קראתי · ${done.length}`), el('ul', { role: 'list' }, done.map(row))));
+}
 function shelf() {
   const books = Store.books(), all = texts();
-  const add = b => { b = { ...b, id: Store.newId(), order: Math.max(0, ...books.map(x => x.order)) + 1 }; if (guarded(() => Store.saveBook(b))) { adding = false; go('#/book/' + b.id); } };
-  const toggle = on => { adding = on; render(); (on ? $('.field') : $('[data-keep=add]'))?.focus(); };
-  return [el('.head', {}, el('h1', {}, 'ספרים'), !adding && button([icon('plus'), 'ספר חדש'], () => toggle(true), 'act', { 'data-keep': 'add' })),
-    adding && el('section.new', {}, el('h2', {}, 'ספר חדש'), bookForm({}, add, () => toggle(false))),
-    !books.length && !adding && el('p.lead', {}, 'עוד אין כאן ספרים. מוסיפים ספר, ושומרים ממנו קטעים ששווה לחזור אליהם.'),
-    el('ul.contents', { role: 'list' }, books.map(b => { const n = all.filter(t => t.book === b.id).length; return el('li', {}, el('a', { href: '#/book/' + b.id }, el('span.titles', {}, el('h2', {}, b.title), b.author && el('small', {}, b.author)), el('span.dots', { 'aria-hidden': 'true' }), el('span.count', {}, countOf(n)))); }))];
+  const add = b => { b = { ...b, id: Store.newId(), order: lastOrder(books) }; if (guarded(() => Store.saveBook(b))) { adding = false; go('#/book/' + b.id); } };
+  const toggle = (on, from = 'add') => { adding = on; render(); (on ? $('.field') : $(`[data-keep=${from}]`))?.focus(); };
+  return [el('.head', {}, el('h1', {}, 'ספרים'), adding !== 'shelf' && button([icon('plus'), 'ספר חדש'], () => toggle('shelf'), 'act', { 'data-keep': 'add' })),
+    adding === 'shelf' && el('section.new', {}, el('h2', {}, 'ספר חדש'), bookForm({}, add, () => toggle(false))),
+    !books.length && adding !== 'shelf' && el('p.lead', {}, 'עוד אין כאן ספרים. מוסיפים ספר, ושומרים ממנו קטעים ששווה לחזור אליהם.'),
+    el('ul.contents', { role: 'list' }, books.map(b => { const n = all.filter(t => t.book === b.id).length; return el('li', {}, el('a', { href: '#/book/' + b.id }, el('span.titles', {}, el('h2', {}, b.title), b.author && el('small', {}, b.author)), el('span.dots', { 'aria-hidden': 'true' }), el('span.count', {}, countOf(n)))); })), queue(toggle)];
 }
 let renaming = false;
 function bookPage(id) {
@@ -44,7 +60,8 @@ const quotes = () => [el('h1', {}, 'ציטוטים'), el('p.lead', {}, 'דברי
 const favorites = () => { const l = texts().filter(t => t.fav); return [el('h1', {}, 'מועדפים'), l.length ? passages(l, { date: false }) : el('p.lead', {}, 'עוד אין כאן כלום. לחיצה על הסימנייה שליד כל קטע תשמור אותו כאן.')]; };
 
 /* ---- one thought ---- */
-const more = (summary, ...kids) => el('details.more', { onkeydown: e => { if (e.key === 'Escape') { e.currentTarget.open = false; summary.focus(); } } }, summary, el('.sheetlet', {}, kids)); // closed also by a touch elsewhere (app.js)
+const upward = e => { const d = e.currentTarget, s = d.lastChild; d.classList.remove('up'); if (d.open && s.getBoundingClientRect().bottom > innerHeight - 150 && d.getBoundingClientRect().top > s.offsetHeight + 60) d.classList.add('up'); }; // near the bottom of the screen, a list's menu opens above
+const more = (summary, ...kids) => el('details.more', { ontoggle: upward, onkeydown: e => { if (e.key === 'Escape') { e.currentTarget.open = false; summary.focus(); } } }, summary, el('.sheetlet', {}, kids)); // closed also by a touch elsewhere (app.js)
 function move(t, place) {
   if (!guarded(() => Store.saveThought({ ...t, book: place, ...(place === DAILY && { day: dayKey(t) }) }))) return;
   render(); toast(`עבר ל${Store.book(place) ? `„${Store.book(place).title}”` : placeName(place)}`, 'ביטול', () => { const now = Store.thought(t.id); if (now) guarded(() => Store.saveThought({ ...now, book: t.book || '' })); render(); });

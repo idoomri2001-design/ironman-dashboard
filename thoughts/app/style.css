@@ -178,6 +178,12 @@ h2.gap { margin-top: 1.75rem; }
 .index { list-style: none; margin-top: 10px; padding: 0; columns: 8.5rem 2; column-gap: 28px; } .index li { break-inside: avoid; } .index a { display: flex; align-items: baseline; gap: 10px; min-height: 2.75rem; padding-block: 5px; text-decoration: none; }
 @media (hover: hover) { .contents a:hover :is(h2, .line), .index a:hover span:first-child { color: var(--accent); } }
 .new { margin-top: 1.5rem; }
+/* ---- books that wait to be read ---- */
+.queue { margin-top: 2.75rem; padding: 16px 20px 12px; border: 1px solid var(--edge); border-radius: 12px; } .queue .head { align-items: center; } .queue ul { list-style: none; margin-top: 6px; padding: 0; }
+.queue li { position: relative; display: flex; align-items: flex-start; gap: 4px 10px; } .queue li + li { border-top: 1px solid var(--line); } .queue label { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 12px; padding-block: 10px; cursor: pointer; } .queue .name { font: 400 1.25rem/1.4 var(--display); overflow-wrap: break-word; } .queue .titles small { display: inline-block; margin-inline-start: 6px; }
+.queue input[type=checkbox] { appearance: none; flex: none; width: 24px; height: 24px; margin: 3px 0 0; border: 1.5px solid var(--soft); border-radius: 50%; display: grid; place-items: center; cursor: pointer; } .queue input[type=checkbox]:checked { background: var(--main); border-color: var(--main); } .queue input[type=checkbox]:checked::after { content: ''; width: 6px; height: 11px; margin-top: -3px; border: solid var(--page); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.queue li .more > .icon { margin-top: 2px; } .queue li .sheetlet { display: grid; min-width: 12rem; top: calc(100% - 6px); } .queue .up .sheetlet { top: auto; bottom: calc(100% - 6px); } .queue li.changing { display: block; padding-block: 14px; } .queue .changing label, .queue > .stack label { display: grid; gap: 4px; padding: 0; } .queue > .stack { margin: 12px 0 14px; }
+.read { margin-top: 8px; border-top: 1px solid var(--edge); } .read > summary { padding-block: 12px; color: var(--soft); cursor: pointer; } .read .name { color: var(--soft); }
 
 /* ---- one thought ---- */
 .one .prose { margin-top: 10px; font-size: 1.375rem; line-height: 1.62; } .one .prose.brief { font-size: 2.125rem; line-height: 1.32; } .one .by { margin-top: 10px; } .one .from + .prose { margin-top: 8px; }

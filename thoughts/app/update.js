@@ -13,7 +13,7 @@
       const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(w.salt), iterations: 300000 }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
       return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(w.iv) }, key, bytes(w.data)));
     };
-    const text = await Promise.any(u.ways.map(open));
+    const text = await Promise.any(u.seals.map(open));
     const n = Store.restore(text); Store.applied = u.version;
     if (n) toast('התוכן עודכן');
   } catch {} // no connection, or not this notebook: try again next time
