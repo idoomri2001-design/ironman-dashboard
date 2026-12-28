@@ -14,7 +14,7 @@ const button = (label, onclick, cls = 'act', props = {}) => el('button.' + cls, 
 
 const ring = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
 const ICONS = {
-  back: 'M5 12h14M13 6l6 6-6 6', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', on: 'M19 12H5M11 6l-6 6 6 6', open: 'M14.5 5.5L8 12l6.5 6.5', mark: 'M7 4h10v16l-5-4.2L7 20z', plus: 'M12 5v14M5 12h14',
+  back: 'M5 12h14M13 6l6 6-6 6', b: 'M8 5h5a3.5 3.5 0 010 7H8zM8 12h6a3.5 3.5 0 010 7H8z', u: 'M7 4v7a5 5 0 0010 0V4M6 20h12', marker: 'M9 14l7.5-9 3.5 3-7.5 9zM9 14l-1.5 4.5L12.500 17M4 21h9', list: 'M4 6h11M4 12h11M4 18h11M19.500 6h.01M19.500 12h.01M19.500 18h.01', clean: 'M6 6l12 12M18 6L6 18', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', on: 'M19 12H5M11 6l-6 6 6 6', open: 'M14.5 5.5L8 12l6.5 6.5', mark: 'M7 4h10v16l-5-4.2L7 20z', plus: 'M12 5v14M5 12h14',
   anchor: ring(12, 5, 2) + 'M12 7v13.5M8.5 10.5h7M4 13.5c.4 4.2 3.6 7 8 7s7.6-2.8 8-7M2.6 15.6L4 13.2l2.2 1.7M21.4 15.6L20 13.2l-2.2 1.7',
   pen: 'M4 20l1.1-4.2L16.4 4.5a2 2 0 0 1 2.9 0l.2.2a2 2 0 0 1 0 2.9L8.2 18.9zM14.4 6.5l3.1 3.1', more: ring(5, 12, .6) + ring(12, 12, .6) + ring(19, 12, .6),
   month: 'M6 5.5h12a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7.5a2 2 0 0 1 2-2zM4 10h16M8.5 3.5v4M15.5 3.5v4'
@@ -76,40 +76,38 @@ function source(t) { // who said it, or where it is from
 /* ---- setting a text on the page ---- */
 const HEB = /[\u0590-\u05FF]/g, LAT = /[A-Za-z\u00C0-\u024F]/g;
 const tongue = s => (s.match(LAT) || []).length > (s.match(HEB) || []).length ? { lang: 'en', dir: 'ltr' } : { dir: 'rtl' };
-function marked(text, find) {
-  if (!find) return [text];
-  const out = []; let at = 0;
-  for (const [a, b] of find(text)) { if (a < at) continue; out.push(text.slice(at, a), el('mark', {}, text.slice(a, b))); at = b; }
-  return [...out, text.slice(at)];
-}
-function inline(text, find) { // links, and the words that were looked for
+const marked = (text, find, marks, at) => Marks.set(text, marks, at, find ? find(text) : []);
+function inline(text, find, marks, start = 0) { // links, marks, and the words that were looked for
   const out = []; let at = 0;
   for (const m of text.matchAll(/https?:\/\/[^\s<>"]+/g)) {
     const raw = m[0].replace(/[.,;:!?)\]]+$/, ''), u = safeUrl(raw); if (!u) continue;
-    out.push(marked(text.slice(at, m.index), find), el('a', { href: u, target: '_blank', rel: 'noopener noreferrer', dir: 'ltr' }, raw)); at = m.index + raw.length;
+    out.push(marked(text.slice(at, m.index), find, marks, start + at), el('a', { href: u, target: '_blank', rel: 'noopener noreferrer', dir: 'ltr' }, marked(raw, null, marks, start + m.index))); at = m.index + raw.length;
   }
-  return [...out, marked(text.slice(at), find)];
+  return [...out, marked(text.slice(at), find, marks, start + at)];
 }
 // As a book would set it: a title of its own, lists, verses, and the source on a last line.
-function prose(text, find) {
-  const out = [], blocks = text.trim().split(/\n[ \t]*\n\s*/).map(b => b.split('\n').map(l => l.trim()).filter(Boolean));
+function prose(text, find, marks) {
+  const out = [], blocks = [[]]; let at = 0;
+  for (const raw of text.split('\n')) { const line = raw.trim(); if (line) blocks.at(-1).push([line, at + raw.length - raw.trimStart().length]); else if (blocks.at(-1).length) blocks.push([]); at += raw.length + 1; }
+  if (!blocks.at(-1).length) blocks.pop();
+  const put = ([line, at], skip = 0) => inline(line.slice(skip), find, marks, at + skip);
   blocks.forEach((lines, i) => {
-    const alone = lines.length === 1 && blocks.length > 1, first = out.length;
-    if (alone && i === 0 && lines[0].length <= 48 && !/[.!?,:;…"”״]$/.test(lines[0])) return void out.push(el('p.title', tongue(lines[0]), inline(lines[0], find)));
-    if (alone && i === blocks.length - 1 && /^[–—]\s*\S/.test(lines[0])) return void out.push(el('p.cite', tongue(lines[0]), inline(lines[0].replace(/^[–—]\s*/, ''), find)));
-    let ul = null; const verse = lines.every(l => l.length < 56); // short lines are kept together, as a verse; longer ones are paragraphs
-    for (const line of lines) {
-      const dot = line.match(/^(?:[•·*]|-(?=\s))\s*(.+)$/), num = line.match(/^(\d{1,3})[.)]\s+(.+)$/), kind = dot ? 'ul' : num ? 'ol' : '';
-      if (!kind) { out.push(el('p' + (verse || ul || line === lines[0] ? '' : '.next'), tongue(line), inline(line, find))); ul = null; continue; }
+    const alone = lines.length === 1 && blocks.length > 1, first = out.length, [one] = lines[0];
+    if (alone && i === 0 && one.length <= 48 && !/[.!?,:;…"”״]$/.test(one)) return void out.push(el('p.title', tongue(one), put(lines[0])));
+    if (alone && i === blocks.length - 1 && /^[–—]\s*\S/.test(one)) return void out.push(el('p.cite', tongue(one), put(lines[0], one.match(/^[–—]\s*/)[0].length)));
+    let ul = null; const verse = lines.every(([l]) => l.length < 56); // short lines are kept together, as a verse; longer ones are paragraphs
+    for (const l of lines) {
+      const line = l[0], dot = line.match(/^(?:[•·*]|-(?=\s))\s*(?=.)/), num = line.match(/^(\d{1,3})[.)]\s+(?=.)/), kind = dot ? 'ul' : num ? 'ol' : '';
+      if (!kind) { out.push(el('p' + (verse || ul || l === lines[0] ? '' : '.next'), tongue(line), put(l))); ul = null; continue; }
       if (ul?.localName !== kind) out.push(ul = el(kind, tongue(line)));
-      ul.append(el('li', num ? { value: num[1] } : {}, inline((dot || num).at(-1), find)));
+      ul.append(el('li', num ? { value: num[1] } : {}, put(l, (dot || num)[0].length)));
     }
     if (i && out[first]) out[first].classList.add('gap');
   });
   return out;
 }
 const isBrief = s => s.length <= 120 && s.split('\n').length <= 3;
-const textBox = (text, find) => el('.prose' + (isBrief(text) ? '.brief' : ''), {}, prose(text, find));
+const textBox = (t, find) => { const text = words(t); return el('.prose' + (isBrief(text) ? '.brief' : ''), {}, prose(text, find, t.text ? t.marks : [])); };
 // A text cut into its sentences, each of which can be chosen with a tap. (Whoever does not tap can always write.)
 function sentences(text) {
   return text.split('\n').flatMap(l => l.trim() ? (l.trim().match(/[^.!?…]+(?:[.!?…]+["”״)]*|$)/g) || [l]).map(s => s.trim()) : [''])
@@ -137,7 +135,7 @@ function passages(list, { place = true, date = true, number, find } = {}) {
     const href = isDaily(t) ? '#/day/' + dayKey(t) : pageOf(t), n = layers.get(t.id), text = words(t);
     const open = e => { if (!e.target.closest('a, button') && !String(getSelection())) go(href); };
     return el('li', {}, number && el('span.number', { 'aria-hidden': 'true' }, number(t)), isMine(t) && context(t),
-      el('.open', { onclick: open }, textBox(text, find)), isQuote(t) && t.by && el('p.by', {}, t.by), t.text && sourceLink(t),
+      el('.open', { onclick: open }, textBox(t, find)), isQuote(t) && t.by && el('p.by', {}, t.by), t.text && sourceLink(t),
       el('.foot', {}, el('span.meta', {}, place && el('a', { href: placePage(t.book) }, placeName(t.book)), date && el('time', { datetime: dayKey(t) }, isDaily(t) ? shortDay(dayKey(t)) : dateOf(t.created)), n && el('span', {}, many(n, 'המשך אחד', 'המשכים'))),
         el('a.icon', { href, 'aria-label': `לפתוח: ${firstWords(text, 30)}`, title: 'לפתוח ולהמשיך את המחשבה' }, icon('open')), favourite(t)));
   }));
@@ -150,9 +148,6 @@ function bySource(list, opt) {
 }
 
 /* ---- writing ---- */
-// The box grows with the text: an unseen copy of it, behind, sets the height.
-function growing(area) { const g = el('.grow', {}, area), fit = () => { g.dataset.text = area.value + '\n'; }; area.addEventListener('input', fit); fit(); area.fit = fit; return g; }
-
 // `place` is where a new thought will be kept. Each pad keeps its own draft under `key`; so does the editing of a thought (`t`), until it is saved or given up.
 function pad({ t, place = '', key = place, hint, label = hint, rows = 3, link = true, send = 'שמירה', extra, onsave, oncancel }) {
   key = t ? 'draft-edit-' + t.id : key ? 'draft-' + key : 'draft'; const kept = Store.read(key, {}), d = t ? { ...t, ...(kept.was === t.text && kept) } : kept;
@@ -161,16 +156,16 @@ function pad({ t, place = '', key = place, hint, label = hint, rows = 3, link = 
   const name = el('input', { type: 'text', 'aria-label': 'שם לקישור', placeholder: 'שם, כדי לזכור מה זה (לא חובה)', value: d.urlTitle || '', autocomplete: 'off' });
   const by = (t ? isQuote(t) : place === QUOTES) && el('input', { type: 'text', 'aria-label': 'מי אמר', placeholder: 'מי אמר?', value: d.by || '', maxlength: 120, autocomplete: 'off' });
   const from = el('.source', { hidden: !d.url }, url, name), more = link && button('הוספת קישור', () => { from.hidden = false; more.remove(); url.focus(); }, 'quiet');
-  const draft = () => { try { Store.write(key, { text: text.value, url: url.value, urlTitle: name.value, ...(by && { by: by.value }), ...(t && { was: t.text }) }); } catch {} };
+  const draft = () => { try { Store.write(key, { text: text.value, url: url.value, urlTitle: name.value, marks: text.marks(), ...(by && { by: by.value }), ...(t && { was: t.text }) }); } catch {} };
   function save() {
-    let body = text.value.trim(), href = url.value.trim();
+    let { text: body, marks } = Marks.trimmed(text.value, text.marks()), href = url.value.trim();
     if (href && !(href = safeUrl(href))) { toast('הכתובת של הקישור לא נראית תקינה.'); url.setAttribute('aria-invalid', 'true'); url.focus(); return; }
     // A link pasted alone on a line becomes the source of the thought.
-    if (!href && link) { const m = body.match(/^[ \t]*(https?:\/\/\S+)[ \t]*$/m); if (m && safeUrl(m[1])) { href = safeUrl(m[1]); body = body.replace(m[0], '').replace(/\n{3,}/g, '\n\n').trim(); } }
+    if (!href && link) { const m = body.match(/^[ \t]*(https?:\/\/\S+)[ \t]*$/m); if (m && safeUrl(m[1])) { href = safeUrl(m[1]); const cut = body.replace(m[0], ''), one = cut.replace(/\n{3,}/g, '\n\n'); marks = Marks.follow(Marks.follow(marks, body, cut), cut, one); ({ text: body, marks } = Marks.trimmed(one, marks)); } }
     if (!body && !href) { text.focus(); return; }
-    onsave({ text: body, url: href || '', urlTitle: href ? name.value.trim() : '', ...(by && { by: by.value.trim() }) });
+    onsave({ text: body, marks: marks.length ? marks : undefined, url: href || '', urlTitle: href ? name.value.trim() : '', ...(by && { by: by.value.trim() }) });
   }
-  const box = el('.pad', {}, growing(text), by, from, el('.under', {}, el('div', {}, !d.url && more), el('.row', {}, oncancel && button('ביטול', oncancel, 'quiet'), extra, button(send, save, 'act.main'))));
+  const box = el('.pad', {}, Marks.field(text, d.marks), by, from, el('.under', {}, el('div', {}, !d.url && more), el('.row', {}, oncancel && button('ביטול', oncancel, 'quiet'), extra, button(send, save, 'act.main'))));
   const wake = () => box.classList.add('awake'); if (t || d.text || d.url) wake(); else box.addEventListener('focusin', wake, { once: true }); // small until it is needed
   box.addEventListener('input', draft);
   box.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } if (e.key === 'Escape' && oncancel) oncancel(); });

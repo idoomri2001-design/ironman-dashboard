@@ -35,21 +35,21 @@ function sheet(key, entry) {
   let timer = 0;
   const save = () => {
     clearTimeout(timer); timer = 0;
-    const old = Store.thought(id), body = text.value.trim();
-    if (body === (old?.text || '') || (!old && body === asked)) return;
-    if (guarded(() => body ? Store.saveThought({ url: '', urlTitle: '', fav: false, book: DAILY, created, day: key, ...old, id, text: body }) : Store.removeThought({ id }))) {
+    const old = Store.thought(id), { text: body, marks } = Marks.trimmed(text.value, text.marks());
+    if ((body === (old?.text || '') && JSON.stringify(marks) === JSON.stringify(old?.marks || [])) || (!old && body === asked)) return;
+    if (guarded(() => body ? Store.saveThought({ url: '', urlTitle: '', fav: false, book: DAILY, created, day: key, ...old, id, text: body, marks: marks.length ? marks : undefined }) : Store.removeThought({ id }))) {
       dress(); document.querySelectorAll(`[data-day="${key}"]`).forEach(a => a.classList.toggle('written', !!body));
     }
   };
   text.addEventListener('input', () => { note.textContent = ''; clearTimeout(timer); timer = setTimeout(save, 600); });
   text.addEventListener('blur', save);
   flush = () => { if (timer) save(); };
-  dress(); return el('.pad.sheet', {}, growing(text), el('.under', {}, note, tools));
+  dress(); return el('.pad.sheet', {}, Marks.field(text, entry?.marks), el('.under', {}, note, tools));
 }
 // Two devices wrote on the same day before they met: both texts are here, and one press makes them one.
-const secondSheet = (t, first) => el('section.also', {}, el('p.about', {}, 'נכתב באותו יום ממכשיר אחר'), textBox(t.text), button('לאחד לדף אחד', () => {
+const secondSheet = (t, first) => el('section.also', {}, el('p.about', {}, 'נכתב באותו יום ממכשיר אחר'), textBox(t), button('לאחד לדף אחד', () => {
   flush(); const now = Store.thought(first.id), other = Store.thought(t.id); if (!now || !other) return render();
-  if (guarded(() => { Store.saveThought({ ...now, text: `${now.text}\n\n${other.text}` }); Store.removeThought(other); })) { render(); toast('שני הדפים אוחדו'); }
+  if (guarded(() => { Store.saveThought({ ...now, text: `${now.text}\n\n${other.text}`, marks: [...(now.marks || []), ...(other.marks || []).map(([a, b, k]) => [a + now.text.length + 2, b + now.text.length + 2, k])] }); Store.removeThought(other); })) { render(); toast('שני הדפים אוחדו'); }
 }));
 
 const diary = key => texts().filter(t => isDaily(t) && (!key || dayKey(t) === key)).sort((a, b) => a.created - b.created);
@@ -67,7 +67,7 @@ function dayPage(key = today()) {
   return el('.spread', {}, el('div', {}, page, weekCall()), el('.beside', {}, el('.only-wide', {}, monthGrid(key.slice(0, 7), key)), returned()),
     days.length > 0 && el('section.before', {}, el('h2', {}, 'ימים קודמים'), days.map(k => dayRead(k)), el('.row', {}, el('a.act', { href: '#/month/' + days.at(-1).slice(0, 7) }, 'כל היומן'), el('a.quiet', { href: '#/week/' + weekOf(days[0]) }, 'לקרוא שבוע ברצף'))));
 }
-const dayRead = (key, text = t => textBox(t.text), level = 'h3') => el('article.day', {}, el(level, {}, el('a', { href: '#/day/' + key }, dayName(key))), diary(key).map(t => text(t)));
+const dayRead = (key, text = t => textBox(t), level = 'h3') => el('article.day', {}, el(level, {}, el('a', { href: '#/day/' + key }, dayName(key))), diary(key).map(t => text(t)));
 
 /* ---- the calendar: which days have writing. No counting of streaks: an empty day is only an empty day ---- */
 const LETTERS = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'], NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
@@ -111,7 +111,7 @@ function weekPage(w) {
   const pick = s => { const now = $('textarea', box).value.trim(); box.write(!now || now === picked ? s : `${now}\n${s}`); picked = s; toast('המשפט מחכה למטה', 'לשם', () => { box.scrollIntoView({ block: 'center' }); box.focusText(); }); };
   const carry = kept && button('ללכת איתו השבוע', () => { takeAnchor(kept.text, kept.id); go('#/'); });
   return [back('#/'), el('h1', {}, `שבוע ${weekName(w)}`), turning(['#/week/' + addDays(w, -7), 'שבוע קודם'], addDays(w, 7) <= today() && ['#/week/' + addDays(w, 7), 'שבוע הבא']),
-    !days.length ? el('p.lead', {}, 'בשבוע הזה לא נכתב ביומן.') : [el('p.lead', {}, kept ? 'השבוע ברצף, והמשפט שנשאר ממנו.' : 'לקרוא לאט, מההתחלה. אם משפט מבקש להישאר, לוחצים עליו.'), days.map(k => dayRead(k, t => kept ? textBox(t.text) : pickable(t.text, pick), 'h2'))],
+    !days.length ? el('p.lead', {}, 'בשבוע הזה לא נכתב ביומן.') : [el('p.lead', {}, kept ? 'השבוע ברצף, והמשפט שנשאר ממנו.' : 'לקרוא לאט, מההתחלה. אם משפט מבקש להישאר, לוחצים עליו.'), days.map(k => dayRead(k, t => kept ? textBox(t) : pickable(t.text, pick), 'h2'))],
     (days.length > 0 || kept) && el('section', { id: 'kept' }, el('h2', {}, kept ? 'מה שנשאר' : 'מה נשאר מהשבוע?'), kept ? [passages([kept], { place: false, date: false }), anchor()?.of !== kept.id && carry] : [el('p.lead', {}, 'משפט אחד, במילים שלך. הוא ייכנס להגות.'), box]),
     also.length > 0 && el('section', {}, el('h2', {}, 'נוסף השבוע'), passages(also, { date: false }))];
 }
@@ -161,7 +161,7 @@ function anchorPage(id) {
   const box = !a.end && pad({ key: 'end-' + a.id, hint: 'מה המשפט הזה השאיר בי?', link: false, send: 'לסיים איתו', extra: button('לסיים בלי לכתוב', () => { box.drop(); finish(''); }, 'quiet'), onsave: v => { box.drop(); finish(v.text); } });
   return [back(id ? '#/anchor' : '#/'), el('h1', {}, a.end ? 'עוגן שהיה' : 'העוגן'), el('.stone.large' + long(a), {}, el('p', tongue(a.text), a.text), el('small', {}, together(a))),
     t && !isDaily(t) && el('p.about', {}, 'מתוך ', el('a', { href: pageOf(t) }, source(t) || placeName(t.book))),
-    left.length > 0 && el('section', {}, el('h2', {}, 'מה הוא השאיר'), left.map(x => textBox(x.text))),
+    left.length > 0 && el('section', {}, el('h2', {}, 'מה הוא השאיר'), left.map(x => textBox(x))),
     el('section', {}, el('h2', {}, 'הימים איתו'), days.length ? days.map(k => dayRead(k)) : el('p.lead', {}, a.end ? 'בימים האלה לא נכתב ביומן.' : 'מה שייכתב ביומן מהיום ואילך ייאסף כאן.')),
     box && el('section', {}, el('h2', {}, 'להמשיך הלאה'), el('p.lead', {}, 'כשהמשפט עשה את שלו: מה נשאר ממנו?'), box), earlier];
 }
@@ -182,7 +182,7 @@ const waiting = () => texts().filter(t => t.due && t.due <= Date.now()).sort((a,
 function returned() {
   const t = waiting(); if (!t) return null;
   const done = () => { const now = Store.thought(t.id); if (now) guarded(() => Store.saveThought({ ...now, due: 0 })); const next = returned(); next ? box.replaceWith(next) : box.remove(); };
-  const box = el('section.past', { id: 'returned', 'aria-label': 'ביקשת לחזור לזה' }, el('p.from', {}, 'ביקשת לחזור לזה'), favourite(t), textBox(words(t)), source(t) && el('p.cite', {}, source(t)), t.text && sourceLink(t),
+  const box = el('section.past', { id: 'returned', 'aria-label': 'ביקשת לחזור לזה' }, el('p.from', {}, 'ביקשת לחזור לזה'), favourite(t), textBox(t), source(t) && el('p.cite', {}, source(t)), t.text && sourceLink(t),
     el('.foot', {}, el('a.quiet', { href: isDaily(t) ? '#/day/' + dayKey(t) : pageOf(t) }, isDaily(t) ? 'לדף של אותו יום' : 'להמשיך את המחשבה'), button('ראיתי', done, 'quiet')));
   return box;
 }

@@ -14,6 +14,7 @@ A private notebook for one person. Plain HTML, CSS and JavaScript, with nothing 
 | `app/store.js` | The texts: on the device, the bin, the daily copies, backup files, syncing |
 | `app/concepts.js`, `app/mind.js` | The ideas a text speaks of, and which texts are close to it. All on the device |
 | `app/ui.js` | What the pages share: dates, setting a text on the page, lists, writing |
+| `app/marks.js` | Bold, underline and marker: kept beside the plain text, shown while writing, and the bar for chosen words |
 | `app/journal.js` | A page a day, the month, the week, the anchor, what was asked to be brought back |
 | `app/library.js` | הגות, books, quotations, favourites, one thought, ideas, search |
 | `app/remind.js` | The daily reminder: a push from `sheet-script.gs`, on days without writing |

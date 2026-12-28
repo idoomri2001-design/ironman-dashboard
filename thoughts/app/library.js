@@ -11,7 +11,7 @@ function ruleBox() { // a few lines to live by, in an order of their own; open o
   const swap = (i, by, e) => { const l = [...list], [t] = l.splice(i, 1); l.splice(i + by, 0, t); if (guarded(() => l.forEach((x, n) => { if (x.order !== n + 1) Store.saveThought({ ...x, order: n + 1 }); }))) { const keep = e.currentTarget.dataset.keep; render(); ($(`[data-keep="${keep}"]:not(:disabled)`) || $(`[data-keep$="${t.id}"]:not(:disabled)`))?.focus({ preventScroll: true }); } };
   const step = (t, i, by) => button(icon(by < 0 ? 'up' : 'down'), e => swap(i, by, e), 'icon', { 'aria-label': `${by < 0 ? 'להעלות' : 'להוריד'}: ${firstWords(t.text, 30)}`, 'data-keep': (by < 0 ? 'up-' : 'down-') + t.id, disabled: !list[i + by] });
   return el('details.rules', { open: Store.read('rules', true) || !!adding, ontoggle: e => { if (e.target === e.currentTarget && !adding) try { Store.write('rules', e.target.open); } catch {} } }, el('summary', {}, el('h2', {}, placeName(RULES))),
-    list.length ? el('ol', { role: 'list' }, list.map((t, i) => el('li', {}, sorting ? [el('span', tongue(words(t)), words(t)), step(t, i, -1), step(t, i, 1)] : el('a', { href: pageOf(t), ...tongue(words(t)) }, words(t))))) : el('p.lead', {}, 'משפטים קצרים לחיות לפיהם.'),
+    list.length ? el('ol', { role: 'list' }, list.map((t, i) => el('li', {}, sorting ? [el('span', tongue(words(t)), inline(words(t), null, t.marks)), step(t, i, -1), step(t, i, 1)] : el('a', { href: pageOf(t), ...tongue(words(t)) }, Marks.set(words(t), t.marks))))) : el('p.lead', {}, 'משפטים קצרים לחיות לפיהם.'),
     adding === 'rule' && writer({ place: RULES, hint: 'חוק חדש', link: false }, { order: nextRule() }, () => { set(false); toast('נשמר'); }),
     el('.row', {}, adding === 'rule' || sorting ? button('סיום', () => set(false)) : [button([icon('plus'), 'חוק חדש'], () => { set('rule'); $('.rules textarea').focus(); }), list.length > 1 && button('שינוי סדר', () => set('order'), 'quiet')]));
 }
@@ -108,11 +108,11 @@ function thoughtPage(id) {
   return [back(daily ? '#/day/' + dayKey(t) : placePage(t.book)), el('.spread', {}, el('div', {},
     el('article.one', {}, el('h1.sr', {}, firstWords(words(t))), context(t),
       el('p.from', {}, b ? [el('a', { href: '#/book/' + b.id }, b.title), b.author && `, ${b.author}`] : daily ? el('a', { href: '#/day/' + dayKey(t) }, dayName(dayKey(t))) : isRule(t) ? el('a', { href: '#/own' }, placeName(RULES)) : isMine(t) ? `${dateOf(t.created)}, ${ago(dayKey(t))}` : ''),
-      textBox(words(t)), isQuote(t) && t.by && el('p.by', {}, t.by), t.text && sourceLink(t),
+      textBox(t), isQuote(t) && t.by && el('p.by', {}, t.by), t.text && sourceLink(t),
       el('.tools', {}, favourite(t, true), button([icon('anchor'), el('span', {}, 'עוגן')], carry, 'tool', { 'aria-pressed': String(held) }),
         daily ? el('a.tool', { href: '#/day/' + dayKey(t) }, icon('pen'), el('span', {}, 'לדף')) : button([icon('pen'), el('span', {}, 'עריכה')], () => { editing = true; render(); $('.pad').focusText(); }, 'tool'),
         more(el('summary.tool', {}, icon('more'), el('span', {}, 'עוד')), el('label', {}, el('span', {}, 'מקום'), picker(t)), el('label', {}, el('span', {}, 'להחזיר אליי'), returning(t)), el('.row', {}, button(navigator.share && matchMedia('(pointer: coarse)').matches ? 'שיתוף' : 'העתקה', () => share(t), 'quiet'), button('מחיקה', remove, 'quiet'))))),
-    el('section.layers', {}, el('h2', {}, 'להמשיך את המחשבה'), layers.map(x => el('article.layer', {}, el('p.meta', {}, el('a', { href: pageOf(x) }, dateOf(x.created))), textBox(x.text))), next)),
+    el('section.layers', {}, el('h2', {}, 'להמשיך את המחשבה'), layers.map(x => el('article.layer', {}, el('p.meta', {}, el('a', { href: pageOf(x) }, dateOf(x.created))), textBox(x))), next)),
     el('.beside', {}, ideas.length > 0 && el('section', {}, el('h2', {}, 'מושגים'), el('ul.ideas', { role: 'list' }, ideas.slice(0, 8).map(n => el('li', {}, el('a', { href: ideaPageOf(n) }, n))))),
       near.length > 0 && el('section', {}, el('h2', {}, 'הדים'), el('p.lead', {}, 'קטעים אחרים במחברת שמדברים עם זה.'), passages(near, { date: false })))),
     at > -1 && row.length > 1 && turning(row[at - 1] && [pageOf(row[at - 1]), 'הקודם'], row[at + 1] && [pageOf(row[at + 1]), 'הבא'])];

@@ -11,14 +11,14 @@
 /* The colours are those of the icon: ivory on navy. look.js says whether it is day or night. */
 :root {
   color-scheme: light;
-  --page: #f7f0e3; --ink: #222b38; --soft: #63605a; --accent: #9a3f27; --rule: #dccfb8; --rule-on: #bfb093; --edge: #8a7f6b; --wash: #eee4d1; --field: #fdf9f0;
+  --page: #f7f0e3; --ink: #222b38; --soft: #63605a; --accent: #9a3f27; --rule: #dccfb8; --rule-on: #bfb093; --edge: #8a7f6b; --wash: #eee4d1; --field: #fdf9f0; --marker: #f3dc94;
   --cover: #202934; --stone: #202934; --ivory: #ebe2d0; --ivory-soft: #b3ae9f; --main: #202934; --on-main: #f6eedf;
   --line: 2.375rem; --tabs: 3.5rem; --side: 20px;
   --display: Frank, "Frank Ruehl", "Times New Roman", serif; --text: David, "Times New Roman", serif;
 }
 :root[data-theme=night] {
   color-scheme: dark;
-  --page: #18202b; --ink: #e8dfce; --soft: #a9a698; --accent: #e9a283; --rule: #313c4c; --rule-on: #56637a; --edge: #78808f; --wash: #212b39; --field: #1f2835;
+  --page: #18202b; --ink: #e8dfce; --soft: #a9a698; --accent: #e9a283; --rule: #313c4c; --rule-on: #56637a; --edge: #78808f; --wash: #212b39; --field: #1f2835; --marker: #6b5a22;
   --cover: #111821; --stone: #283446; --main: #ebe2d0; --on-main: #1b2430;
 }
 @media (prefers-contrast: more) {
@@ -95,6 +95,8 @@ h2 + .lead { margin-top: 4px; } .lead + .row { margin-top: 10px; } .row.gap { ma
 .plain { list-style: none; padding: 0; margin-top: 6px; } .plain > li { padding-block: 9px; } .plain > li + li { border-top: 1px solid var(--rule); } .plain a { overflow-wrap: anywhere; }
 li.head { align-items: center; } li.head .quiet { flex: none; }
 .warn { color: var(--accent); }
+.hl { background: var(--marker); -webkit-box-decoration-break: clone; box-decoration-break: clone; } u { text-decoration-thickness: .07em; text-underline-offset: .16em; } b { font-weight: 700; }
+.format { position: fixed; z-index: 30; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--edge); border-radius: 12px; background: var(--page); box-shadow: 0 10px 30px -8px #0007; } .format[hidden] { display: none; } .format .icon { margin: 0; border-radius: 8px; } .format .icon[aria-pressed=true] { background: var(--wash); }
 mark { background: #e9a28359; color: inherit; border-radius: 3px; box-shadow: 0 0 0 2px #e9a28359; }
 
 /* ---- a text ---- */
@@ -122,8 +124,10 @@ mark { background: #e9a28359; color: inherit; border-radius: 3px; box-shadow: 0 
 /* ---- writing: on ruled lines, and only where one writes ---- */
 .pad { margin-top: 1.25rem; }
 .grow { display: grid; background: repeating-linear-gradient(transparent 0 calc(var(--line) - 1px), var(--rule) calc(var(--line) - 1px) var(--line)); }
-.grow::after { content: attr(data-text); visibility: hidden; }
-.grow::after, .pad textarea { grid-area: 1 / 1; min-width: 0; width: 100%; margin: 0; padding: 0; border: 0; font: 400 1.4375rem/var(--line) var(--text); white-space: pre-wrap; overflow-wrap: break-word; unicode-bidi: plaintext; text-align: start; }
+.face { visibility: hidden; pointer-events: none; } .marked > .face { visibility: visible; } .marked > textarea { -webkit-text-fill-color: transparent; } /* with marks, the copy behind is what is seen */
+.face b { font-weight: inherit; -webkit-text-stroke: .032em currentColor; } /* as wide as the plain letters, so that the caret stays in place */
+.pad .face, .pad textarea { grid-area: 1 / 1; min-width: 0; width: 100%; margin: 0; padding: 0; border: 0; font: 400 1.4375rem/var(--line) var(--text); white-space: pre-wrap; overflow-wrap: break-word; unicode-bidi: plaintext; text-align: start; }
+@supports (-webkit-touch-callout: none) { .pad .face { padding-inline: 3px; } } /* an iPhone sets a field's text 3px in */
 .pad textarea { display: block; resize: none; overflow: hidden; background: none; border-radius: 0; caret-color: var(--accent); }
 .pad :is(textarea, input):focus { outline: none; }
 ::placeholder { color: var(--soft); opacity: 1; }
@@ -254,5 +258,5 @@ select, .field { min-height: 2.75rem; max-width: 100%; padding: 6px 12px; border
 @media (prefers-reduced-motion: reduce) { :not(.wait), ::before, ::after { animation: none !important; transition: none !important; } }
 @media print {
   :root, :root[data-theme=night] { --page: #fff; --ink: #000; --soft: #444; --accent: #444; --rule: #bbb; --stone: #fff; --ivory: #000; --ivory-soft: #444; --wash: #fff; color-scheme: light; }
-  body { display: block; border: 0; padding: 0; } .cover, footer, #toast, .pad, .foot .icon, .tools, .turning, .back, .strip, .grid, .row, .past, .call, .head > .icon, .more { display: none !important; } main { padding: 0; max-width: none; } .passages > li, .day { break-inside: avoid; }
+  body { display: block; border: 0; padding: 0; } .cover, footer, #toast, .format, .pad, .foot .icon, .tools, .turning, .back, .strip, .grid, .row, .past, .call, .head > .icon, .more { display: none !important; } main { padding: 0; max-width: none; } .passages > li, .day { break-inside: avoid; }
 }
