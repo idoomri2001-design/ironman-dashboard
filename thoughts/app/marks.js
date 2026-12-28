@@ -72,9 +72,9 @@ const Marks = (() => {
     const a = document.activeElement, on = a?.mark && a.selectionEnd > a.selectionStart; if (!on) { if (bar) bar.hidden = true; return; }
     area = a; if (!bar) make(); bar.hidden = false;
     for (const b of bar.children) if (b.dataset.kind.length === 1) b.setAttribute('aria-pressed', String(area.has(b.dataset.kind)));
-    const v = visualViewport, w = bar.offsetWidth, h = bar.offsetHeight, top = v.offsetTop, low = top + v.height; let x, y;
-    if (phone.matches) { x = v.offsetLeft + (v.width - w) / 2; y = low - h - 10; const tabs = $('.cover nav')?.getBoundingClientRect(); if (tabs && tabs.top > innerHeight / 2 && tabs.top < low) y = tabs.top - h - 10; }
-    else { const p = spot(area.selectionStart), q = spot(area.selectionEnd - 1); x = (p.left + p.right + q.left + q.right) / 4 - w / 2; y = p.top - h - 8; if (y < top + 8) y = Math.min(q.bottom + 8, low - h - 8); }
+    const v = visualViewport, w = bar.offsetWidth, h = bar.offsetHeight, top = v.offsetTop, low = top + v.height, p = spot(area.selectionStart), q = spot(area.selectionEnd - 1); let x, y;
+    if (phone.matches) { x = v.offsetLeft + (v.width - w) / 2; y = low - h - 10; const tabs = $('.cover nav')?.getBoundingClientRect(); if (tabs && tabs.top > innerHeight / 2 && tabs.top < low) y = tabs.top - h - 10; if (q.bottom + 20 > y) y = top + 8 + (parseFloat(getComputedStyle(bar).getPropertyValue('--safe')) || 0); /* never over the chosen words */ }
+    else { x = (p.left + p.right + q.left + q.right) / 4 - w / 2; y = p.top - h - 8; if (y < top + 8) y = Math.min(q.bottom + 8, low - h - 8); }
     bar.style.left = `${Math.max(8, Math.min(x, innerWidth - w - 8))}px`; bar.style.top = `${y}px`;
   }
   for (const e of ['selectionchange', 'focusin', 'focusout', 'keyup', 'pointerup']) document.addEventListener(e, () => setTimeout(place));

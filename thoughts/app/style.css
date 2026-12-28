@@ -96,7 +96,7 @@ h2 + .lead { margin-top: 4px; } .lead + .row { margin-top: 10px; } .row.gap { ma
 li.head { align-items: center; } li.head .quiet { flex: none; }
 .warn { color: var(--accent); }
 .hl { background: var(--marker); -webkit-box-decoration-break: clone; box-decoration-break: clone; } u { text-decoration-thickness: .07em; text-underline-offset: .16em; } b { font-weight: 700; }
-.format { position: fixed; z-index: 30; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--edge); border-radius: 12px; background: var(--page); box-shadow: 0 10px 30px -8px #0007; } .format[hidden] { display: none; } .format .icon { margin: 0; border-radius: 8px; } .format .icon[aria-pressed=true] { background: var(--wash); }
+.format { --safe: env(safe-area-inset-top, 0px); position: fixed; margin: 0; z-index: 30; display: flex; gap: 2px; padding: 4px; border: 1px solid var(--edge); border-radius: 12px; background: var(--page); box-shadow: 0 10px 30px -8px #0007; } .format[hidden] { display: none; } .format .icon { margin: 0; border-radius: 8px; } .format .icon[aria-pressed=true] { background: var(--wash); }
 mark { background: #e9a28359; color: inherit; border-radius: 3px; box-shadow: 0 0 0 2px #e9a28359; }
 
 /* ---- a text ---- */
