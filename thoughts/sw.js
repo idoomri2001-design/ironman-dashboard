@@ -1,5 +1,5 @@
 // Keeps the site's own files on the device, so it opens without a connection. The texts are not kept here (see store.js).
-const CACHE = 'thoughts-v4';
+const CACHE = 'thoughts-v5';
 const FILES = ['./', 'style.css', 'config.js', 'mind.js', 'store.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png',
   ...['bellefair-hebrew-400', 'bellefair-latin-400', 'david-libre-hebrew-400', 'david-libre-hebrew-700', 'david-libre-latin-400', 'david-libre-latin-700'].map(f => `fonts/${f}-normal.woff2`)];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
