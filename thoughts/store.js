@@ -5,21 +5,10 @@ const Store = (() => {
   const read = (k, d) => { try { return JSON.parse(localStorage.getItem(K + k)) ?? d; } catch { return d; } };
   const write = (k, v) => localStorage.setItem(K + k, JSON.stringify(v));
 
-  // Fixed ids and time 0, so two devices start from the same shelf and any real edit wins over it.
-  const FIRST = [
-    ['מה בשליטתי?', 'שליטה לשלוט רצון בחירה החלטה חירות חופש לקבל לשחרר גורל כעס פחד דאגה תגובה'],
-    ['מה זה לחיות טוב?', 'חיים אושר שמחה משמעות הרגל מידה טובה סיפוק הנאה עבודה גוף מנוחה פשטות'],
-    ['לאן הולך הזמן?', 'זמן רגע עבר עתיד הווה זיכרון שעה שנה ילדות להזדקן המתנה סבלנות'],
-    ['מי אני?', 'עצמי זהות נפש אופי שינוי להשתנות תודעה אגו בדידות לבד'],
-    ['מה מגיע לאחרים ממני?', 'אנשים אהבה חברות חבר משפחה הורים צדק מוסר חסד סליחה אחריות נתינה הקשבה'],
-    ['מה אפשר לדעת?', 'ידיעה אמת ספק שפה מילים מדע אמונה אלוהים מציאות שכל הבנה ודאות טעות'],
-    ['מה יישאר?', 'מוות למות סוף אובדן געגוע מורשת טבע יקום נצח חולף שכחה']
-  ].map(([question, words], i) => ({ id: 'book-' + (i + 1), kind: 'book', updated: 0, data: { question, words, order: i + 1 } }));
-
   let items = load(), state = read('session', null) ? 'waiting' : 'local';
   const listeners = [], tell = why => listeners.forEach(f => f(why));
-  function load() { const m = new Map(FIRST.map(x => [x.id, x])); for (const x of read('items', [])) m.set(x.id, x); return m; }
-  const keep = () => write('items', [...items.values()].filter(x => x.updated));
+  function load() { const m = new Map(); for (const x of read('items', [])) m.set(x.id, x); return m; }
+  const keep = () => write('items', [...items.values()]);
 
   function put(id, kind, data) {
     const old = items.get(id);
@@ -29,7 +18,8 @@ const Store = (() => {
   }
   const list = kind => [...items.values()].filter(x => x.kind === kind && !x.data.deleted).map(x => ({ id: x.id, ...x.data }));
   const thoughts = () => list('thought').sort((a, b) => b.created - a.created);
-  const books = () => list('book').sort((a, b) => a.order - b.order);
+  // Books are real ones, with a title and an author. (Before, a book was a question; those are left out, and their thoughts show under הגות.)
+  const books = () => list('book').filter(b => b.title).sort((a, b) => a.order - b.order);
   const strip = ({ id, ...d }) => d;
 
   /* ---- the private database ---- */
@@ -103,7 +93,13 @@ const Store = (() => {
     let n = 0;
     for (const x of d.items) {
       if (typeof x?.id !== 'string' || !['thought', 'book'].includes(x.kind) || typeof x.updated !== 'number' || !x.data || typeof x.data !== 'object') continue;
-      if (!x.data.deleted && (x.kind === 'thought' ? typeof x.data.text !== 'string' || typeof x.data.created !== 'number' : typeof x.data.question !== 'string')) continue;
+      if (!x.data.deleted && (x.kind === 'thought' ? typeof x.data.text !== 'string' || typeof x.data.created !== 'number' : typeof x.data.title !== 'string' && typeof x.data.question !== 'string')) continue;
+      // An item that says what its text used to be only re-files a thought: whatever was changed here since then stays.
+      const mine = items.get(x.id);
+      if (typeof x.was === 'string' && mine) {
+        if (mine.data.deleted || (mine.data.book === x.data.book && (mine.data.text !== x.was || x.was === x.data.text))) continue;
+        items.set(x.id, { ...mine, data: { ...mine.data, book: x.data.book, text: mine.data.text === x.was ? x.data.text : mine.data.text }, updated: Math.max(Date.now(), mine.updated + 1), dirty: true }); n++; continue;
+      }
       if (x.updated > (items.get(x.id)?.updated ?? -1)) { items.set(x.id, { id: x.id, kind: x.kind, data: x.data, updated: x.updated, dirty: true }); n++; }
     }
     keep(); later(); tell('remote'); return n;

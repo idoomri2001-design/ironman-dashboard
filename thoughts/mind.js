@@ -1,4 +1,4 @@
-// Finds which thoughts are close to each other, and which book a loose leaf may belong to.
+// Finds which thoughts are close to each other.
 // Everything runs on the device: no text is sent anywhere to be analysed.
 const Mind = (() => {
   const FINAL = { 'ך': 'כ', 'ם': 'מ', 'ן': 'נ', 'ף': 'פ', 'ץ': 'צ' };
@@ -40,16 +40,5 @@ const Mind = (() => {
       .filter(x => x.score > .09 && (x.shared > 1 || x.score > .2)).sort((a, b) => b.score - a.score).slice(0, max).map(x => x.o);
   }
 
-  // A book is known by its question, its starting words, and what was already put in it. So it learns with use.
-  function suggest(t, books, all) {
-    const me = new Set(words(textOf(t))); if (!me.size) return null;
-    const scored = books.map(b => {
-      const core = new Set(words(`${b.question} ${b.words || ''}`)), inside = all.filter(o => o.book === b.id && o.id !== t.id).map(o => new Set(words(textOf(o))));
-      let s = 0;
-      for (const w of me) { if (core.has(w)) s += 2; const n = inside.filter(x => x.has(w)).length; if (n) s += 1 + n / inside.length; }
-      return { b, s };
-    }).sort((x, y) => y.s - x.s);
-    return scored[0] && scored[0].s >= 2 && scored[0].s > (scored[1]?.s || 0) ? scored[0].b : null;
-  }
-  return { fold, echoes, suggest };
+  return { fold, echoes };
 })();
