@@ -16,9 +16,11 @@ A private notebook for one person. Plain HTML, CSS and JavaScript, with nothing 
 | `app/ui.js` | What the pages share: dates, setting a text on the page, lists, writing |
 | `app/journal.js` | A page a day, the month, the week, the anchor, the meeting with something from before |
 | `app/library.js` | הגות, books, quotations, favourites, one thought, ideas, search |
+| `app/remind.js` | The daily reminder: a push from `sheet-script.gs`, on days without writing |
 | `app/settings.js` | Settings, signing in, backup, the guide |
 | `app/app.js` | Moving between the pages, starting up, taking a new version |
 | `app/update.js` | Applies `update.json`: changes to the content, sealed with a key made from texts that are already on the device |
+| `widget.js` | A widget for the iPhone, through Scriptable. It is brought by the lines below, so a change here reaches the phone by itself |
 | `sheet-script.gs` | The other side of the syncing: an Apps Script inside the owner's own Google Sheet. Its address goes in `app/config.js` |
 
 ## What is kept
@@ -36,6 +38,19 @@ Everything is in `localStorage` under `thoughts:`, as items `{ id, kind, data, u
 | `anchor` | what an anchor left |
 | `due` | when to bring it back |
 | `by` | who said it |
+
+## The widget
+
+In Scriptable, a new script with:
+
+```js
+const f = FileManager.local(), p = f.joinPath(f.documentsDirectory(), 'thoughts-widget.js');
+try {
+  const code = await new Request('https://idoomri2001-design.github.io/ironman-dashboard/thoughts/widget.js').loadString();
+  if (code.includes('module.exports.run')) f.writeString(p, code);
+} catch {}
+await importModule(p).run();
+```
 
 ## Publishing
 

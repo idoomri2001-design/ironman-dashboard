@@ -80,6 +80,7 @@ const Store = (() => {
     if (x.error) { const e = new Denied(x.error); e.expired = x.error === 'token'; throw e; }
     return x;
   }
+  const ask = body => call({ ...body, token: read('session', null)?.token });
   // The first connection ever chooses the password (claim). After that it is asked for once on each device.
   async function signIn(password, first) {
     const { token } = await call({ action: first ? 'claim' : 'login', password });
@@ -157,7 +158,7 @@ const Store = (() => {
 
   copySoon(4000);
   return {
-    ready, read, write, forget, thoughts, books, sync, signIn, signOut, dump, restore, newId, bin, bringBack, copy, copies: copies.all, fillFrom, rescue,
+    ready, read, write, forget, thoughts, books, sync, ask, signIn, signOut, dump, restore, newId, bin, bringBack, copy, copies: copies.all, fillFrom, rescue,
     thought: id => { const x = items.get(id); return x?.kind === 'thought' ? show(x) : undefined; }, book: id => { const b = show(items.get(id)); return b?.title ? b : undefined; },
     saveThought: t => put(t.id, 'thought', strip(t)), saveBook: b => put(b.id, 'book', strip(b)),
     removeThought: t => put(t.id, 'thought', { deleted: true }), removeBook: b => put(b.id, 'book', { deleted: true }),

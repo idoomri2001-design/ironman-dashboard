@@ -16,7 +16,7 @@ function looks() {
 function syncing() {
   const s = Store.state, msg = el('p.warn', { role: 'alert' });
   if (!Store.ready) return el('p.lead', {}, 'הגיליון עוד לא חובר, ולכן הטקסטים נשמרים רק במכשיר הזה. עד אז כדאי להוריד גיבוי מדי פעם.');
-  const leaveDevice = async () => { if (await Store.signOut()) { met = null; render(); toast('יצאת, והטקסטים הוסרו מהמכשיר הזה'); } else toast('לא יצאת: יש כאן טקסטים שעוד לא סונכרנו.'); };
+  const leaveDevice = async () => { if (await Store.signOut()) { await Remind.clear(); met = null; render(); toast('יצאת, והטקסטים הוסרו מהמכשיר הזה'); } else toast('לא יצאת: יש כאן טקסטים שעוד לא סונכרנו.'); };
   if (!['local', 'expired', 'refused'].includes(s)) return [el('p.lead', {}, STATUS[s]()), el('.row', {}, button('סנכרון עכשיו', async () => { await Store.sync(); render(); toast(STATUS[Store.state]()); }), button('יציאה מהמכשיר הזה', leaveDevice, 'quiet'))];
   const pass = el('input.field', { type: 'password', dir: 'ltr', autocomplete: 'current-password', required: true }), again = el('input.field', { type: 'password', dir: 'ltr', autocomplete: 'new-password' });
   const second = el('label', { hidden: true }, 'אותה סיסמה שוב', again), send = el('button.act.main', {}, 'כניסה');
@@ -34,6 +34,17 @@ function syncing() {
     send.disabled = false;
   };
   return [el('p.lead', {}, 'כניסה תחבר את המכשיר הזה לשאר המכשירים שלך. מה שכבר נכתב כאן יצטרף.'), el('form.stack', { onsubmit: enter }, el('label', {}, 'סיסמה', pass), second, msg, el('div', {}, send))];
+}
+
+function reminding() {
+  if (!['synced', 'waiting', 'offline'].includes(Store.state)) return el('p.lead', {}, 'התראה פעם ביום, אם עוד לא כתבת, עם העוגן שלך. תהיה זמינה אחרי שהגיליון יחובר.');
+  if (!Remind.can()) return el('p.lead', {}, 'התראות עובדות כשהמחברת נפתחת מהאייקון שבמסך הבית.');
+  if (Notification.permission === 'denied') return el('p.lead', {}, 'ההתראות חסומות. אפשר לאפשר אותן בהגדרות הטלפון, תחת „התראות”.');
+  const r = Remind.now(), hour = el('select', { onchange: () => r && work(() => Remind.move(+hour.value), 'השעה עודכנה') }, [...Array(18)].map((_, i) => el('option', { value: i + 6, selected: i + 6 === (r?.hour ?? 21) }, `${two(i + 6)}:00`)));
+  const work = async (f, done) => { box.inert = true; try { await f(); render(); toast(done); } catch (x) { box.inert = false; if (r) hour.value = r.hour; toast(x.message === 'permission' ? 'לא אישרת התראות. אפשר לנסות שוב.' : 'לא הצליח. כדאי לבדוק את החיבור ולנסות שוב.'); } };
+  const box = el('div', {}, el('p.lead', {}, 'התראה פעם ביום, אם עוד לא כתבת, עם העוגן שלך.'), el('.stack', {}, el('label', {}, 'בסביבות השעה', hour)),
+    el('.row.gap', {}, r ? [button('לנסות עכשיו', () => work(Remind.test, 'נשלחה התראה')), button('כיבוי', () => work(Remind.off, 'התזכורת כובתה'), 'quiet')] : button('הפעלת תזכורת', () => work(() => Remind.on(+hour.value), 'התזכורת פועלת'))));
+  return box;
 }
 
 // On the phone a file goes through the sharing sheet ("שמירה בקבצים"); elsewhere it is downloaded.
@@ -62,7 +73,7 @@ function safety() {
       el('p.lead', {}, 'אפשר גם לשמור את המחברת כספר: דף אחד לקריאה או להדפסה.'), el('.row', {}, button('המחברת כספר', () => keepFile(`מחשבות לעצמי ${stamp()}.html`, 'text/html', asBook())))),
     el('section', {}, el('h2', {}, 'נמחקו לאחרונה'), bin.length ? [el('p.lead', {}, 'נשמר כאן 30 יום, במכשיר הזה.'), el('ul.plain', { role: 'list' }, bin.map(x => el('li.head', {}, el('div', {}, el('p.few', {}, firstWords(x.data.text || x.data.title || x.data.url || '', 90)), el('span.meta', {}, `${WHY[x.why]}, ${ago(keyOf(new Date(x.at)))}`)), button('להחזיר', () => { if (guarded(() => Store.bringBack(x))) { render(); toast('חזר למקומו'); } }, 'quiet'))))] : el('p.lead', {}, 'ריק. מה שיימחק יחכה כאן 30 יום.'), box)];
 }
-const settings = () => [el('h1', {}, 'הגדרות'), looks(), el('section', {}, el('h2', {}, 'סנכרון'), syncing()), safety(), el('section', {}, el('h2', {}, 'על המחברת'), el('p', {}, el('a', { href: '#/guide' }, 'איך היא עובדת')), el('p.meta', {}, `גרסה ${version}`))];
+const settings = () => [el('h1', {}, 'הגדרות'), looks(), el('section', {}, el('h2', {}, 'סנכרון'), syncing()), el('section', {}, el('h2', {}, 'תזכורת'), reminding()), safety(), el('section', {}, el('h2', {}, 'על המחברת'), el('p', {}, el('a', { href: '#/guide' }, 'איך היא עובדת')), el('p.meta', {}, `גרסה ${version}`))];
 
 /* ---- how it works ---- */
 const NEWS = 1; // raised when there is something new to say

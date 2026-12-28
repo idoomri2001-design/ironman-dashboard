@@ -88,7 +88,7 @@ section { margin-top: 3.25rem; }
 .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px 14px; }
 h1 + .lead, .lead + .lead { margin-top: 6px; }
 .lead { color: var(--soft); max-width: 34em; text-wrap: pretty; }
-h2 + .lead { margin-top: 4px; } .lead + .row { margin-top: 10px; } .row + .lead { margin-top: 20px; }
+h2 + .lead { margin-top: 4px; } .lead + .row { margin-top: 10px; } .row.gap { margin-top: 14px; } .row + .lead { margin-top: 20px; }
 .meta, .about, .by, .from { color: var(--soft); font-size: 1.0625rem; }
 .by, .from { overflow-wrap: anywhere; }
 .turning { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 20px; margin-top: 4px; } .turning a:last-child:not(:first-child) { margin-inline-start: auto; } .turning + .lead { margin-top: 12px; }

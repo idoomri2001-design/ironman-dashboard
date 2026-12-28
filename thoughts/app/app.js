@@ -20,7 +20,7 @@ function render() {
   const tab = tabOf(page, id); document.querySelectorAll('.cover nav a, .extra a').forEach(a => a.getAttribute('href') === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   if (keep) { const e = $(`[data-keep="${CSS.escape(keep)}"]`); e?.focus({ preventScroll: true }); if (caret) e?.setSelectionRange?.(...caret); }
 }
-function carry() { // on a wide screen the sentence is on the cover, beside every page
+function carry() { Remind.note(); // on a wide screen the sentence is on the cover, beside every page
   const a = anchor(), c = $('#carry'); c.hidden = !a; c.replaceChildren(...(a ? [el('span', tongue(a.text), firstWords(a.text, 170)), el('small', {}, together(a))] : []));
 }
 
@@ -79,4 +79,4 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 render(); scrollTo(0, spots[here] || 0); gate(); Store.sync();
 Store.rescue().then(n => { if (n) toast('המחברת שוחזרה מהעותק היומי שבמכשיר'); });
 if (!touch.matches && where()[0] === '' && !$('dialog')) { const t = $('.sheet textarea'); t?.focus({ preventScroll: true }); t?.setSelectionRange(t.value.length, t.value.length); } // at a computer: open, and write
-navigator.storage?.persist?.();
+navigator.storage?.persist?.(); Remind.check();
