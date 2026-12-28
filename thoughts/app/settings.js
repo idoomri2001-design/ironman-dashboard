@@ -13,9 +13,13 @@ function looks() {
     el('label.check', {}, el('input', { type: 'checkbox', checked: l.gate !== false, onchange: e => Look.set({ gate: e.target.checked }) }), el('span', {}, 'בטלפון, לפתוח כל יום עם העוגן')));
 }
 
+async function copyScript() { // given as a promise: an iPhone allows copying only straight from the touch
+  const code = fetch('sheet-script.gs', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); }).then(t => new Blob([t], { type: 'text/plain' }));
+  try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': code })]); toast('הקוד הועתק'); } catch { toast('ההעתקה לא הצליחה. כדאי לבדוק את החיבור ולנסות שוב.'); }
+}
 function syncing() {
   const s = Store.state, msg = el('p.warn', { role: 'alert' });
-  if (!Store.ready) return el('p.lead', {}, 'הגיליון עוד לא חובר, ולכן הטקסטים נשמרים רק במכשיר הזה. עד אז כדאי להוריד גיבוי מדי פעם.');
+  if (!Store.ready) return [el('p.lead', {}, 'הגיליון עוד לא חובר, ולכן הטקסטים נשמרים רק במכשיר הזה. עד אז כדאי להוריד גיבוי מדי פעם.'), el('.row', {}, button('העתקת הקוד לגיליון', copyScript))];
   const leaveDevice = async () => { if (await Store.signOut()) { await Remind.clear(); met = null; render(); toast('יצאת, והטקסטים הוסרו מהמכשיר הזה'); } else toast('לא יצאת: יש כאן טקסטים שעוד לא סונכרנו.'); };
   if (!['local', 'expired', 'refused'].includes(s)) return [el('p.lead', {}, STATUS[s]()), el('.row', {}, button('סנכרון עכשיו', async () => { await Store.sync(); render(); toast(STATUS[Store.state]()); }), button('יציאה מהמכשיר הזה', leaveDevice, 'quiet'))];
   const pass = el('input.field', { type: 'password', dir: 'ltr', autocomplete: 'current-password', required: true }), again = el('input.field', { type: 'password', dir: 'ltr', autocomplete: 'new-password' });

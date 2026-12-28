@@ -1,11 +1,18 @@
 /**
  * מחשבות לעצמי: keeps the site's texts in this Google Sheet.
- * @OnlyCurrentDoc
- * Setup: in the Sheet, Extensions > Apps Script, paste this file, Deploy > New deployment > Web app,
+ * Setup: a new project at script.google.com (it makes the Sheet by itself, the first time it is needed), or in a Sheet, Extensions > Apps Script. Paste this file, Deploy > New deployment > Web app,
  * Execute as: Me, Who has access: Anyone. The password is chosen in the site, the first time it connects.
  */
 const HEAD = ['id', 'kind', 'updated', 'rev', 'תאריך', 'מקום', 'טקסט', 'data'];
 const PLACES = { '': 'הגות', quotes: 'ציטוטים', daily: 'יומן', anchor: 'עוגן' };
+
+function theBook(make) { // the Sheet this script sits in, or the one it made
+  const P = PropertiesService.getScriptProperties(), here = SpreadsheetApp.getActiveSpreadsheet(), id = P.getProperty('BOOK');
+  if (here) return here;
+  if (id) return SpreadsheetApp.openById(id);
+  if (!make) return null;
+  const book = SpreadsheetApp.create('מחשבות לעצמי'); P.setProperty('BOOK', book.getId()); return book;
+}
 
 function doGet() { return ContentService.createTextOutput('thoughts ok'); }
 
@@ -51,7 +58,7 @@ function handle(q) {
 function hash(s) { return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)); }
 
 function sync(P, items, since) {
-  const book = SpreadsheetApp.getActiveSpreadsheet();
+  const book = theBook(true);
   let sh = book.getSheetByName('thoughts');
   if (!sh) {
     sh = book.insertSheet('thoughts'); sh.setRightToLeft(true); sh.setFrozenRows(1);
@@ -111,7 +118,7 @@ function remind() { // by the clock, once a day. Whoever wrote today is left alo
 const dayOf = ms => Utilities.formatDate(new Date(ms - 3 * 36e5), 'Asia/Jerusalem', 'yyyy-MM-dd'); // until three in the morning it is still the day before, as in the site
 const wroteToday = list => list.some(d => d.book === 'daily' && d.day === dayOf(Date.now()));
 function all() { // what is not deleted, books too
-  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('thoughts'), last = sh ? sh.getLastRow() : 0;
+  const book = theBook(), sh = book && book.getSheetByName('thoughts'), last = sh ? sh.getLastRow() : 0;
   return last < 2 ? [] : sh.getRange(2, 1, last - 1, HEAD.length).getValues().map(r => Object.assign({ id: String(r[0]), kind: r[1] }, JSON.parse(r[7]))).filter(d => !d.deleted);
 }
 function glance() { // for the widget (widget.js): the anchor, whether today was written, and a short text that changes every day
