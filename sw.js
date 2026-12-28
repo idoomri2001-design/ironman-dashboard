@@ -37,6 +37,6 @@ self.addEventListener('install', e => e.waitUntil(install()));
 self.addEventListener('activate', e => e.waitUntil(activate()));
 self.addEventListener('fetch', e => {
   const r = e.request, u = new URL(r.url);
-  if (r.method !== 'GET' || u.origin !== self.location.origin || u.pathname.endsWith('/version.txt') || r.cache === 'reload' || r.cache === 'no-store') return;
+  if (r.method !== 'GET' || u.origin !== self.location.origin || u.pathname.endsWith('/version.txt') || u.pathname.startsWith(new URL('thoughts', self.registration.scope).pathname) || r.cache === 'reload' || r.cache === 'no-store') return;
   e.respondWith(r.mode === 'navigate' ? page(r) : file(r));
 });

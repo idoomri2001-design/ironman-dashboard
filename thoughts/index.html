@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ddcfa8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1d1813" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
+<title>מחשבות לעצמי</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-180.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="name" href="#/"><span class="greek" lang="grc" dir="ltr">ΤΑ ΕΙΣ ΕΑΥΤΟΝ</span><span class="title">מחשבות לעצמי</span></a>
+  <nav aria-label="ראשי">
+    <a href="#/">כתיבה</a><a href="#/books">ספרים</a><a href="#/favorites">מועדפים</a><a href="#/search">חיפוש</a>
+  </nav>
+</header>
+<main id="main" tabindex="-1"></main>
+<footer><a href="#/settings" id="status"></a></footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>האתר צריך JavaScript כדי לפעול.</noscript>
+<script src="config.js"></script>
+<script src="mind.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
