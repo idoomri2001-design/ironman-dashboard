@@ -5,7 +5,7 @@
  * Execute as: Me, Who has access: Anyone. The password is chosen in the site, the first time it connects.
  */
 const HEAD = ['id', 'kind', 'updated', 'rev', 'תאריך', 'מקום', 'טקסט', 'data'];
-const PLACES = { '': 'הגות', quotes: 'ציטוטים', daily: 'יומן' };
+const PLACES = { '': 'הגות', quotes: 'ציטוטים', daily: 'יומן', anchor: 'עוגן' };
 
 function doGet() { return ContentService.createTextOutput('thoughts ok'); }
 
@@ -65,7 +65,7 @@ function sync(P, items, since) {
     const i = at[x.id]; if (i !== undefined && Number(rows[i][2]) >= x.updated) return; // what is kept is newer
     const d = x.data, text = d.deleted ? '' : x.kind === 'book' ? d.title + (d.author ? ', ' + d.author : '') : d.text + (d.by ? '\n– ' + d.by : '') + (d.url ? '\n' + d.url : '');
     const place = d.deleted ? 'נמחק' : x.kind === 'book' ? 'ספר' : PLACES[d.book] || titles[d.book] || 'הגות';
-    const row = ["'" + x.id, x.kind, x.updated, ++rev, d.created ? Utilities.formatDate(new Date(d.created), 'Asia/Jerusalem', 'yyyy-MM-dd HH:mm') : '', "'" + place, "'" + text, JSON.stringify(d)];
+    const row = ["'" + x.id, x.kind, x.updated, ++rev, d.day ? "'" + d.day : d.created ? Utilities.formatDate(new Date(d.created), 'Asia/Jerusalem', 'yyyy-MM-dd HH:mm') : '', "'" + place, "'" + text, JSON.stringify(d)];
     if (i === undefined) { at[x.id] = rows.length; rows.push(row); }
     else { rows[i] = row; if (i < fresh) sh.getRange(i + 2, 1, 1, HEAD.length).setValues([row]); }
   });

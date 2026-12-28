@@ -1,20 +1,22 @@
-// Keeps the site's own files on the device, so it opens without a connection. The texts are not kept here (see store.js).
-const CACHE = 'thoughts-v13';
-const FILES = ['./', 'style.css', 'config.js', 'mind.js', 'store.js', 'app.js', 'update.js', 'manifest.webmanifest', 'icons/icon-180.png',
-  ...['bellefair-hebrew-400', 'bellefair-latin-400', 'david-libre-hebrew-400', 'david-libre-hebrew-700', 'david-libre-latin-400', 'david-libre-latin-700'].map(f => `fonts/${f}-normal.woff2`)];
-self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
+// Keeps the site's own files on the device, and opens from them at once, with or without a connection. The texts are not kept here (see app/store.js).
+// The next two lines are written by dev/release.js. Every file is checked against its hash, so that a version is never put together from two.
+const VERSION = 17;
+const FILES = {"./":"9f180e1b97bf08cb","manifest.webmanifest":"0e04fa36b2376844","app/app.js":"3fd1fc6c49eac7c4","app/concepts.js":"2e4c9fd8858b7204","app/config.js":"1754ac8e8b837b44","app/journal.js":"0352141a22375c6b","app/library.js":"82c6e30ed24b179b","app/look.js":"4df79fb6fc92205a","app/mind.js":"69fccc1eb6e0a8bd","app/settings.js":"6150ac7e4a435fe9","app/store.js":"36b76a02e8b03e60","app/style.css":"19e02f1c4b6c443b","app/ui.js":"1e991fab819f85ff","app/update.js":"dc493dc948333843","fonts/david-libre-hebrew-400-normal.woff2":"747b1edf06d49f02","fonts/david-libre-hebrew-700-normal.woff2":"d3673306da570f37","fonts/david-libre-latin-400-normal.woff2":"3700d2347c1b5953","fonts/david-libre-latin-700-normal.woff2":"ed7331cf41d67b76","fonts/frank-ruhl-libre-hebrew-400-normal.woff2":"01f31bbc623e3e55","fonts/frank-ruhl-libre-hebrew-500-normal.woff2":"f6a3a4ec6ea72cec","fonts/frank-ruhl-libre-latin-400-normal.woff2":"35c374e15901a9b2","fonts/frank-ruhl-libre-latin-500-normal.woff2":"addc3fb2962ac32a","icons/bust.webp":"6125f47e7bc42d3f","icons/icon-180.png":"d31af154a14ae0f5"};
+
+const CACHE = 'thoughts-v' + VERSION, HOME = new URL('./', self.location).pathname;
+const hash = async r => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await r.arrayBuffer())), b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+async function bring(name, wanted) { // what did not change comes from the version before
+  const c = await caches.open(CACHE);
+  for (const get of [() => caches.match(name), () => fetch(name, { cache: 'reload' })]) { const r = await get(); if (r?.ok && await hash(r.clone()) === wanted) return c.put(name, r); }
+  throw new Error('not of this version: ' + name); // in the middle of a publish: the browser will try again
+}
+self.addEventListener('install', e => e.waitUntil(Promise.all(Object.entries(FILES).map(f => bring(...f))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil((async () => {
   for (const k of await caches.keys()) if (k.startsWith('thoughts-') && k !== CACHE) await caches.delete(k);
   await self.clients.claim();
 })()));
-// Newest from the network, the saved copy when there is none.
 self.addEventListener('fetch', e => {
-  const r = e.request; if (r.method !== 'GET' || new URL(r.url).origin !== self.location.origin) return;
-  e.respondWith((async () => {
-    const c = await caches.open(CACHE), saved = await c.match(r, { ignoreSearch: true });
-    const net = fetch(r, { cache: 'no-cache' }).then(async x => { if (x.ok && saved) await c.put(r, x.clone()); return x; });
-    if (!saved) return net;
-    net.catch(() => {});
-    return Promise.race([net.then(x => x.ok ? x : saved, () => saved), new Promise(ok => setTimeout(() => ok(saved), 2500))]);
-  })());
+  const r = e.request, u = new URL(r.url); if (r.method !== 'GET' || u.origin !== self.location.origin) return;
+  const page = u.pathname === HOME || u.pathname === HOME + 'index.html'; if (r.mode === 'navigate' && !page) return;
+  e.respondWith((async () => await (await caches.open(CACHE)).match(page ? './' : r, { ignoreSearch: true }) || fetch(r))()); // what is not on the list (update.json) comes from the network
 });

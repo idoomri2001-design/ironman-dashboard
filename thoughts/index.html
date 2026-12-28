@@ -6,30 +6,41 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#faf3e6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#251c16" media="(prefers-color-scheme: dark)">
-<meta name="color-scheme" content="light dark">
+<meta name="version" content="17">
+<meta name="theme-color" content="#f7f0e3">
 <title>מחשבות לעצמי</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-180.png?v=5">
 <link rel="apple-touch-icon" href="icons/icon-180.png?v=5">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="app/style.css">
+<script defer src="app/config.js"></script>
+<script defer src="app/concepts.js"></script>
+<script defer src="app/mind.js"></script>
+<script defer src="app/store.js"></script>
+<script defer src="app/ui.js"></script>
+<script defer src="app/journal.js"></script>
+<script defer src="app/library.js"></script>
+<script defer src="app/settings.js"></script>
+<script defer src="app/app.js"></script>
+<script defer src="app/update.js"></script>
+<script src="app/look.js"></script>
 </head>
 <body>
-<header class="top">
-  <a class="name" href="#/">מחשבות לעצמי</a>
+<a class="skip" href="#main">דילוג לתוכן</a>
+<header class="cover">
+  <a class="name" href="#/"><img src="icons/bust.webp" alt="" width="220" height="220"><span>מחשבות לעצמי</span></a>
   <nav aria-label="ראשי">
-    <a href="#/">יומן</a><a href="#/own">הגות</a><a href="#/books">ספרים</a><a href="#/quotes">ציטוטים</a><a href="#/favorites">מועדפים</a><a href="#/search">חיפוש</a>
+    <a href="#/">יומן</a><a href="#/own">הגות</a><a href="#/books">ספרים</a><a href="#/quotes">ציטוטים</a><a href="#/favorites">מועדפים</a>
   </nav>
+  <div class="extra">
+    <a href="#/search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0-13 0M15.4 15.4L20.5 20.5"/></svg><span>חיפוש</span></a>
+    <a href="#/settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h9M18 7.5h2M4 16.5h2M11 16.5h9M13 7.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M6 16.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0"/></svg><span>הגדרות</span></a>
+  </div>
+  <a id="carry" href="#/anchor" hidden></a>
 </header>
-<main id="main" tabindex="-1"></main>
+<main id="main" tabindex="-1"><p class="wait">המחברת נפתחת… אם זה מתארך, צריך רגע של חיבור לאינטרנט.</p></main>
 <footer><a href="#/settings" id="status"></a></footer>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>האתר צריך JavaScript כדי לפעול.</noscript>
-<script src="config.js"></script>
-<script src="mind.js"></script>
-<script src="store.js"></script>
-<script src="app.js"></script>
-<script src="update.js"></script>
 </body>
 </html>
