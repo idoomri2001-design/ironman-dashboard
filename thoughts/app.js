@@ -190,7 +190,7 @@ function thoughtPage(id) {
     el('.row.tools', {}, picker(t), favButton(t), button('עריכה', () => { editing = true; render(); $('.pad').focusText(); }, 'quiet'), button('מחיקה', remove, 'quiet'))),
     near.length > 0 && el('section', {}, el('h2', {}, 'הדים'), el('p.lead', {}, 'מחשבות אחרות שלך שמדברות עם זו.'), passages(near))];
 }
-const favorites = () => { const l = Store.thoughts().filter(t => t.fav); return [el('h1', {}, 'מועדפים'), l.length ? passages(l) : el('p.lead', {}, 'מחשבות ששווה לשמור קרוב יופיעו כאן. מסמנים אותן מתוך העמוד של כל מחשבה.')]; };
+const favorites = () => { const l = Store.thoughts().filter(t => t.fav); return [el('h1', {}, 'מועדפים'), l.length ? el('.whole', {}, passages(l)) : el('p.lead', {}, 'מחשבות ששווה לשמור קרוב יופיעו כאן. מסמנים אותן מתוך העמוד של כל מחשבה.')]; };
 
 let query = '', onlyLinks = false;
 function search() {
