@@ -29,7 +29,7 @@ function queue(toggle) { // books that wait to be read, to be ticked off. Only o
   const row = (b, i) => adding === b.id ? el('li.changing', {}, bookForm(b, save, () => toggle(false, 'queue'))) : el('li', {},
     el('label', {}, el('input', { type: 'checkbox', checked: !!b.read, onchange: () => tick(b) }), el('span.titles', {}, el('span.name', { ...tongue(b.title) }, b.title), b.author && [' ', el('small', tongue(b.author), b.author)])),
     more(el('summary.icon', { 'aria-label': `עוד על ${b.title}`, title: 'עוד' }, icon('more')), !b.read && i > 0 && button('לראש הרשימה', () => change(b, () => Store.saveBook({ ...b, order: list[0].order - 1 }), 'עבר לראש הרשימה'), 'quiet'),
-      button('לשמור ממנו קטעים', () => shelve(b), 'quiet'), button('עריכת פרטים', () => toggle(b.id), 'quiet'), button('הסרה', () => change(b, () => Store.removeBook(b), 'הוסר מהרשימה'), 'quiet')));
+      button('לשמור ממנו קטעים', () => shelve(b), 'quiet'), button('עריכת פרטים', () => toggle(b.id), 'quiet'), button('מחיקת הספר', () => change(b, () => Store.removeBook(b), `„${b.title}” נמחק`), 'quiet')));
   return el('section.queue', { 'aria-label': 'מחכים לקריאה' }, el('.head', {}, el('h2', {}, 'מחכים לקריאה'), adding !== 'queue' && button([icon('plus'), 'הוספה'], () => toggle('queue'), 'act', { 'data-keep': 'queue', 'aria-label': 'הוספת ספר לרשימה' })),
     adding === 'queue' && bookForm({}, b => save({ ...b, id: Store.newId(), waiting: true, order: lastOrder(list) }), () => toggle(false, 'queue')),
     list.length ? el('ul', { role: 'list' }, list.map(row)) : adding !== 'queue' && el('p.lead', {}, done.length ? 'הרשימה ריקה.' : 'ספרים ששווה להגיע אליהם.'),
@@ -49,9 +49,9 @@ function bookPage(id) {
   const b = Store.book(id); if (!b) return lost();
   const list = texts().filter(t => t.book === id), close = () => { renaming = false; render(); };
   if (renaming) return [el('h1', {}, 'פרטי הספר'), bookForm(b, v => { if (guarded(() => Store.saveBook(v))) close(); }, close)];
-  const remove = () => { if (guarded(() => Store.removeBook(b))) { leave('#/books'); toast('הספר הוסר, והקטעים ממנו עברו להגות', 'ביטול', () => { guarded(() => Store.saveBook(b)); render(); }); } };
+  const remove = () => { if (guarded(() => Store.removeBook(b))) { leave('#/books'); toast(list.length ? 'הספר נמחק, והקטעים ממנו עברו להגות' : 'הספר נמחק', 'ביטול', () => { guarded(() => Store.saveBook(b)); render(); }); } };
   return [back('#/books'), el('.head', {}, el('div', {}, el('h1', {}, b.title), el('p.lead', {}, [b.author, countOf(list.length)].filter(Boolean).join(' · '))),
-    more(el('summary.icon', { 'aria-label': 'עוד על הספר', title: 'עוד על הספר' }, icon('more')), button('עריכת פרטים', () => { renaming = true; render(); $('.field').focus(); }, 'quiet'), button('הסרת הספר', remove, 'quiet'))),
+    more(el('summary.icon', { 'aria-label': 'עוד על הספר', title: 'עוד על הספר' }, icon('more')), button('עריכת פרטים', () => { renaming = true; render(); $('.field').focus(); }, 'quiet'), button('מחיקת הספר', remove, 'quiet'))),
     writer({ place: id, hint: 'קטע חדש מהספר' }), passages(list, { place: false, date: false })];
 }
 
