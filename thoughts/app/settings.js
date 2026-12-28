@@ -20,7 +20,7 @@ async function copyScript() { // given as a promise: an iPhone allows copying on
 function syncing() {
   const s = Store.state, msg = el('p.warn', { role: 'alert' });
   if (!Store.ready) return [el('p.lead', {}, 'הגיליון עוד לא חובר, ולכן הטקסטים נשמרים רק במכשיר הזה. עד אז כדאי להוריד גיבוי מדי פעם.'), el('.row', {}, button('העתקת הקוד לגיליון', copyScript))];
-  const leaveDevice = async () => { if (await Store.signOut()) { await Remind.clear(); met = null; render(); toast('יצאת, והטקסטים הוסרו מהמכשיר הזה'); } else toast('לא יצאת: יש כאן טקסטים שעוד לא סונכרנו.'); };
+  const leaveDevice = async () => { if (await Store.signOut()) { await Remind.clear(); render(); toast('יצאת, והטקסטים הוסרו מהמכשיר הזה'); } else toast('לא יצאת: יש כאן טקסטים שעוד לא סונכרנו.'); };
   if (!['local', 'expired', 'refused'].includes(s)) return [el('p.lead', {}, STATUS[s]()), el('.row', {}, button('סנכרון עכשיו', async () => { await Store.sync(); render(); toast(STATUS[Store.state]()); }), button('יציאה מהמכשיר הזה', leaveDevice, 'quiet'))];
   const pass = el('input.field', { type: 'password', dir: 'ltr', autocomplete: 'current-password', required: true }), again = el('input.field', { type: 'password', dir: 'ltr', autocomplete: 'new-password' });
   const second = el('label', { hidden: true }, 'אותה סיסמה שוב', again), send = el('button.act.main', {}, 'כניסה');

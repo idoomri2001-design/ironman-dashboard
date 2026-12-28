@@ -160,7 +160,7 @@ main > .grid caption { display: none; }
 .pick span { cursor: pointer; border-radius: 4px; -webkit-user-select: text; user-select: text; box-decoration-break: clone; -webkit-box-decoration-break: clone; } .pick .on { background: #e9a28359; box-shadow: 0 0 0 3px #e9a28359; }
 @media (hover: hover) { .pick span:hover { background: var(--wash); box-shadow: 0 0 0 3px var(--wash); } .pick .on:hover { background: #e9a28359; box-shadow: 0 0 0 3px #e9a28359; } }
 
-/* ---- a meeting with something from before ---- */
+/* ---- what I asked to be brought back ---- */
 .past { position: relative; margin-top: 2.5rem; padding: 18px 22px 10px; border-radius: 12px; background: var(--wash); } .past .from { color: var(--accent); margin-bottom: 4px; padding-inline-end: 36px; } .past .foot { flex-wrap: wrap; gap: 0 24px; } .past > .icon { position: absolute; top: 8px; inset-inline-end: 10px; } .past .cite { color: var(--soft); font-size: 1.0625rem; margin-top: 6px; }
 
 /* ---- the first page of the day ---- */

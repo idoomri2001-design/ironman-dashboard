@@ -42,7 +42,7 @@ function sheet(key, entry) {
     }
   };
   text.addEventListener('input', () => { note.textContent = ''; clearTimeout(timer); timer = setTimeout(save, 600); });
-  text.addEventListener('blur', () => { save(); if (now) answer(); });
+  text.addEventListener('blur', save);
   flush = () => { if (timer) save(); };
   dress(); return el('.pad.sheet', {}, growing(text), el('.under', {}, note, tools));
 }
@@ -64,7 +64,7 @@ function dayPage(key = today()) {
     also.length > 0 && el('section', {}, el('h2', {}, now ? 'נוסף היום' : 'נוסף באותו יום'), el('ul.plain', { role: 'list' }, also.slice(0, 7).map(t => el('li', {}, el('a', { href: pageOf(t) }, firstWords(words(t), 70)), ' ', el('span.meta', {}, placeName(t.book)))), also.length > 7 && el('li.meta', {}, `ועוד ${also.length - 7}`)))];
   if (!now) return [back('#/'), ...page];
   const days = [...new Set(diary().map(dayKey))].filter(k => k !== key).sort().reverse().slice(0, 5);
-  return el('.spread', {}, el('div', {}, page, weekCall()), el('.beside', {}, el('.only-wide', {}, monthGrid(key.slice(0, 7), key)), meeting()),
+  return el('.spread', {}, el('div', {}, page, weekCall()), el('.beside', {}, el('.only-wide', {}, monthGrid(key.slice(0, 7), key)), returned()),
     days.length > 0 && el('section.before', {}, el('h2', {}, 'ימים קודמים'), days.map(k => dayRead(k)), el('.row', {}, el('a.act', { href: '#/month/' + days.at(-1).slice(0, 7) }, 'כל היומן'), el('a.quiet', { href: '#/week/' + weekOf(days[0]) }, 'לקרוא שבוע ברצף'))));
 }
 const dayRead = (key, text = t => textBox(t.text), level = 'h3') => el('article.day', {}, el(level, {}, el('a', { href: '#/day/' + key }, dayName(key))), diary(key).map(t => text(t)));
@@ -177,36 +177,12 @@ function gate() {
   document.body.append(d); d.showModal(); d.focus(); $('meta[name=theme-color]').content = '#202934'; // the edges of the screen too
 }
 
-/* ---- a meeting with something from before, under the page of the day ---- */
-let met = null; // { id, why }
+/* ---- what I asked to be brought back, under the page of the day. Nothing else is put there ---- */
 const waiting = () => texts().filter(t => t.due && t.due <= Date.now()).sort((a, b) => a.due - b.due)[0];
-function reply() { // something here speaks of what was written today
-  const t = diary(today()).at(-1); if (!t || t.text.length < 24) return null;
-  const others = texts().filter(o => !isDaily(o) && dayKey(o) !== today()), [o] = Mind.echoes(t, others, 1, .24); if (!o) return null;
-  const mine = Mind.about(t), both = Mind.about(o).filter(n => mine.includes(n)); return { id: o.id, why: both.length ? ['כתבת היום על ', el('a', { href: ideaPageOf(both[0]) }, both[0]), '. גם כאן:'] : 'זה מתחבר למה שכתבת היום', reply: true };
-}
-function fromBefore(except) {
-  const now = today(), old = texts().filter(t => dayKey(t) < now && t.id !== except); if (!old.length) return null;
-  const seen = Store.read('seen', {}), fresh = old.filter(t => !(Date.now() - (seen[t.id] || 0) < DAY / 2)), sameDate = fresh.filter(t => dayKey(t).slice(5) === now.slice(5));
-  // Otherwise one of those not met for the longest time; anything older than a week comes first.
-  const ripe = old.filter(t => between(dayKey(t), now) > 7), pool = (ripe.length ? ripe : old).sort((a, b) => (seen[a.id] || 0) - (seen[b.id] || 0));
-  const top = sameDate.length ? sameDate : pool.slice(0, Math.max(1, Math.ceil(pool.length / 4))), t = top[Math.floor(Math.random() * top.length)];
-  return { id: t.id, why: '' };
-}
-function meet(m) { met = m; if (m) try { Store.write('seen', { ...Store.read('seen', {}), [m.id]: Date.now() }); } catch {} return m; }
-function meeting() {
-  const due = waiting(), m = due ? { id: due.id, why: 'ביקשת לחזור לזה', due: true } : met && Store.thought(met.id) ? met : meet(reply() || fromBefore()), t = m && Store.thought(m.id);
-  if (!t) return el('section.past', { id: 'meeting' }, el('p.from', {}, 'עד שיהיה לך עבר לחזור אליו'), textBox('כמחשבות שתרבה לחשוב, כן תהיה רוחך; כי הנפש נצבעת בצבע מחשבותיה.'), el('p.meta', {}, 'מרקוס אורליוס, מחשבות, ספר ה׳'));
-  const b = Store.book(t.book), href = isDaily(t) ? '#/day/' + dayKey(t) : pageOf(t);
-  const why = m.why || (b ? ['מתוך ', el('a', { href: '#/book/' + b.id }, b.title), b.author && `, ${b.author}`] : isQuote(t) ? t.by || 'ציטוט' : `כתבת ${ago(dayKey(t))}`);
-  return el('section.past', { id: 'meeting', 'aria-label': 'מפגש עם מחשבה מהעבר' }, el('p.from', {}, why), favourite(t), textBox(words(t)), m.why && source(t) && el('p.cite', {}, source(t)), t.text && sourceLink(t),
-    el('.foot', {}, el('a.quiet', { href }, isDaily(t) ? 'לדף של אותו יום' : 'להמשיך את המחשבה'),
-      due ? button('ראיתי', () => { const now = Store.thought(t.id); if (now) guarded(() => Store.saveThought({ ...now, due: 0 })); met = null; again(); }, 'quiet') : texts().length > 2 && button('משהו אחר', () => { meet(fromBefore(t.id)); again(true); }, 'quiet', { 'data-keep': 'else' })));
-}
-function again(focus) { const old = $('#meeting'); if (!old) return; const now = meeting(); old.replaceWith(now); if (focus) $('[data-keep=else]', now)?.focus({ preventScroll: true }); }
-// After writing, if there is an answer, it takes the place of what stood there.
-let answered = '';
-function answer() {
-  const text = diary(today()).at(-1)?.text || ''; if (!$('#meeting') || waiting() || Math.abs(text.length - answered.length) < 30) return;
-  const r = reply(); answered = text; if (r && (r.id !== met?.id || !met.reply)) { meet(r); again(); } // also when it happens to be the one that stood there: now there is a reason
+function returned() {
+  const t = waiting(); if (!t) return null;
+  const done = () => { const now = Store.thought(t.id); if (now) guarded(() => Store.saveThought({ ...now, due: 0 })); const next = returned(); next ? box.replaceWith(next) : box.remove(); };
+  const box = el('section.past', { id: 'returned', 'aria-label': 'ביקשת לחזור לזה' }, el('p.from', {}, 'ביקשת לחזור לזה'), favourite(t), textBox(words(t)), source(t) && el('p.cite', {}, source(t)), t.text && sourceLink(t),
+    el('.foot', {}, el('a.quiet', { href: isDaily(t) ? '#/day/' + dayKey(t) : pageOf(t) }, isDaily(t) ? 'לדף של אותו יום' : 'להמשיך את המחשבה'), button('ראיתי', done, 'quiet')));
+  return box;
 }

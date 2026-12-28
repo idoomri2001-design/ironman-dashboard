@@ -65,7 +65,7 @@ document.addEventListener('visibilitychange', () => {
   if (shown !== today()) newDay();
   look();
 });
-function newDay() { met = null; answered = ''; document.activeElement?.blur?.(); render(); if (where()[0] === '') { scrollTo(0, 0); gate(); } }
+function newDay() { document.activeElement?.blur?.(); render(); if (where()[0] === '') { scrollTo(0, 0); gate(); } }
 
 // The site opens from what is kept on the device. A newer version is fetched behind the page, and takes its place when nobody is in the middle of a sentence.
 const version = $('meta[name=version]').content; let newer = false, looked = 0, look = () => {};
