@@ -39,7 +39,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 nav { display: flex; gap: 4px; margin-inline: -10px; }
 nav a { padding: 8px 10px; min-height: 44px; text-decoration: none; color: var(--soft); }
 nav a:hover { color: var(--ink); }
-nav a[aria-current], .name[aria-current] { color: var(--accent); }
+nav a[aria-current] { color: var(--accent); }
 main { flex: 1; padding-block: 48px 72px; }
 footer { padding-block: 0 24px; font-size: 1rem; color: var(--soft); }
 footer a { display: inline-block; padding-block: 10px; text-decoration: none; }
@@ -104,6 +104,8 @@ bdi.host { color: var(--soft); font-size: 1rem; }
 /* the daily page */
 .day { margin-bottom: 14px; }
 .today textarea { min-height: calc(var(--line) * 8); }
+.short { margin-top: 18px; }
+.short textarea { min-height: calc(var(--line) * 3); }
 .today .under { min-height: 44px; padding-top: 6px; }
 .days article { padding-block: 22px; }
 .days article + article { border-top: 1px solid var(--rule); }
@@ -132,7 +134,7 @@ form.stack label { display: grid; gap: 4px; }
 
 @media (max-width: 640px) {
   body { border-inline-start-width: 7px; padding-inline: 20px max(22px, env(safe-area-inset-left)); }
-  nav { gap: 0; margin-inline: -7px; } nav a { padding-inline: 7px; }
+  nav { gap: 0; margin-inline: -4px; width: calc(100% + 8px); justify-content: space-between; } nav a { padding-inline: 4px; font-size: 1.125rem; }
   .top { padding-top: 24px; } main { padding-block: 32px 56px; } h1 { font-size: 2.125rem; }
   .past { padding: 18px 20px 10px; } .contents h2 { font-size: 1.4375rem; } .contents a { gap: 8px; }
 }

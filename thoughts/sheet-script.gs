@@ -5,7 +5,7 @@
  * Execute as: Me, Who has access: Anyone. The password is chosen in the site, the first time it connects.
  */
 const HEAD = ['id', 'kind', 'updated', 'rev', 'תאריך', 'מקום', 'טקסט', 'data'];
-const PLACES = { '': 'הגות', quotes: 'ציטוטים', daily: 'מחשבות לעצמי' };
+const PLACES = { '': 'הגות', quotes: 'ציטוטים', daily: 'יומן' };
 
 function doGet() { return ContentService.createTextOutput('thoughts ok'); }
 

@@ -41,7 +41,7 @@ function toast(text, label, act) {
 function guarded(f) { try { f(); return true; } catch { toast('לא נשמר: האחסון בדפדפן מלא או חסום. כדאי להעתיק את הטקסט.'); return false; } }
 
 /* ---- shared pieces ---- */
-// A thought is kept in one of these places: the daily page, הגות (''), ציטוטים, or a book.
+// A thought is kept in one of these places: יומן (one page a day), הגות (''), ציטוטים, or a book.
 const QUOTES = 'quotes', DAILY = 'daily', isQuote = t => t.book === QUOTES, isDaily = t => t.book === DAILY, isMine = t => !isQuote(t) && !isDaily(t) && !Store.book(t.book);
 const pageOf = place => place === QUOTES ? '#/quotes' : place === DAILY ? '#/' : Store.book(place) ? '#/book/' + place : '#/own';
 const sourceLink = t => t.url && safeUrl(t.url) && el('span', {}, el('a.link', { href: safeUrl(t.url), target: '_blank', rel: 'noopener noreferrer' }, t.urlTitle || el('bdi', {}, host(t.url))), t.urlTitle && [' ', el('bdi.host', {}, host(t.url))]);
@@ -74,10 +74,10 @@ function pad({ t, place = '', hint = 'מה עולה בך?', onsave, oncancel }) 
 
 function move(t, bookId) {
   if (!guarded(() => Store.saveThought({ ...t, book: bookId }))) return;
-  render(); const b = Store.book(bookId); toast(b ? `עבר ל„${b.title}”` : bookId === QUOTES ? 'עבר לציטוטים' : bookId === DAILY ? 'עבר למחשבות לעצמי' : 'עבר להגות', 'ביטול', () => { const now = Store.thought(t.id); if (now) guarded(() => Store.saveThought({ ...now, book: t.book || '' })); render(); });
+  render(); const b = Store.book(bookId); toast(b ? `עבר ל„${b.title}”` : bookId === QUOTES ? 'עבר לציטוטים' : bookId === DAILY ? 'עבר ליומן' : 'עבר להגות', 'ביטול', () => { const now = Store.thought(t.id); if (now) guarded(() => Store.saveThought({ ...now, book: t.book || '' })); render(); });
 }
 const picker = t => el('select', { 'aria-label': 'מקום', onchange: e => move(t, e.target.value) },
-  el('option', { value: DAILY, selected: isDaily(t) }, 'מחשבות לעצמי'), el('option', { value: '', selected: isMine(t) }, 'הגות'), el('option', { value: QUOTES, selected: isQuote(t) }, 'ציטוטים'), Store.books().map(b => el('option', { value: b.id, selected: b.id === t.book }, b.title)));
+  el('option', { value: DAILY, selected: isDaily(t) }, 'יומן'), el('option', { value: '', selected: isMine(t) }, 'הגות'), el('option', { value: QUOTES, selected: isQuote(t) }, 'ציטוטים'), Store.books().map(b => el('option', { value: b.id, selected: b.id === t.book }, b.title)));
 function passages(list, { showPlace = true } = {}) {
   const books = Store.books();
   return el('ul.passages', {}, list.map(t => {
@@ -85,7 +85,7 @@ function passages(list, { showPlace = true } = {}) {
     return el('li', {},
       el('a.words.clip', { href: '#/t/' + t.id }, t.text || t.urlTitle || host(t.url)),
       isQuote(t) && t.by && el('.by', {}, t.by),
-      el('.meta', {}, showPlace && (b ? el('a', { href: '#/book/' + b.id }, b.title) : isQuote(t) ? el('a', { href: '#/quotes' }, 'ציטוטים') : isDaily(t) ? el('a', { href: '#/' }, 'מחשבות לעצמי') : el('a', { href: '#/own' }, 'הגות')), el('time', { datetime: new Date(t.created).toISOString() }, dateOf(t.created)), t.text && sourceLink(t), t.fav && el('span.fav', {}, 'מועדף')));
+      el('.meta', {}, showPlace && (b ? el('a', { href: '#/book/' + b.id }, b.title) : isQuote(t) ? el('a', { href: '#/quotes' }, 'ציטוטים') : isDaily(t) ? el('a', { href: '#/' }, 'יומן') : el('a', { href: '#/own' }, 'הגות')), el('time', { datetime: new Date(t.created).toISOString() }, dateOf(t.created)), t.text && sourceLink(t), t.fav && el('span.fav', {}, 'מועדף')));
   }));
 }
 // Writes a new thought where the pad stands.
@@ -148,7 +148,7 @@ function home() {
 let flush = () => {};
 function own() {
   const mine = Store.thoughts().filter(isMine);
-  return [el('h1', {}, 'הגות'), writer('', 'מה עולה בך?'), mine.length > 0 && byMonth(mine, { showPlace: false })];
+  return [el('h1', {}, 'הגות'), el('p.lead', {}, 'משפטים ומחשבות פילוסופיות שלי.'), el('.short', {}, writer('', 'משפט, תהייה, שאלה')), mine.length > 0 && el('.whole', {}, byMonth(mine, { showPlace: false }))];
 }
 
 function bookForm(b, done) {
@@ -199,7 +199,7 @@ function search() {
   const toggle = button('רק עם קישור', () => { onlyLinks = !onlyLinks; toggle.setAttribute('aria-pressed', onlyLinks); show(); }, 'quiet', { 'aria-pressed': String(onlyLinks) });
   function show() {
     const books = new Map(Store.books().map(b => [b.id, `${b.title} ${b.author || ''}`])), parts = Mind.fold(query).split(/\s+/).filter(Boolean);
-    const hit = Store.thoughts().filter(t => { if (onlyLinks && !t.url && !/https?:\/\//.test(t.text)) return false; const s = Mind.fold(`${t.text} ${t.url} ${t.urlTitle} ${isQuote(t) ? `ציטוטים ${t.by || ''}` : isDaily(t) ? 'מחשבות לעצמי' : books.get(t.book) || 'הגות'}`); return parts.every(p => s.includes(p)); });
+    const hit = Store.thoughts().filter(t => { if (onlyLinks && !t.url && !/https?:\/\//.test(t.text)) return false; const s = Mind.fold(`${t.text} ${t.url} ${t.urlTitle} ${isQuote(t) ? `ציטוטים ${t.by || ''}` : isDaily(t) ? 'יומן' : books.get(t.book) || 'הגות'}`); return parts.every(p => s.includes(p)); });
     out.replaceChildren(...[el('p.meta', {}, hit.length ? countOf(hit.length) : parts.length || onlyLinks ? 'לא נמצאה מחשבה כזאת. אפשר לנסות מילה קצרה יותר.' : 'כאן יופיע כל מה שייכתב.'), byMonth(hit)].flat(9));
   }
   show(); return [el('h1.sr', {}, 'חיפוש'), input, toggle, out];
@@ -245,7 +245,7 @@ function render() {
   const pages = { '': home, own, books: shelf, quotes, book: () => bookPage(id), t: () => thoughtPage(id), favorites, search, settings };
   $('#main').replaceChildren(...[(pages[page] || lost)()].flat(9).filter(Boolean)); status();
   const tab = { '': '#/', own: '#/own', books: '#/books', book: '#/books', quotes: '#/quotes', favorites: '#/favorites', search: '#/search' }[page];
-  document.querySelectorAll('nav a, .name').forEach(a => a.getAttribute('href') === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  document.querySelectorAll('nav a').forEach(a => a.getAttribute('href') === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 addEventListener('hashchange', () => { editing = renaming = false; render(); scrollTo(0, 0); $('#main').focus({ preventScroll: true }); });
 // News from another device never pulls the page from under someone who is typing.
