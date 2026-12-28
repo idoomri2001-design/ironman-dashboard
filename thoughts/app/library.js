@@ -27,7 +27,7 @@ function queue(toggle) { // books that wait to be read, to be ticked off. Only o
   const shelve = b => { const { waiting, read, ...rest } = b; change(b, () => Store.saveBook({ ...rest, order: lastOrder(Store.books()) }), `„${b.title}” עבר לספרים`); };
   const tick = b => { const { read, ...rest } = b; change(b, () => Store.saveBook(read ? rest : { ...b, read: Date.now() }), read ? 'חזר לרשימה' : `קראת את „${b.title}”`); };
   const row = (b, i) => adding === b.id ? el('li.changing', {}, bookForm(b, save, () => toggle(false, 'queue'))) : el('li', {},
-    el('label', {}, el('input', { type: 'checkbox', checked: !!b.read, onchange: () => tick(b) }), el('span.titles', {}, el('span.name', { ...tongue(b.title) }, b.title), b.author && [' ', el('small', {}, b.author)])),
+    el('label', {}, el('input', { type: 'checkbox', checked: !!b.read, onchange: () => tick(b) }), el('span.titles', {}, el('span.name', { ...tongue(b.title) }, b.title), b.author && [' ', el('small', tongue(b.author), b.author)])),
     more(el('summary.icon', { 'aria-label': `עוד על ${b.title}`, title: 'עוד' }, icon('more')), !b.read && i > 0 && button('לראש הרשימה', () => change(b, () => Store.saveBook({ ...b, order: list[0].order - 1 }), 'עבר לראש הרשימה'), 'quiet'),
       button('לשמור ממנו קטעים', () => shelve(b), 'quiet'), button('עריכת פרטים', () => toggle(b.id), 'quiet'), button('הסרה', () => change(b, () => Store.removeBook(b), 'הוסר מהרשימה'), 'quiet')));
   return el('section.queue', { 'aria-label': 'מחכים לקריאה' }, el('.head', {}, el('h2', {}, 'מחכים לקריאה'), adding !== 'queue' && button([icon('plus'), 'הוספה'], () => toggle('queue'), 'act', { 'data-keep': 'queue', 'aria-label': 'הוספת ספר לרשימה' })),
