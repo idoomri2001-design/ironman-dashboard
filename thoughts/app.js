@@ -20,7 +20,7 @@ const midnight = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const dateOf = ms => new Date(ms).toLocaleDateString('he-IL', { day: 'numeric', month: 'long', year: 'numeric' });
 const monthOf = ms => new Date(ms).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
 function ago(ms) {
-  const d = Math.round((midnight(new Date()) - midnight(new Date(ms))) / DAY), f = new Intl.RelativeTimeFormat('he', { numeric: 'auto' });
+  const d = Math.round((midnight(new Date()) - midnight(new Date(ms))) / DAY), rtf = new Intl.RelativeTimeFormat('he', { numeric: 'auto' }), f = { format: (n, unit) => rtf.format(n, unit).replace(/\s*\(2\)/, '') }; // some browsers say "חודשיים (2)"
   if (d < 14) return f.format(-d, 'day'); if (d < 60) return f.format(-Math.round(d / 7), 'week');
   if (d < 350) return f.format(-Math.round(d / 30.4), 'month'); return f.format(-Math.round(d / 365.25), 'year');
 }
@@ -44,7 +44,7 @@ function guarded(f) { try { f(); return true; } catch { toast('לא נשמר: ה
 /* ---- shared pieces ---- */
 const sourceLink = t => t.url && safeUrl(t.url) && el('span', {}, el('a.link', { href: safeUrl(t.url), target: '_blank', rel: 'noopener noreferrer' }, t.urlTitle || el('bdi', {}, host(t.url))), t.urlTitle && [' ', el('bdi.host', {}, host(t.url))]);
 
-function tablet({ t, onsave, oncancel }) {
+function pad({ t, onsave, oncancel }) {
   const d = t || Store.read('draft', {}), edit = !!t;
   const text = el('textarea', { 'aria-label': 'המחשבה', placeholder: 'מה עולה בך?', value: d.text || '', rows: 6 });
   const url = el('input', { type: 'text', inputmode: 'url', dir: 'ltr', 'aria-label': 'כתובת הקישור', placeholder: 'https://', value: d.url || '', autocomplete: 'off', autocapitalize: 'off' });
@@ -60,7 +60,7 @@ function tablet({ t, onsave, oncancel }) {
     if (!body && !link) { text.focus(); return; }
     onsave({ text: body, url: link || '', urlTitle: link ? name.value.trim() : '' });
   }
-  const box = el('.tablet', {}, el('.wax', {}, text, source),
+  const box = el('.pad', {}, text, source,
     el('.under', {}, el('div', {}, !d.url && more), el('.row', {}, oncancel && button('ביטול', oncancel), button('שמירה', save, 'act.main'))));
   box.addEventListener('input', draft);
   box.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } });
@@ -121,14 +121,14 @@ const favButton = t => button(t.fav ? 'במועדפים' : 'למועדפים', (
 /* ---- pages ---- */
 function home() {
   const all = Store.thoughts(), loose = all.filter(t => !Store.book(t.book)), rest = all.filter(t => Store.book(t.book)).slice(0, 5);
-  const box = tablet({ onsave: v => {
+  const box = pad({ onsave: v => {
     const t = { id: Store.newId(), ...v, book: '', fav: false, created: Date.now() };
     if (!guarded(() => Store.saveThought(t))) return;
     Store.write('draft', {}); render();
     const g = Mind.suggest(t, Store.books(), Store.thoughts());
     g ? toast(`נשמר. נראה שזה שייך ל„${g.question}”`, 'לשים שם', () => move(Store.thought(t.id) || t, g.id)) : toast('נשמר בדפים הפזורים');
   } });
-  return [el('h1.sr', {}, 'כתיבה'), el('.desk', {}, box, past()),
+  return [el('h1.sr', {}, 'כתיבה'), box, past(),
     loose.length > 0 && el('section', {}, el('.head', {}, el('h2', {}, 'דפים פזורים'), loose.length > 4 && el('a', { href: '#/loose' }, `כל ה־${loose.length}`)), el('p.lead', {}, 'מה שנכתב ועוד לא מצא ספר. אין מה למהר.'), passages(loose.slice(0, 4), { sort: true })),
     rest.length > 0 && el('section', {}, el('h2', {}, 'לאחרונה בספרים'), passages(rest))];
 }
@@ -138,8 +138,8 @@ function shelf() {
   const books = Store.books(), all = Store.thoughts(), loose = all.filter(t => !Store.book(t.book)).length;
   const input = el('input.field', { 'aria-label': 'השאלה של הספר החדש', placeholder: 'איזו שאלה חוזרת אליך?', maxlength: 80 });
   const add = e => { e.preventDefault(); const q = input.value.trim(); if (!q) return input.focus(); const b = { id: Store.newId(), question: q, order: Math.max(0, ...books.map(x => x.order)) + 1 }; if (guarded(() => Store.saveBook(b))) go('#/book/' + b.id); };
-  return [el('h1', {}, 'ספרים'), el('p.lead', {}, 'כל ספר הוא שאלה שחוזרים אליה, והמחשבות שבו הן ניסיונות לענות. המגילה מתעבה ככל שנכתב בה.'),
-    el('ul.shelf', {}, books.map((b, i) => { const n = all.filter(t => t.book === b.id).length, a = el('a.roll', { href: '#/book/' + b.id }, el('span.no', { 'aria-hidden': 'true' }, NUM[i]), el('h2', {}, b.question), el('span.count', {}, countOf(n))); a.style.setProperty('--n', Math.min(n, 30)); return el('li', {}, a); })),
+  return [el('h1', {}, 'ספרים'), el('p.lead', {}, 'כל ספר הוא שאלה שחוזרים אליה, והמחשבות שבו הן ניסיונות לענות.'),
+    el('ul.contents', {}, books.map((b, i) => { const n = all.filter(t => t.book === b.id).length, a = el('a', { href: '#/book/' + b.id }, el('span.no', { 'aria-hidden': 'true' }, NUM[i]), el('h2', {}, b.question), el('span.dots'), el('span.count', {}, countOf(n))); return el('li', {}, a); })),
     loose > 0 && el('p', {}, el('a.quiet', { href: '#/loose' }, `דפים פזורים: ${countOf(loose)}`)),
     el('section', {}, el('h2', {}, 'ספר חדש'), books.length < MAX_BOOKS ? el('form.inline', { onsubmit: add }, input, el('button.act', {}, 'פתיחה')) : el('p.lead', {}, 'שנים־עשר ספרים, כמו אצל מרקוס. כדי לפתוח חדש צריך להיפרד מאחד, או לנסח אותו מחדש.'))];
 }
@@ -157,12 +157,12 @@ function bookPage(id) {
 let editing = false;
 function thoughtPage(id) {
   const t = Store.thought(id); if (!t) return lost();
-  if (editing) return [el('h1.sr', {}, 'עריכה'), el('.one', {}, tablet({ t, oncancel: () => { editing = false; render(); }, onsave: v => { const now = Store.thought(id) || t; if (guarded(() => Store.saveThought({ ...now, ...v }))) { editing = false; render(); toast('נשמר'); } } }))];
+  if (editing) return [el('h1.sr', {}, 'עריכה'), el('.one', {}, pad({ t, oncancel: () => { editing = false; render(); }, onsave: v => { const now = Store.thought(id) || t; if (guarded(() => Store.saveThought({ ...now, ...v }))) { editing = false; render(); toast('נשמר'); } } }))];
   const near = Mind.echoes(t, Store.thoughts());
   const remove = () => { if (guarded(() => Store.removeThought(t))) { go(Store.book(t.book) ? '#/book/' + t.book : '#/'); toast('המחשבה נמחקה', 'ביטול', () => { guarded(() => Store.saveThought(t)); render(); }); } };
   return [el('article.one', {}, el('h1.sr', {}, 'מחשבה'), el('p.from', {}, el('time', { datetime: new Date(t.created).toISOString() }, `${dateOf(t.created)}, ${ago(t.created)}`)),
     t.text && el('.full', {}, linked(t.text)), sourceLink(t) && el('p.cite', {}, sourceLink(t)),
-    el('.row.tools', {}, picker(t), favButton(t), button('עריכה', () => { editing = true; render(); $('.tablet').focusText(); }, 'quiet'), button('מחיקה', remove, 'quiet'))),
+    el('.row.tools', {}, picker(t), favButton(t), button('עריכה', () => { editing = true; render(); $('.pad').focusText(); }, 'quiet'), button('מחיקה', remove, 'quiet'))),
     near.length > 0 && el('section', {}, el('h2', {}, 'הדים'), el('p.lead', {}, 'מחשבות אחרות שלך שמדברות עם זו.'), passages(near))];
 }
 const favorites = () => { const l = Store.thoughts().filter(t => t.fav); return [el('h1', {}, 'מועדפים'), l.length ? passages(l) : el('p.lead', {}, 'מחשבות ששווה לשמור קרוב יופיעו כאן. מסמנים אותן מתוך העמוד של כל מחשבה.')]; };
