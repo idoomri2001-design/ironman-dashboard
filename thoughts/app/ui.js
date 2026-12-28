@@ -14,7 +14,7 @@ const button = (label, onclick, cls = 'act', props = {}) => el('button.' + cls, 
 
 const ring = (x, y, r) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
 const ICONS = {
-  back: 'M5 12h14M13 6l6 6-6 6', on: 'M19 12H5M11 6l-6 6 6 6', open: 'M14.5 5.5L8 12l6.5 6.5', mark: 'M7 4h10v16l-5-4.2L7 20z', plus: 'M12 5v14M5 12h14',
+  back: 'M5 12h14M13 6l6 6-6 6', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', on: 'M19 12H5M11 6l-6 6 6 6', open: 'M14.5 5.5L8 12l6.5 6.5', mark: 'M7 4h10v16l-5-4.2L7 20z', plus: 'M12 5v14M5 12h14',
   anchor: ring(12, 5, 2) + 'M12 7v13.5M8.5 10.5h7M4 13.5c.4 4.2 3.6 7 8 7s7.6-2.8 8-7M2.6 15.6L4 13.2l2.2 1.7M21.4 15.6L20 13.2l-2.2 1.7',
   pen: 'M4 20l1.1-4.2L16.4 4.5a2 2 0 0 1 2.9 0l.2.2a2 2 0 0 1 0 2.9L8.2 18.9zM14.4 6.5l3.1 3.1', more: ring(5, 12, .6) + ring(12, 12, .6) + ring(19, 12, .6),
   month: 'M6 5.5h12a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7.5a2 2 0 0 1 2-2zM4 10h16M8.5 3.5v4M15.5 3.5v4'
@@ -60,12 +60,12 @@ function toast(text, label, act) {
 function guarded(f) { try { f(); return true; } catch { toast('לא נשמר: האחסון בדפדפן מלא או חסום. כדאי להעתיק את הטקסט.'); return false; } }
 
 /* ---- where a text belongs ---- */
-// Everything written here goes to one of two places: יומן (a page a day) or הגות (''). What others wrote is under ציטוטים or in a book.
+// Everything written here goes to one of two places: יומן (a page a day) or הגות (''), with the rules I set for myself at its head. What others wrote is under ציטוטים or in a book.
 // An anchor is a record of a sentence that was carried for a while; it is shown on its own page only.
-const QUOTES = 'quotes', DAILY = 'daily', ANCHOR = 'anchor';
-const isQuote = t => t.book === QUOTES, isDaily = t => t.book === DAILY, isAnchor = t => t.book === ANCHOR, isMine = t => !isQuote(t) && !isDaily(t) && !isAnchor(t) && !Store.book(t.book);
+const QUOTES = 'quotes', DAILY = 'daily', ANCHOR = 'anchor', RULES = 'rules';
+const isQuote = t => t.book === QUOTES, isDaily = t => t.book === DAILY, isAnchor = t => t.book === ANCHOR, isRule = t => t.book === RULES, isMine = t => !isQuote(t) && !isDaily(t) && !isAnchor(t) && !isRule(t) && !Store.book(t.book);
 const texts = () => Store.thoughts().filter(t => !isAnchor(t)), dayKey = t => t.day || (isDaily(t) ? keyOf(new Date(t.created)) : dayFrom(t.created));
-const placeName = p => p === QUOTES ? 'ציטוטים' : p === DAILY ? 'יומן' : Store.book(p)?.title || 'הגות';
+const placeName = p => p === QUOTES ? 'ציטוטים' : p === DAILY ? 'יומן' : p === RULES ? 'חוקים לתודעה נקייה' : Store.book(p)?.title || 'הגות';
 const placePage = p => p === QUOTES ? '#/quotes' : p === DAILY ? '#/' : Store.book(p) ? '#/book/' + p : '#/own';
 const pageOf = t => '#/t/' + t.id, ideaPageOf = name => '#/idea/' + encodeURIComponent(name);
 const words = t => t.text || t.urlTitle || host(t.url), firstWords = (s, n = 42) => { s = s.replace(/\s+/g, ' ').trim(); return s.length <= n ? s : s.slice(0, n).replace(/\s+\S*$/, '') + '…'; };
@@ -144,7 +144,7 @@ function passages(list, { place = true, date = true, number, find } = {}) {
 }
 // The same list, gathered by where each text comes from: my own first.
 function bySource(list, opt) {
-  const groups = new Map(), mine = t => isMine(t) ? '' : t.book, order = ['', DAILY, ...Store.books().map(b => b.id), QUOTES];
+  const groups = new Map(), mine = t => isMine(t) ? '' : t.book, order = ['', RULES, DAILY, ...Store.books().map(b => b.id), QUOTES];
   for (const t of list) groups.set(mine(t), [...(groups.get(mine(t)) || []), t]);
   return [...groups].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([p, l]) => el('section.group', {}, el('h2', {}, el('a', { href: placePage(p) }, placeName(p)), Store.book(p)?.author && el('small', {}, Store.book(p).author)), passages(l, { ...opt, place: false, date: p === '' || p === DAILY })));
 }

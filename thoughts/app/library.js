@@ -5,10 +5,20 @@ function letters(n) { // 11 → י״א
   let s = ''; for (const [v, l] of [[400, 'ת'], [300, 'ש'], [200, 'ר'], [100, 'ק'], [90, 'צ'], [80, 'פ'], [70, 'ע'], [60, 'ס'], [50, 'נ'], [40, 'מ'], [30, 'ל'], [20, 'כ'], [10, 'י'], [9, 'ט'], [8, 'ח'], [7, 'ז'], [6, 'ו'], [5, 'ה'], [4, 'ד'], [3, 'ג'], [2, 'ב'], [1, 'א']]) while (n >= v) { s += l; n -= v; }
   s = s.replace(/יה$/, 'טו').replace(/יו$/, 'טז'); return s.length > 1 ? `${s.slice(0, -1)}״${s.at(-1)}` : s + '׳';
 }
+const rules = () => texts().filter(isRule).sort((a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || a.created - b.created), nextRule = () => Math.max(0, ...rules().map(t => t.order || 0)) + 1;
+function ruleBox() { // a few lines to live by, in an order of their own; open or closed, as it was left
+  const list = rules(), set = v => { adding = v; render(); }, sorting = adding === 'order' && list.length > 1;
+  const swap = (i, by, e) => { const l = [...list], [t] = l.splice(i, 1); l.splice(i + by, 0, t); if (guarded(() => l.forEach((x, n) => { if (x.order !== n + 1) Store.saveThought({ ...x, order: n + 1 }); }))) { const keep = e.currentTarget.dataset.keep; render(); ($(`[data-keep="${keep}"]:not(:disabled)`) || $(`[data-keep$="${t.id}"]:not(:disabled)`))?.focus({ preventScroll: true }); } };
+  const step = (t, i, by) => button(icon(by < 0 ? 'up' : 'down'), e => swap(i, by, e), 'icon', { 'aria-label': `${by < 0 ? 'להעלות' : 'להוריד'}: ${firstWords(t.text, 30)}`, 'data-keep': (by < 0 ? 'up-' : 'down-') + t.id, disabled: !list[i + by] });
+  return el('details.rules', { open: Store.read('rules', true) || !!adding, ontoggle: e => { if (e.target === e.currentTarget && !adding) try { Store.write('rules', e.target.open); } catch {} } }, el('summary', {}, el('h2', {}, placeName(RULES))),
+    list.length ? el('ol', { role: 'list' }, list.map((t, i) => el('li', {}, sorting ? [el('span', tongue(words(t)), words(t)), step(t, i, -1), step(t, i, 1)] : el('a', { href: pageOf(t), ...tongue(words(t)) }, words(t))))) : el('p.lead', {}, 'משפטים קצרים לחיות לפיהם.'),
+    adding === 'rule' && writer({ place: RULES, hint: 'חוק חדש', link: false }, { order: nextRule() }, () => { set(false); toast('נשמר'); }),
+    el('.row', {}, adding === 'rule' || sorting ? button('סיום', () => set(false)) : [button([icon('plus'), 'חוק חדש'], () => { set('rule'); $('.rules textarea').focus(); }), list.length > 1 && button('שינוי סדר', () => set('order'), 'quiet')]));
+}
 function own() {
   const mine = texts().filter(isMine), number = new Map(mine.map((t, i) => [t.id, letters(mine.length - i)])), months = new Map();
   for (const t of mine) { const m = monthOf(t.created); months.set(m, [...(months.get(m) || []), t]); }
-  return [el('h1', {}, 'הגות'), el('p.lead', {}, 'משפטים ומחשבות משלי.'), writer({ hint: 'משפט, תהייה, שאלה', label: 'מחשבה חדשה' }),
+  return [el('h1', {}, 'הגות'), el('p.lead', {}, 'משפטים ומחשבות משלי.'), writer({ hint: 'משפט, תהייה, שאלה', label: 'מחשבה חדשה' }), ruleBox(),
     [...months].map(([m, l]) => el('section.group', {}, el('h2.month', {}, m), passages(l, { place: false, date: false, number: t => number.get(t.id) })))];
 }
 
@@ -18,7 +28,8 @@ function bookForm(b, done, cancel) {
   return el('form.stack', { onsubmit: e => { e.preventDefault(); if (title.value.trim()) done({ ...b, title: title.value.trim(), author: author.value.trim() }); else title.focus(); } },
     el('label', {}, 'שם הספר', title), el('label', {}, 'מאת', author), el('.row', {}, el('button.act.main', {}, b.title ? 'שמירה' : 'הוספה'), cancel && button('ביטול', cancel, 'quiet')));
 }
-let adding = false; // 'shelf', 'queue', or the id of a waiting book whose details are being changed
+// 'shelf', 'queue', 'rule', 'order', or the id of a waiting book whose details are being changed
+let adding = false;
 const lastOrder = l => Math.max(0, ...l.map(x => x.order)) + 1;
 let readOpen = false;
 function queue(toggle) { // books that wait to be read, to be ticked off. Only one that passages are kept from goes to the shelf
@@ -63,10 +74,10 @@ const favorites = () => { const l = texts().filter(t => t.fav); return [el('h1',
 const upward = e => { const d = e.currentTarget, s = d.lastChild; d.classList.remove('up'); if (d.open && s.getBoundingClientRect().bottom > innerHeight - 150 && d.getBoundingClientRect().top > s.offsetHeight + 60) d.classList.add('up'); }; // near the bottom of the screen, a list's menu opens above
 const more = (summary, ...kids) => el('details.more', { ontoggle: upward, onkeydown: e => { if (e.key === 'Escape') { e.currentTarget.open = false; summary.focus(); } } }, summary, el('.sheetlet', {}, kids)); // closed also by a touch elsewhere (app.js)
 function move(t, place) {
-  if (!guarded(() => Store.saveThought({ ...t, book: place, ...(place === DAILY && { day: dayKey(t) }) }))) return;
+  if (!guarded(() => Store.saveThought({ ...t, book: place, ...(place === DAILY && { day: dayKey(t) }), ...(place === RULES && { order: nextRule() }) }))) return;
   render(); toast(`עבר ל${Store.book(place) ? `„${Store.book(place).title}”` : placeName(place)}`, 'ביטול', () => { const now = Store.thought(t.id); if (now) guarded(() => Store.saveThought({ ...now, book: t.book || '' })); render(); });
 }
-const picker = t => el('select', { onchange: e => move(t, e.target.value) }, el('option', { value: '', selected: isMine(t) }, 'הגות'), el('option', { value: DAILY, selected: isDaily(t) }, 'יומן'), el('option', { value: QUOTES, selected: isQuote(t) }, 'ציטוטים'), Store.books().map(b => el('option', { value: b.id, selected: b.id === t.book }, b.title)));
+const picker = t => el('select', { onchange: e => move(t, e.target.value) }, el('option', { value: '', selected: isMine(t) }, 'הגות'), el('option', { value: RULES, selected: isRule(t) }, placeName(RULES)), el('option', { value: DAILY, selected: isDaily(t) }, 'יומן'), el('option', { value: QUOTES, selected: isQuote(t) }, 'ציטוטים'), Store.books().map(b => el('option', { value: b.id, selected: b.id === t.book }, b.title)));
 function returning(t) { // "bring this back to me in a month"
   const on = t.due > 0, choose = e => {
     const n = +e.target.value, due = n > 0 ? dateAt(addDays(today(), n)).getTime() : 0; if (n < 0) return;
@@ -90,13 +101,13 @@ function thoughtPage(id) {
   if (choosing) return [el('.head', {}, el('h1', {}, 'איזה משפט לקחת?'), button('ביטול', done, 'quiet')), el('p.lead', {}, 'המשפט שייבחר ילווה אותך בראש היומן.'), el('ul.choices', { role: 'list' }, sentences(t.text).filter(s => s.length > 3).map(s => el('li', {}, button(s, () => { choosing = false; takeAnchor(s, t.id); go('#/'); }, 'choice', tongue(s))))), button('את כל הקטע', () => { choosing = false; takeAnchor(t.text, t.id); go('#/'); })];
 
   const b = Store.book(t.book), daily = isDaily(t), layers = all.filter(x => x.parent === id).reverse(), ideas = Mind.about(t), near = Mind.echoes(t, all.filter(x => x.id !== t.parent && x.parent !== id)), held = anchor()?.of === id;
-  const row = daily ? [] : b ? all.filter(x => x.book === b.id) : isQuote(t) ? all.filter(isQuote) : all.filter(isMine), at = row.findIndex(x => x.id === id);
+  const row = daily ? [] : b ? all.filter(x => x.book === b.id) : isQuote(t) ? all.filter(isQuote) : isRule(t) ? rules() : all.filter(isMine), at = row.findIndex(x => x.id === id);
   const remove = () => { if (guarded(() => Store.removeThought(t))) { leave(placePage(t.book)); toast('נמחק. נשאר 30 יום ב„נמחקו לאחרונה” שבהגדרות', 'ביטול', () => { guarded(() => Store.saveThought(t)); render(); }); } };
   const carry = () => { if (held) return go('#/anchor'); if (sentences(t.text).filter(Boolean).length > 1 && t.text.length > 90) { choosing = true; render(); scrollTo(0, 0); } else { takeAnchor(words(t), id); go('#/'); } };
   const next = writer({ key: 're-' + id, hint: layers.length ? 'ומה היום?' : 'מה זה אומר לי היום?', label: 'המשך המחשבה', link: false }, { parent: id }, () => { const now = Store.thought(id); if (now?.due && now.due <= Date.now()) guarded(() => Store.saveThought({ ...now, due: 0 })); render(); toast('נשמר, וגם בהגות'); });
   return [back(daily ? '#/day/' + dayKey(t) : placePage(t.book)), el('.spread', {}, el('div', {},
     el('article.one', {}, el('h1.sr', {}, firstWords(words(t))), context(t),
-      el('p.from', {}, b ? [el('a', { href: '#/book/' + b.id }, b.title), b.author && `, ${b.author}`] : daily ? el('a', { href: '#/day/' + dayKey(t) }, dayName(dayKey(t))) : isMine(t) ? `${dateOf(t.created)}, ${ago(dayKey(t))}` : ''),
+      el('p.from', {}, b ? [el('a', { href: '#/book/' + b.id }, b.title), b.author && `, ${b.author}`] : daily ? el('a', { href: '#/day/' + dayKey(t) }, dayName(dayKey(t))) : isRule(t) ? el('a', { href: '#/own' }, placeName(RULES)) : isMine(t) ? `${dateOf(t.created)}, ${ago(dayKey(t))}` : ''),
       textBox(words(t)), isQuote(t) && t.by && el('p.by', {}, t.by), t.text && sourceLink(t),
       el('.tools', {}, favourite(t, true), button([icon('anchor'), el('span', {}, 'עוגן')], carry, 'tool', { 'aria-pressed': String(held) }),
         daily ? el('a.tool', { href: '#/day/' + dayKey(t) }, icon('pen'), el('span', {}, 'לדף')) : button([icon('pen'), el('span', {}, 'עריכה')], () => { editing = true; render(); $('.pad').focusText(); }, 'tool'),
