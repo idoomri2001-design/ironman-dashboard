@@ -23,6 +23,7 @@ async function part(name, run) {
     p.on('pageerror', e => wrong.push(`error on the page after "${last}": ${e.message}`)); p.on('console', m => { if (m.type() === 'error' && !/404|Failed to load resource|net::ERR/.test(m.text())) wrong.push(`console after "${last}": ${m.text()}`); });
     if (at) await p.clock.install({ time: new Date(at) });
     if (!sw) await p.route('**/update.json', r => r.fulfill({ contentType: 'application/json', body: '{"version":0,"from":[]}' }));
+    if (!sw) await p.route('**/app/config.js', r => r.fulfill({ contentType: 'text/javascript', body: "window.CONFIG = { api: '' };" })); // never the owner's own Sheet
     if (before) await before(p, c);
     await p.goto(url);
     if (fill) { await p.evaluate(d => { Store.restore(d); Store.write('met', 9); }, NOTE.file); if (diary) await p.evaluate(l => { for (const [n, text] of l) { const k = addDays(today(), -n); Store.saveThought({ id: 'day' + n, text, url: '', urlTitle: '', book: 'daily', day: k, fav: false, created: dateAt(k).getTime() }); } }, NOTE.diary); await p.goto(url + (hash && '#/' + hash)); await p.reload(); }
