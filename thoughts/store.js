@@ -1,7 +1,7 @@
 // The texts live on the device first, so the site opens and saves without a connection.
-// When signed in, every change also goes to the private database, and changes from other devices come back.
+// When signed in, every change also goes to the private database, and changes from other devices come back. The database is the owner's own Google Sheet (sheet-script.gs).
 const Store = (() => {
-  const K = 'thoughts:', C = window.CONFIG || {}, ready = !!(C.supabaseUrl && C.supabaseKey), base = (C.supabaseUrl || '').replace(/\/+$/, '');
+  const K = 'thoughts:', API = window.CONFIG?.api || '', ready = !!API;
   const read = (k, d) => { try { return JSON.parse(localStorage.getItem(K + k)) ?? d; } catch { return d; } };
   const write = (k, v) => localStorage.setItem(K + k, JSON.stringify(v));
 
@@ -24,48 +24,39 @@ const Store = (() => {
 
   /* ---- the private database ---- */
   class Denied extends Error {}
-  async function call(path, opt = {}, token) {
-    const r = await fetch(base + path, { ...opt, headers: { apikey: C.supabaseKey, 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }), ...opt.headers } });
-    const text = await r.text(); let body = null; try { body = text ? JSON.parse(text) : null; } catch {}
-    if (!r.ok) { const E = [400, 401, 403].includes(r.status) ? Denied : Error; throw new E(body?.msg || body?.message || body?.error_description || 'HTTP ' + r.status); }
-    return body;
+  async function call(body) {
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const x = await r.json(); if (x.error === 'failed') throw new Error('busy');
+    if (x.error) { const e = new Denied(x.error); e.expired = x.error === 'token'; throw e; }
+    return x;
   }
-  const saveSession = s => write('session', { access: s.access_token, refresh: s.refresh_token, until: Date.now() + s.expires_in * 1000, user: s.user.id, email: s.user.email });
-  async function token() {
-    const s = read('session', null); if (!s) return null;
-    if (s.until - Date.now() > 60000) return s;
-    try { saveSession(await call('/auth/v1/token?grant_type=refresh_token', { method: 'POST', body: JSON.stringify({ refresh_token: s.refresh }) })); }
-    catch (e) { if (e instanceof Denied) e.expired = true; throw e; }
-    return read('session', null);
-  }
-  async function signIn(email, password) {
-    saveSession(await call('/auth/v1/token?grant_type=password', { method: 'POST', body: JSON.stringify({ email, password }) }));
-    await sync();
+  // The first connection ever chooses the password (claim). After that it is asked for once on each device.
+  async function signIn(password, first) {
+    const { token } = await call({ action: first ? 'claim' : 'login', password });
+    write('session', { token }); write('since', 0);
+    for (const [id, x] of items) items.set(id, { ...x, dirty: true });
+    keep(); await sync();
   }
   async function signOut() {
     await sync();
     if (state !== 'synced' || [...items.values()].some(x => x.dirty)) return false; // would lose texts that exist only here
-    const s = read('session', null); call('/auth/v1/logout?scope=local', { method: 'POST' }, s?.access).catch(() => {});
     for (const k of Object.keys(localStorage)) if (k.startsWith(K)) localStorage.removeItem(k);
     items = load(); state = 'local'; tell('remote'); return true;
   }
 
-  const PAGE = 500;
+  const PART = 200;
   async function round() {
-    const s = await token(); if (!s) return;
-    let changed = false;
-    for (let from = 0; ; from += PAGE) {
-      const rows = await call(`/rest/v1/thoughts_items?select=id,kind,data,updated_at&order=id&limit=${PAGE}&offset=${from}`, {}, s.access);
-      for (const r of rows) if (r.updated_at > (items.get(r.id)?.updated ?? -1)) { items.set(r.id, { id: r.id, kind: r.kind, data: r.data, updated: r.updated_at }); changed = true; }
-      if (rows.length < PAGE) break;
-    }
-    if (changed) { keep(); tell('remote'); }
-    const dirty = [...items.values()].filter(x => x.dirty);
-    for (let i = 0; i < dirty.length; i += PAGE) {
-      const part = dirty.slice(i, i + PAGE);
-      await call('/rest/v1/thoughts_items?on_conflict=user_id,id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(part.map(x => ({ user_id: s.user, id: x.id, kind: x.kind, data: x.data, updated_at: x.updated }))) }, s.access);
+    for (;;) {
+      const s = read('session', null); if (!s) return;
+      const part = [...items.values()].filter(x => x.dirty).slice(0, PART), since = read('since', 0);
+      const got = await call({ action: 'sync', token: s.token, since, items: part.map(({ dirty, ...x }) => x) });
+      let changed = false;
       for (const x of part) if (items.get(x.id) === x) items.set(x.id, { ...x, dirty: false }); // edited meanwhile: stays for the next round
-      keep();
+      for (const r of got.items) if (r.updated > (items.get(r.id)?.updated ?? -1)) { items.set(r.id, r); changed = true; }
+      keep(); write('since', got.rev < since ? 0 : got.rev);
+      if (changed) tell('remote');
+      if (part.length < PART && got.rev >= since) return;
     }
   }
   let running = null, timer = 0;
@@ -79,11 +70,11 @@ const Store = (() => {
       running = null; tell('state');
     })();
   }
-  function later() { if (!read('session', null)) return; if (state === 'synced') state = 'waiting'; tell('state'); clearTimeout(timer); timer = setTimeout(async () => { await running; sync(); }, 800); }
+  function later() { if (!read('session', null)) return; if (state === 'synced') state = 'waiting'; tell('state'); clearTimeout(timer); timer = setTimeout(async () => { await running; sync(); }, 2000); }
 
   addEventListener('online', sync);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
-  setInterval(() => { if (!document.hidden) sync(); }, 60000);
+  setInterval(() => { if (!document.hidden) sync(); }, 30000);
   addEventListener('storage', e => { if (e.key === K + 'items') { items = load(); tell('remote'); } });
 
   /* ---- a copy to keep ---- */
@@ -111,7 +102,10 @@ const Store = (() => {
     saveThought: t => put(t.id, 'thought', strip(t)), saveBook: b => put(b.id, 'book', strip(b)),
     removeThought: t => put(t.id, 'thought', { deleted: true }), removeBook: b => put(b.id, 'book', { deleted: true }),
     newId: () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''),
-    get state() { return state; }, get email() { return read('session', null)?.email; }, get unsent() { return [...items.values()].filter(x => x.dirty).length; },
+    // Which prepared update was already applied. It travels with the texts, so it is applied once for all devices.
+    get applied() { return Math.max(read('update', 0), items.get('meta-update')?.data.version || 0); },
+    set applied(version) { write('update', version); put('meta-update', 'thought', { deleted: true, version }); },
+    get state() { return state; }, get unsent() { return [...items.values()].filter(x => x.dirty).length; },
     onChange: f => listeners.push(f)
   };
 })();

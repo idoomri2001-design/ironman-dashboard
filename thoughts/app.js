@@ -41,9 +41,9 @@ function toast(text, label, act) {
 function guarded(f) { try { f(); return true; } catch { toast('לא נשמר: האחסון בדפדפן מלא או חסום. כדאי להעתיק את הטקסט.'); return false; } }
 
 /* ---- shared pieces ---- */
-// A thought is kept in one of three places: הגות (''), ציטוטים, or a book.
-const QUOTES = 'quotes', isQuote = t => t.book === QUOTES, isMine = t => !isQuote(t) && !Store.book(t.book);
-const pageOf = place => place === QUOTES ? '#/quotes' : Store.book(place) ? '#/book/' + place : '#/';
+// A thought is kept in one of these places: the daily page, הגות (''), ציטוטים, or a book.
+const QUOTES = 'quotes', DAILY = 'daily', isQuote = t => t.book === QUOTES, isDaily = t => t.book === DAILY, isMine = t => !isQuote(t) && !isDaily(t) && !Store.book(t.book);
+const pageOf = place => place === QUOTES ? '#/quotes' : place === DAILY ? '#/' : Store.book(place) ? '#/book/' + place : '#/own';
 const sourceLink = t => t.url && safeUrl(t.url) && el('span', {}, el('a.link', { href: safeUrl(t.url), target: '_blank', rel: 'noopener noreferrer' }, t.urlTitle || el('bdi', {}, host(t.url))), t.urlTitle && [' ', el('bdi.host', {}, host(t.url))]);
 
 // `place` is where a new thought will be kept: '' for הגות, or a book. Each keeps its own draft.
@@ -74,10 +74,10 @@ function pad({ t, place = '', hint = 'מה עולה בך?', onsave, oncancel }) 
 
 function move(t, bookId) {
   if (!guarded(() => Store.saveThought({ ...t, book: bookId }))) return;
-  render(); const b = Store.book(bookId); toast(b ? `עבר ל„${b.title}”` : bookId === QUOTES ? 'עבר לציטוטים' : 'עבר להגות', 'ביטול', () => { const now = Store.thought(t.id); if (now) guarded(() => Store.saveThought({ ...now, book: t.book || '' })); render(); });
+  render(); const b = Store.book(bookId); toast(b ? `עבר ל„${b.title}”` : bookId === QUOTES ? 'עבר לציטוטים' : bookId === DAILY ? 'עבר למחשבות לעצמי' : 'עבר להגות', 'ביטול', () => { const now = Store.thought(t.id); if (now) guarded(() => Store.saveThought({ ...now, book: t.book || '' })); render(); });
 }
 const picker = t => el('select', { 'aria-label': 'מקום', onchange: e => move(t, e.target.value) },
-  el('option', { value: '', selected: isMine(t) }, 'הגות'), el('option', { value: QUOTES, selected: isQuote(t) }, 'ציטוטים'), Store.books().map(b => el('option', { value: b.id, selected: b.id === t.book }, b.title)));
+  el('option', { value: DAILY, selected: isDaily(t) }, 'מחשבות לעצמי'), el('option', { value: '', selected: isMine(t) }, 'הגות'), el('option', { value: QUOTES, selected: isQuote(t) }, 'ציטוטים'), Store.books().map(b => el('option', { value: b.id, selected: b.id === t.book }, b.title)));
 function passages(list, { showPlace = true } = {}) {
   const books = Store.books();
   return el('ul.passages', {}, list.map(t => {
@@ -85,7 +85,7 @@ function passages(list, { showPlace = true } = {}) {
     return el('li', {},
       el('a.words.clip', { href: '#/t/' + t.id }, t.text || t.urlTitle || host(t.url)),
       isQuote(t) && t.by && el('.by', {}, t.by),
-      el('.meta', {}, showPlace && (b ? el('a', { href: '#/book/' + b.id }, b.title) : isQuote(t) ? el('a', { href: '#/quotes' }, 'ציטוטים') : 'הגות'), el('time', { datetime: new Date(t.created).toISOString() }, dateOf(t.created)), t.text && sourceLink(t), t.fav && el('span.fav', {}, 'מועדף')));
+      el('.meta', {}, showPlace && (b ? el('a', { href: '#/book/' + b.id }, b.title) : isQuote(t) ? el('a', { href: '#/quotes' }, 'ציטוטים') : isDaily(t) ? el('a', { href: '#/' }, 'מחשבות לעצמי') : el('a', { href: '#/own' }, 'הגות')), el('time', { datetime: new Date(t.created).toISOString() }, dateOf(t.created)), t.text && sourceLink(t), t.fav && el('span.fav', {}, 'מועדף')));
   }));
 }
 // Writes a new thought where the pad stands.
@@ -124,9 +124,31 @@ function meet(t) { pastId = t.id; try { Store.write('seen', { ...Store.read('see
 const favButton = t => button(t.fav ? 'במועדפים' : 'למועדפים', () => { guarded(() => Store.saveThought({ ...t, fav: !t.fav })); render(); }, 'quiet', { 'aria-pressed': String(!!t.fav) });
 
 /* ---- pages ---- */
+// The daily page. It saves by itself while writing. Another device writing on the same day makes a second entry, so neither covers the other.
+const sameDay = (a, b) => midnight(new Date(a)).getTime() === midnight(new Date(b)).getTime();
+const dayOf = ms => new Date(ms).toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long', ...(new Date(ms).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+let shownDay = 0;
 function home() {
+  shownDay = Date.now();
+  const days = Store.thoughts().filter(isDaily), now = days.find(t => sameDay(t.created, shownDay)), rest = days.filter(t => t !== now);
+  const id = now?.id || Store.newId(), created = now?.created || Date.now(), note = el('span.meta', { 'aria-live': 'polite' }, now ? 'נשמר' : '');
+  const text = el('textarea', { 'aria-label': 'הכתיבה של היום', placeholder: 'מה עבר עליך היום?', value: now?.text || '', rows: 8, maxlength: 40000 });
+  let timer = 0;
+  const save = () => {
+    clearTimeout(timer); timer = 0;
+    const old = Store.thought(id), body = text.value.trim();
+    if (body === (old?.text || '')) return;
+    if (guarded(() => body ? Store.saveThought({ url: '', urlTitle: '', fav: false, book: DAILY, created, ...old, id, text: body }) : Store.removeThought({ id }))) note.textContent = body ? 'נשמר' : '';
+  };
+  text.addEventListener('input', () => { note.textContent = ''; clearTimeout(timer); timer = setTimeout(save, 700); });
+  text.addEventListener('blur', save); flush = () => { if (timer) save(); };
+  return [el('h1.day', {}, dayOf(shownDay)), el('.pad.today', {}, text, el('.under', {}, note)), past(),
+    rest.length > 0 && el('section', {}, el('h2', {}, 'ימים קודמים'), el('.days', {}, rest.map(t => el('article', {}, el('h3', {}, el('a', { href: '#/t/' + t.id }, dayOf(t.created))), el('p', {}, linked(t.text))))))];
+}
+let flush = () => {};
+function own() {
   const mine = Store.thoughts().filter(isMine);
-  return [el('h1.sr', {}, 'הגות'), writer('', 'מה עולה בך?'), past(), mine.length > 0 && el('section', {}, el('h2', {}, 'הגות'), el('p.lead', {}, 'מה שכתבת בעצמך.'), byMonth(mine, { showPlace: false }))];
+  return [el('h1', {}, 'הגות'), writer('', 'מה עולה בך?'), mine.length > 0 && byMonth(mine, { showPlace: false })];
 }
 
 function bookForm(b, done) {
@@ -177,26 +199,39 @@ function search() {
   const toggle = button('רק עם קישור', () => { onlyLinks = !onlyLinks; toggle.setAttribute('aria-pressed', onlyLinks); show(); }, 'quiet', { 'aria-pressed': String(onlyLinks) });
   function show() {
     const books = new Map(Store.books().map(b => [b.id, `${b.title} ${b.author || ''}`])), parts = Mind.fold(query).split(/\s+/).filter(Boolean);
-    const hit = Store.thoughts().filter(t => { if (onlyLinks && !t.url && !/https?:\/\//.test(t.text)) return false; const s = Mind.fold(`${t.text} ${t.url} ${t.urlTitle} ${isQuote(t) ? `ציטוטים ${t.by || ''}` : books.get(t.book) || 'הגות'}`); return parts.every(p => s.includes(p)); });
+    const hit = Store.thoughts().filter(t => { if (onlyLinks && !t.url && !/https?:\/\//.test(t.text)) return false; const s = Mind.fold(`${t.text} ${t.url} ${t.urlTitle} ${isQuote(t) ? `ציטוטים ${t.by || ''}` : isDaily(t) ? 'מחשבות לעצמי' : books.get(t.book) || 'הגות'}`); return parts.every(p => s.includes(p)); });
     out.replaceChildren(...[el('p.meta', {}, hit.length ? countOf(hit.length) : parts.length || onlyLinks ? 'לא נמצאה מחשבה כזאת. אפשר לנסות מילה קצרה יותר.' : 'כאן יופיע כל מה שייכתב.'), byMonth(hit)].flat(9));
   }
   show(); return [el('h1.sr', {}, 'חיפוש'), input, toggle, out];
 }
 
-const STATUS = { local: () => Store.ready ? 'נשמר רק במכשיר הזה. כניסה לסנכרון' : 'נשמר רק במכשיר הזה', waiting: () => 'ממתין לסנכרון', synced: () => 'מסונכרן', offline: () => 'אין חיבור. הכול שמור כאן ויסונכרן בהמשך', expired: () => 'צריך להיכנס מחדש כדי לסנכרן', refused: () => 'הסנכרון נדחה. לפרטים' };
+const STATUS = { local: () => Store.ready ? 'נשמר רק במכשיר הזה. לחיבור' : 'נשמר רק במכשיר הזה', waiting: () => 'ממתין לסנכרון', synced: () => 'מסונכרן', offline: () => 'אין חיבור. הכול שמור כאן ויסונכרן בהמשך', expired: () => 'צריך להיכנס מחדש כדי לסנכרן', refused: () => 'הסנכרון נדחה. כדאי להיכנס מחדש' };
 function status() { $('#status').textContent = STATUS[Store.state](); }
 function settings() {
   const msg = el('p.warn', { role: 'alert' }), s = Store.state;
-  const email = el('input.field', { type: 'email', dir: 'ltr', autocomplete: 'username', required: true, value: Store.email || '' }), pass = el('input.field', { type: 'password', dir: 'ltr', autocomplete: 'current-password', required: true }), send = el('button.act.main', {}, 'כניסה');
-  const enter = async e => { e.preventDefault(); send.disabled = true; msg.textContent = ''; try { await Store.signIn(email.value.trim(), pass.value); render(); toast(Store.state === 'synced' ? 'מסונכרן' : STATUS[Store.state]()); } catch (x) { msg.textContent = x instanceof TypeError ? 'אין חיבור לשרת. כדאי לנסות שוב.' : 'הכניסה לא הצליחה. כדאי לבדוק את הדוא״ל והסיסמה.'; } send.disabled = false; };
+  const pass = el('input.field', { type: 'password', dir: 'ltr', autocomplete: 'current-password', required: true }), again = el('input.field', { type: 'password', dir: 'ltr', autocomplete: 'new-password' });
+  const second = el('label', { hidden: true }, 'אותה סיסמה שוב', again), send = el('button.act.main', {}, 'כניסה');
+  const WHY = { password: 'הסיסמה לא נכונה.', wait: 'היו יותר מדי ניסיונות. אפשר לנסות שוב בעוד עשר דקות.', short: 'הסיסמה צריכה להיות באורך 8 תווים לפחות.', taken: 'כבר נבחרה סיסמה. צריך להיכנס איתה.' };
+  const enter = async e => {
+    e.preventDefault(); msg.textContent = ''; const first = !second.hidden;
+    if (first && pass.value.length < 8) return void (msg.textContent = WHY.short);
+    if (first && pass.value !== again.value) return void (msg.textContent = 'שתי הסיסמאות לא זהות.');
+    send.disabled = true;
+    try { await Store.signIn(pass.value, first); document.activeElement?.blur(); render(); toast(STATUS[Store.state]()); }
+    catch (x) {
+      if (x.message === 'unset') { second.hidden = false; send.textContent = 'בחירת הסיסמה'; msg.textContent = 'זו הכניסה הראשונה, והסיסמה הזו תהיה הסיסמה של האתר. כתוב אותה שוב.'; again.focus(); }
+      else { if (x.message === 'taken') { second.hidden = true; send.textContent = 'כניסה'; } msg.textContent = WHY[x.message] || 'אין חיבור לשרת. כדאי לנסות שוב.'; }
+    }
+    send.disabled = false;
+  };
   const leave = async () => { if (await Store.signOut()) { pastId = null; render(); toast('יצאת, והטקסטים הוסרו מהמכשיר הזה'); } else toast('לא יצאת: יש כאן טקסטים שעוד לא סונכרנו.'); };
   const save = () => { const a = el('a', { href: URL.createObjectURL(new Blob([Store.dump()], { type: 'application/json' })), download: `מחשבות-${new Date().toLocaleDateString('sv')}.json` }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1e4); };
   const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async () => { const f = file.files[0]; if (!f) return; try { const n = Store.restore(await f.text()); toast(n ? `שוחזרו ${n} פריטים` : 'הכול כבר נמצא כאן'); } catch { toast('הקובץ הזה הוא לא גיבוי של האתר.'); } } });
   return [el('h1', {}, 'הגדרות'),
     el('section', {}, el('h2', {}, 'סנכרון'),
-      !Store.ready ? el('p.lead', {}, 'מסד הנתונים עוד לא חובר, ולכן הטקסטים נשמרים רק בדפדפן הזה. עד אז כדאי להוריד גיבוי מדי פעם.')
-      : s === 'local' || s === 'expired' ? [el('p.lead', {}, 'כניסה תחבר את המכשיר הזה לשאר המכשירים שלך. מה שכבר נכתב כאן יצטרף.'), el('form.stack', { onsubmit: enter }, el('label', {}, 'דוא״ל', email), el('label', {}, 'סיסמה', pass), msg, el('div', {}, send))]
-      : [el('p.lead', {}, s === 'refused' ? 'השרת דחה את הבקשה. ייתכן שהקובץ setup.sql עוד לא הורץ.' : STATUS[s]()), el('p.lead', {}, el('bdi', {}, Store.email)), el('.row', {}, button('סנכרון עכשיו', async () => { await Store.sync(); render(); toast(STATUS[Store.state]()); }), button('יציאה מהמכשיר הזה', leave, 'quiet'))]),
+      !Store.ready ? el('p.lead', {}, 'הגיליון עוד לא חובר, ולכן הטקסטים נשמרים רק בדפדפן הזה. עד אז כדאי להוריד גיבוי מדי פעם.')
+      : s === 'local' || s === 'expired' || s === 'refused' ? [el('p.lead', {}, 'כניסה תחבר את המכשיר הזה לשאר המכשירים שלך. מה שכבר נכתב כאן יצטרף.'), el('form.stack', { onsubmit: enter }, el('label', {}, 'סיסמה', pass), second, msg, el('div', {}, send))]
+      : [el('p.lead', {}, STATUS[s]()), el('.row', {}, button('סנכרון עכשיו', async () => { await Store.sync(); render(); toast(STATUS[Store.state]()); }), button('יציאה מהמכשיר הזה', leave, 'quiet'))]),
     el('section', {}, el('h2', {}, 'גיבוי'), el('p.lead', {}, 'קובץ אחד עם כל הקטעים והספרים. שחזור מוסיף ומעדכן, ולא מוחק.'), el('.row', {}, button('הורדת גיבוי', save), button('שחזור מקובץ', () => file.click()), file))];
 }
 const lost = () => [el('h1', {}, 'הדף הזה כבר לא כאן'), el('p.lead', {}, el('a', { href: '#/' }, 'חזרה לכתיבה'))];
@@ -205,11 +240,12 @@ const lost = () => [el('h1', {}, 'הדף הזה כבר לא כאן'), el('p.lead
 let stale = false;
 const go = h => { if (location.hash === h) render(); else location.hash = h; };
 function render() {
+  flush(); flush = () => {};
   const [, page = '', id] = location.hash.split('/'); stale = false;
-  const pages = { '': home, books: shelf, quotes, book: () => bookPage(id), t: () => thoughtPage(id), favorites, search, settings };
+  const pages = { '': home, own, books: shelf, quotes, book: () => bookPage(id), t: () => thoughtPage(id), favorites, search, settings };
   $('#main').replaceChildren(...[(pages[page] || lost)()].flat(9).filter(Boolean)); status();
-  const tab = { '': '#/', books: '#/books', book: '#/books', quotes: '#/quotes', favorites: '#/favorites', search: '#/search' }[page];
-  document.querySelectorAll('nav a').forEach(a => a.getAttribute('href') === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  const tab = { '': '#/', own: '#/own', books: '#/books', book: '#/books', quotes: '#/quotes', favorites: '#/favorites', search: '#/search' }[page];
+  document.querySelectorAll('nav a, .name').forEach(a => a.getAttribute('href') === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
 }
 addEventListener('hashchange', () => { editing = renaming = false; render(); scrollTo(0, 0); $('#main').focus({ preventScroll: true }); });
 // News from another device never pulls the page from under someone who is typing.
@@ -218,5 +254,7 @@ Store.onChange(why => { status(); if (why !== 'remote') return; if (typing()) st
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !typing()) render(); }, 200));
 
 render(); Store.sync();
+// Leaving the app keeps the last words; coming back on another day opens a new page.
+for (const e of ['pagehide', 'visibilitychange']) addEventListener(e, () => { if (e === 'pagehide' || document.hidden) flush(); else if (location.hash.length < 3 && !sameDay(shownDay, Date.now())) { document.activeElement?.blur(); render(); } }, true);
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
