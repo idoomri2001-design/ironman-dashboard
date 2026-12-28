@@ -36,21 +36,20 @@ function line(to, text, font, color, lines = 1, least = 1) { // to the right, as
   const t = row.addText(text); t.font = font; t.textColor = color; t.lineLimit = lines; t.minimumScaleFactor = least; t.rightAlignText(); return t;
 }
 function draw(d, family, image) {
-  const w = new ListWidget(); w.url = SITE; w.refreshAfterDate = new Date(Date.now() + 30 * 6e4);
-  const main = d.none ? '' : (d.anchor || d.thought?.text || ''), under = d.anchor ? d.days === 0 ? 'איתך מהיום' : d.days === 1 ? 'איתך מאתמול' : `איתך ${d.days + 1} ימים` : d.thought?.from || '';
+  const w = new ListWidget(); w.url = SITE + (d.none || d.anchor ? '' : '#/anchor'); w.refreshAfterDate = new Date(Date.now() + 30 * 6e4);
+  const main = d.anchor || 'עוד לא בחרת עוגן', under = !d.anchor ? 'לחיצה כאן, ובוחרים' : 'העוגן השבועי · ' + (d.days === 0 ? 'איתך מהיום' : d.days === 1 ? 'איתך מאתמול' : `איתך ${d.days + 1} ימים`);
   if (/^accessory/.test(family)) {
-    if (family === 'accessoryInline') w.addText(d.none || main || 'הדף של היום');
+    if (family === 'accessoryInline') w.addText(d.none || main);
     else if (family === 'accessoryCircular') { w.addAccessoryWidgetBackground = true; const s = SFSymbol.named(d.wrote ? 'checkmark' : 'pencil'); const i = w.addImage(s.image); i.imageSize = new Size(26, 26); i.centerAlignImage(); }
-    else line(w, d.none || main || 'הדף של היום מחכה', serif(15), Color.white(), 3, .8);
+    else line(w, d.none || main, serif(15), Color.white(), 3, .8);
     return w;
   }
   const small = family === 'small', large = family === 'large'; w.backgroundColor = NAVY; w.setPadding(16, 16, 14, 16);
   if (d.none) { w.addSpacer(); line(w, d.none, plain(14), IVORY, 3); w.addSpacer(); return w; }
-  if (large && image) { const row = w.addStack(); row.addSpacer(); const i = row.addImage(image); i.imageSize = new Size(92, 92); i.cornerRadius = 8; row.addSpacer(); w.addSpacer(10); }
-  else if (!small && !large) w.addSpacer();
-  line(w, main || 'המחברת עוד ריקה', serif(small ? 18 : large ? 26 : 23), IVORY, small ? 5 : 4, .6);
-  if (under && !small) { w.addSpacer(5); line(w, under, plain(12), SOFT); }
-  if (large && d.anchor && d.thought) { w.addSpacer(16); line(w, d.thought.text, serif(17), IVORY, 5, .8); if (d.thought.from) { w.addSpacer(3); line(w, d.thought.from, plain(12), SOFT); } }
+  if (large && image) { const row = w.addStack(); row.addSpacer(); const i = row.addImage(image); i.imageSize = new Size(92, 92); i.cornerRadius = 8; row.addSpacer(); }
+  if (!small) w.addSpacer();
+  line(w, main, serif(small ? 18 : large ? 26 : 23), IVORY, small ? 5 : large ? 7 : 4, .6);
+  if (!small) { w.addSpacer(5); line(w, under, plain(12), SOFT); }
   w.addSpacer(); line(w, d.old ? 'ללא חיבור' : d.wrote ? 'כתבת היום' : 'הדף של היום מחכה', plain(12), d.wrote || d.old ? SOFT : ACCENT);
   return w;
 }

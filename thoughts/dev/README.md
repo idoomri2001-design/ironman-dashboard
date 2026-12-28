@@ -20,7 +20,7 @@ A private notebook for one person. Plain HTML, CSS and JavaScript, with nothing 
 | `app/settings.js` | Settings, signing in, backup, the guide |
 | `app/app.js` | Moving between the pages, starting up, taking a new version |
 | `app/update.js` | Applies `update.json`: changes to the content, sealed with a key made from texts that are already on the device |
-| `widget.js` | A widget for the iPhone, through Scriptable. It is brought by the lines below, so a change here reaches the phone by itself |
+| `widget.js` | A widget for the iPhone, through Scriptable: the anchor, and whether today was written. It is brought by the lines below, so a change here reaches the phone by itself |
 | `sheet-script.gs` | The other side of the syncing: an Apps Script inside the owner's own Google Sheet. Its address goes in `app/config.js` |
 
 ## What is kept
