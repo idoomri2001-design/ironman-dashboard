@@ -175,7 +175,7 @@ function bookPage(id) {
   const remove = () => { if (guarded(() => Store.removeBook(b))) { go('#/books'); toast('הספר הוסר, והקטעים ממנו עברו להגות', 'ביטול', () => { guarded(() => Store.saveBook(b)); render(); }); } };
   return [el('h1', {}, b.title), b.author && el('p.lead', {}, b.author),
     el('.row', {}, el('span.meta', {}, countOf(list.length)), button('עריכת פרטים', () => { renaming = true; render(); $('.field').focus(); }, 'quiet'), button('הסרת הספר', remove, 'quiet')),
-    passages(list, { showPlace: false }), el('section', {}, el('h2', {}, 'קטע חדש'), writer(id, 'מה לשמור מהספר?'))];
+    el('.whole', {}, passages(list, { showPlace: false })), el('section', {}, el('h2', {}, 'קטע חדש'), writer(id, 'מה לשמור מהספר?'))];
 }
 
 let editing = false;
