@@ -293,8 +293,9 @@ const distTxt = s => { const e = Coach.expectedKm(D, s); return !e ? '' : s.spor
 function wkView(s, card, adj) {
   const w = wkOf(s), cut = {}, asked = adj || (card && s.date === today() && D.daily.some(x => x.date === s.date && x.readiness_flag));
   if (isNum(adj?.min)) for (const g of Coach.segments(s, { min: adj.min })) if (g.sec && g.k !== 'rest') cut[g.step] = g.sec;
-  const far = !card && (s.status || 'planned') === 'planned' ? distTxt(s) : '', farBox = far ? tgBox(['Est. distance', far]) : '';
+  const far = !card && (s.status || 'planned') === 'planned' ? distTxt(s) : '', time = card ? '' : quotaTxt(s), farBox = (time ? tgBox(['Planned time', time]) : '') + (far ? tgBox(['Est. distance', far]) : '');
   if (far) w.tg = w.tg.filter(([k]) => k !== 'Distance');
+  if (time) w.tg = w.tg.filter(([k]) => !/^(duration|time)$/i.test(k));
   if (!w.steps.length && !w.tg.length) return farBox ? `<div class="wo"><div class="tgs">${farBox}</div>${s.description ? `<div class="desc">${esc(s.description)}</div>` : ''}</div>` : s.description ? `<div class="desc">${esc(s.description)}</div>` : '';
   const col = x => x.kind === 'set' && !x.z ? sc(s.sport) : stepCol(x), isLong = x => x.note && x.note.length > NOTE_MAX, steps = groupSets(w);
   const name = x => x.n > 1 ? `${x.n} ${/superset/i.test(x.kl) ? 'supersets' : 'sets'}` : x.kl || WK_KIND[x.kind] || '';
@@ -431,7 +432,10 @@ function resPill(s) {
 // The end of a session row: "09:30 · 1:10" for what is ahead, the time and the result for what is done.
 // A session's length as text. Strength has none: it is done or not done.
 const lenTxt = s => isStrength(s) ? '' : hm(s.status === 'done' && isNum(s.actual?.min) ? s.actual.min : s.planned_min) ?? '';
-const rowEnd = s => { const dur = lenTxt(s); return (s.status || 'planned') === 'planned' && s.start && s.date >= today() ? `<span class="mm"><b>${esc(s.start)}</b>${dur ? ' · ' + dur : ''}</span>` : `<span class="mm">${dur}</span>${resPill(s)}`; };
+// The planned time is what the week's hours are summed from. It stays with the time done: "0:33 / 0:40", in a list "0:33" over "of 0:40". Strength and extras are not in those hours.
+const quotaTxt = s => !isStrength(s) && !isExtra(s) && s.planned_min > 0 ? hm(s.planned_min) ?? '' : '';
+const doneOf = s => { const q = s.status === 'done' && isNum(s.actual?.min) ? quotaTxt(s) : ''; return q ? ` / ${q}` : ''; };
+const rowEnd = s => { const len = lenTxt(s), dur = doneOf(s) ? `<b>${len}</b><small>of ${quotaTxt(s)}</small>` : len; return (s.status || 'planned') === 'planned' && s.start && s.date >= today() ? `<span class="mm"><b>${esc(s.start)}</b>${dur ? ' · ' + dur : ''}</span>` : `<span class="mm">${dur}</span>${resPill(s)}`; };
 function driftBlock(s) {
   const d = driftOf(s); if (d == null) return '';
   const ok = d < DRIFT.good;
@@ -448,7 +452,7 @@ function plannedView(s, card) {
   const a = adjustOf(s), v = wkView(s, card, a);
   return v && (a?.skip || a?.easy) ? `<details class="dfull"${ddKeep('pl_' + sesId(s).replace(/\W+/g, '_'))}><summary>The planned workout</summary>${v}</details>` : v;
 }
-const timeTxt = s => [s.start ? esc(s.start) + (s.end && s.status === 'done' && !isStrength(s) ? '–' + esc(s.end) : '') : '', lenTxt(s)].filter(Boolean).join(' · ');
+const timeTxt = s => [s.start ? esc(s.start) + (s.end && s.status === 'done' && !isStrength(s) ? '–' + esc(s.end) : '') : '', lenTxt(s) + doneOf(s)].filter(Boolean).join(' · ');
 function sesCard(s) {
   const a = s.status === 'done' ? s.actual || null : null, plan = (s.status || 'planned') === 'planned', hot = heatNote(s, wxFor(s));
   const bits = a ? [['Distance', isNum(a.km) ? `${a.km} km` : null, 'km'], [paceLbl(s.sport), smFmt(s.sport, 'pace', paceOf(s)), 'pace'], ['Avg HR', isNum(a.avg_hr) ? `${a.avg_hr} bpm` : null, 'avg_hr'], ['Power', isNum(a.avg_power) && s.sport !== 'swim' ? `${a.avg_power} W` : null, 'avg_power'], ['Load', isNum(a.load) ? a.load : null, 'load']].filter(x => x[1] != null) : [];
@@ -1751,16 +1755,16 @@ function ddSes(id) {
   const s = findSes(id); if (!s) return '<div class="empty">This session is no longer in the data.</div>';
   const a = s.actual || {}, sp = s.sport, done = s.status === 'done', plan = (s.status || 'planned') === 'planned', wn = Coach.weekOfSes(D, s), dy = D.daily.find(d => d.date === s.date);
   const keys = ['min', 'km', 'pace', 'avg_hr', ...(sp === 'swim' ? SWIM_KEYS : ['avg_power']), 'load', 'calories'].filter(k => isNum(smVal(s, k)));
-  const pl = done && !isExtra(s) && isNum(s.planned_min) && isNum(a.min) ? Math.round(a.min / s.planned_min * 100) : null, like = Coach.similar(D, s, 6);
+  const pl = done && quotaTxt(s) && isNum(a.min) ? Math.round(a.min / s.planned_min * 100) : null, like = Coach.similar(D, s, 6);
   const L = plan ? Coach.longestBefore(D, s) : null, long = L && ['long', 'easy'].includes(kindOf(s)) && s.planned_min > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '';
   const head = ddH(icoTitle(s), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${timeTxt(s) ? ' · ' + timeTxt(s) : ''}`)
     + `<p class="prow"><span class="pill lk eq"${ddA('sp:' + sp)}>All ${esc((SPORT_WORD[sp] || sp || 'session').toLowerCase())} ›</span>${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}${keyPill(s)}${statusPill(s)}</p>`;
   if (!done) return head + (long ? `<p class="nxl">${esc(long)}</p>` : '') + (plan ? safe('adjust', () => adjustBox(s)) + actions(s) : '')
-    + (s.description || s.workout || (plan && distTxt(s)) ? h3(plan ? 'Workout' : 'What was planned') + `<div class="ddwo">${plan ? plannedView(s) : wkView(s)}</div>` : '')
+    + (s.description || s.workout || (plan && (distTxt(s) || quotaTxt(s))) ? h3(plan ? 'Workout' : 'What was planned') + `<div class="ddwo">${plan ? plannedView(s) : wkView(s)}</div>` : '')
     + (plan ? safe('fuel', () => fuelBlock(s)) + wxBlock(s) : '')
     + safe('like', () => likeTable(s, like));
   return head + (s.review ? `<div class="ddrv">${reviewView(s)}</div>` : '') + actions(s)
-    + (keys.length ? h3('Activity · tap for history') + sts(keys.map(k => st(smLbl(sp, k), k === 'min' && isNum(durSec(a)) ? hms(durSec(a)) : smFmt(sp, k, smVal(s, k)), 'sm:' + sp + ':' + k, k === 'min' && pl != null ? `<span class="${pl >= 90 ? 'up' : 'eq'}">${pl}% of ${esc(hm(s.planned_min))}</span>` : ''))) : '<div class="nd">No activity data synced.</div>')
+    + (keys.length ? h3('Activity · tap for history') + sts(keys.flatMap(k => [st(smLbl(sp, k), k === 'min' && isNum(durSec(a)) ? hms(durSec(a)) : smFmt(sp, k, smVal(s, k)), 'sm:' + sp + ':' + k), ...(k === 'min' && pl != null ? [st('Planned time', quotaTxt(s), wn ? 'wk:' + wn : null, `<span class="${pl >= 90 ? 'up' : 'eq'}">${pl}% done</span>`)] : [])])) : '<div class="nd">No activity data synced.</div>')
     + safe('like', () => likeTable(s, like))
     + safe('form', () => dynBlock(s))
     + safe('drift', () => driftBlock(s))
@@ -2601,7 +2605,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612262002';
+const APP_V = '202612291042';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
