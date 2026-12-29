@@ -234,35 +234,38 @@ const Coach = (() => {
 
   // ---------- morning readiness ----------
   // The coach's thresholds, checked per metric. A rule set in D.readiness_rules overrides these key by key.
-  const READY_DEF = { sleep_score: [60, 70], sleep_h: [5, 6], rhr_red: 53, rhr_yellow: 52, rhr_above_14d: 3, bedtime_after: '01:00' };
+  const READY_DEF = { sleep_score: [60, 70], sleep_h: [5, 6], rhr_red: 55, rhr_yellow: 52, rhr_above_14d: 3, rhr_two_days: 53, bedtime_after: '01:00' };
+  // Resting HR was severe from 53, and two high mornings in a row had no rule, until the new rule was agreed on 29.12.2026. Earlier mornings keep theirs.
+  const rulesOn = (D, date) => Object.assign({}, READY_DEF, date < '2026-12-29' ? { rhr_red: 53, rhr_two_days: null } : null, D.readiness_rules || {});
   const worst = (...l) => l.includes('bad') ? 'bad' : l.includes('warn') ? 'warn' : l.includes('ok') ? 'ok' : null;
   function checks(D, m) {
-    const R = Object.assign({}, READY_DEF, D.readiness_rules || {});
+    const R = rulesOn(D, m.date);
     const prev = arr(D.daily).filter(x => x.date < m.date && x.date >= shift(m.date, -14) && isNum(x.rhr_bpm)).map(x => x.rhr_bpm);
     const rhr14 = prev.length >= 5 ? avg(prev) : null, hs = String(m.hrv_status || '').toLowerCase();
     const low = (v, [bad, warn]) => !isNum(v) ? null : v < bad ? 'bad' : v < warn ? 'warn' : 'ok';
     const bt = typeof m.bedtime === 'string' && /^\d{1,2}:\d{2}$/.test(m.bedtime) ? m.bedtime.padStart(5, '0') : null;
+    const high = v => isNum(v) && isNum(R.rhr_two_days) && v >= R.rhr_two_days, rhrTwo = high(m.rhr_bpm) && high(arr(D.daily).find(x => x.date === shift(m.date, -1))?.rhr_bpm);
     return {
-      rhr14, bt,
+      rhr14, bt, rhrTwo,
       sleep: worst(low(m.sleep_score, R.sleep_score), low(m.sleep_hours, R.sleep_h)),
       hrv: /low|poor/.test(hs) ? 'bad' : /unbalanced/.test(hs) ? 'warn' : /balanced/.test(hs) ? 'ok' : null,
-      rhr: !isNum(m.rhr_bpm) ? null : m.rhr_bpm >= R.rhr_red ? 'bad' : m.rhr_bpm >= R.rhr_yellow || (isNum(rhr14) && m.rhr_bpm - rhr14 >= R.rhr_above_14d) ? 'warn' : 'ok',
+      rhr: !isNum(m.rhr_bpm) ? null : m.rhr_bpm >= R.rhr_red ? 'bad' : rhrTwo || m.rhr_bpm >= R.rhr_yellow || (isNum(rhr14) && m.rhr_bpm - rhr14 >= R.rhr_above_14d) ? 'warn' : 'ok',
       bed: bt ? (bt >= R.bedtime_after && bt < '12:00' ? 'warn' : 'ok') : null
     };
   }
   // The colour the rules give a morning, from Garmin's numbers alone. Only four measures count: sleep, resting HR, HRV, bedtime.
-  // Red: two severe, one severe with a warning, or under 5 h of sleep. Yellow: HRV off balance, two warnings, or one severe. Green: the rest.
+  // Red: two severe, one severe with a warning, or under 5 h of sleep. Yellow: HRV off balance, two warnings, one severe, or a high resting HR two mornings in a row. Green: the rest.
   // Green needs sleep, resting HR and HRV to be there. With one of them missing and nothing wrong, the colour stays open (null).
   const RULES_FROM = '2026-12-22', FLAG_N = { green: 0, yellow: 1, red: 2 }; // the rules were agreed on that day; earlier mornings keep the coach's colour
   function ruleFlag(D, x) {
     if (!x) return null;
-    const R = Object.assign({}, READY_DEF, D.readiness_rules || {}), c = checks(D, x), L = [c.sleep, c.rhr, c.hrv, c.bed], bad = L.filter(v => v === 'bad').length, warn = L.filter(v => v === 'warn').length;
+    const R = rulesOn(D, x.date), c = checks(D, x), L = [c.sleep, c.rhr, c.hrv, c.bed], bad = L.filter(v => v === 'bad').length, warn = L.filter(v => v === 'warn').length;
     const off = v => v === 'bad' || v === 'warn', why = [], veryShort = isNum(x.sleep_hours) && x.sleep_hours < R.sleep_h[0];
     if (off(c.sleep)) why.push([isNum(x.sleep_score) && x.sleep_score < R.sleep_score[1] ? `sleep score ${x.sleep_score}` : '', isNum(x.sleep_hours) && x.sleep_hours < R.sleep_h[1] ? `${hm(x.sleep_hours * 60)} h of sleep` : ''].filter(Boolean).join(', '));
-    if (off(c.rhr)) why.push(`resting HR ${x.rhr_bpm}`);
+    if (off(c.rhr)) why.push(`resting HR ${x.rhr_bpm}${c.rhrTwo ? ', high two mornings in a row' : ''}`);
     if (off(c.hrv)) why.push(`HRV ${String(x.hrv_status).toLowerCase()}`);
     if (off(c.bed)) why.push(`bedtime ${c.bt}`);
-    const flag = bad >= 2 || (bad && warn) || veryShort ? 'red' : bad || warn >= 2 || c.hrv === 'warn' ? 'yellow' : c.sleep && c.rhr && c.hrv ? 'green' : null;
+    const flag = bad >= 2 || (bad && warn) || veryShort ? 'red' : bad || warn >= 2 || c.hrv === 'warn' || c.rhrTwo ? 'yellow' : c.sleep && c.rhr && c.hrv ? 'green' : null;
     return flag ? { flag, why } : null;
   }
 
