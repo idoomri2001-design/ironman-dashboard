@@ -235,11 +235,9 @@ const Coach = (() => {
   // ---------- morning readiness ----------
   // The coach's thresholds, checked per metric. A rule set in D.readiness_rules overrides these key by key.
   const READY_DEF = { sleep_score: [60, 70], sleep_h: [5, 6], rhr_red: 55, rhr_yellow: 52, rhr_above_14d: 3, rhr_two_days: 53, bedtime_after: '01:00' };
-  // Resting HR was severe from 53, and two high mornings in a row had no rule, until the new rule was agreed on 29.12.2026. Earlier mornings keep theirs.
-  const rulesOn = (D, date) => Object.assign({}, READY_DEF, date < '2026-12-29' ? { rhr_red: 53, rhr_two_days: null } : null, D.readiness_rules || {});
   const worst = (...l) => l.includes('bad') ? 'bad' : l.includes('warn') ? 'warn' : l.includes('ok') ? 'ok' : null;
   function checks(D, m) {
-    const R = rulesOn(D, m.date);
+    const R = Object.assign({}, READY_DEF, D.readiness_rules || {});
     const prev = arr(D.daily).filter(x => x.date < m.date && x.date >= shift(m.date, -14) && isNum(x.rhr_bpm)).map(x => x.rhr_bpm);
     const rhr14 = prev.length >= 5 ? avg(prev) : null, hs = String(m.hrv_status || '').toLowerCase();
     const low = (v, [bad, warn]) => !isNum(v) ? null : v < bad ? 'bad' : v < warn ? 'warn' : 'ok';
@@ -259,7 +257,7 @@ const Coach = (() => {
   const RULES_FROM = '2026-12-22', FLAG_N = { green: 0, yellow: 1, red: 2 }; // the rules were agreed on that day; earlier mornings keep the coach's colour
   function ruleFlag(D, x) {
     if (!x) return null;
-    const R = rulesOn(D, x.date), c = checks(D, x), L = [c.sleep, c.rhr, c.hrv, c.bed], bad = L.filter(v => v === 'bad').length, warn = L.filter(v => v === 'warn').length;
+    const R = Object.assign({}, READY_DEF, D.readiness_rules || {}), c = checks(D, x), L = [c.sleep, c.rhr, c.hrv, c.bed], bad = L.filter(v => v === 'bad').length, warn = L.filter(v => v === 'warn').length;
     const off = v => v === 'bad' || v === 'warn', why = [], veryShort = isNum(x.sleep_hours) && x.sleep_hours < R.sleep_h[0];
     if (off(c.sleep)) why.push([isNum(x.sleep_score) && x.sleep_score < R.sleep_score[1] ? `sleep score ${x.sleep_score}` : '', isNum(x.sleep_hours) && x.sleep_hours < R.sleep_h[1] ? `${hm(x.sleep_hours * 60)} h of sleep` : ''].filter(Boolean).join(', '));
     if (off(c.rhr)) why.push(`resting HR ${x.rhr_bpm}${c.rhrTwo ? ', high two mornings in a row' : ''}`);
