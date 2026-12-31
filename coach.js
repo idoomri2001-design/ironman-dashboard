@@ -898,6 +898,48 @@ const Coach = (() => {
     return out;
   }
 
+  // ---------- the rules we agreed ----------
+  // Everything the app and the coach go by, in one place, with the day each rule started. The numbers come from the rules the app really uses.
+  // ok: how many of the coach's own entries follow the rule ({ n, of, bad }), or null when the data cannot show it.
+  function rulesList(D, t) {
+    const R = Object.assign({}, READY_DEF, D.readiness_rules || {}), Z = zonesAt(D, 'run', t), B = zonesAt(D, 'bike', t), rz = D.zones?.run || {}, two = v => Array.isArray(v) && isNum(v[0]) && isNum(v[1]) ? v : null;
+    const easy = two(rz.easy_hr_range_bpm) || Z.easy, cap = B.cap, from = shift(t, -14), out = [], ses = arr(D.sessions).filter(s => s.status !== 'skipped' && s.date >= from), mor = arr(D.daily).filter(x => x.date >= from && x.date >= RULES_FROM && x.date <= t);
+    const add = (group, k, v, since, ok) => { const g = out.find(x => x.group === group) || (out.push({ group, items: [] }), out[out.length - 1]); g.items.push({ k, v, since: since || null, ok: ok && ok.of ? ok : null }); };
+    const test = (L, good, say) => { const bad = L.filter(x => !good(x)); return { n: L.length - bad.length, of: L.length, bad: bad.map(say) }; };
+    const hrOf = s => arr(s.workout?.steps).filter(x => x && !['warmup', 'cooldown', 'recovery', 'drills'].includes(x.kind)).map(x => x.hr_bpm ?? s.workout?.targets?.hr_bpm).filter(Array.isArray), calm = sp => ses.filter(s => s.sport === sp && ['easy', 'long'].includes(kindOf(s)) && hrOf(s).length), name = s => `${s.title || s.sport}, ${dShort(s.date)}`;
+    const rng = r => `${r[0]}–${r[1]}`;
+
+    if (Z.hr) {
+      const zs = ['z1', 'z2', 'z3', 'z4', 'z5'].filter(k => Array.isArray(Z.hr[k])), same = !Z.test || (rz.lthr_bpm === Z.lthr && zs.every(k => rz.hr_zones_bpm?.[k]?.[0] === Z.hr[k][0]));
+      add('Heart rate and power', 'Run zones', `${isNum(Z.lthr) ? `Threshold ${Z.lthr} bpm. ` : ''}${zs.map(k => `${k.toUpperCase()} ${!Z.hr[k][0] ? `up to ${Z.hr[k][1]}` : Z.hr[k][1] == null || k === 'z5' ? `${Z.hr[k][0]}+` : rng(Z.hr[k])}`).join(' · ')}. They count for older runs too.`, Z.test?.date, Z.test ? { n: same ? 1 : 0, of: 1, bad: same ? [] : ['The coach’s table differs from the test'] } : null);
+    }
+    if (easy) add('Heart rate and power', 'Easy and long runs', `${rng(easy)} bpm. Walk above ${easy[1]}.`, Z.test?.date, test(calm('run').filter(s => !Z.test || s.date > Z.test.date), s => hrOf(s).every(([lo, hi]) => isNum(hi) && hi <= easy[1] + 1 && (!isNum(lo) || lo >= easy[0] - 1)), s => `${name(s)}: ${hrOf(s).map(h => `${h[0] ?? 0}–${h[1] ?? ''}`).join(', ')}`));
+    if (isNum(cap)) add('Heart rate and power', 'Easy and long rides', `Heart rate up to ${cap} bpm, up to ${cap - 5} on a yellow morning.${B.z2w ? ` About ${rng(B.z2w)} W.` : ''}`, null, test(calm('bike'), s => hrOf(s).every(h => isNum(h[1]) && h[1] <= cap), s => `${name(s)}: up to ${hrOf(s).map(h => h[1]).join(', ')}`));
+    if (isNum(B.ftp)) add('Heart rate and power', 'Bike power', `FTP ${B.ftp} W sets the power zones.`, B.test?.date);
+
+    const m = 'Morning colour';
+    add(m, 'Green, yellow, red', 'Red: two severe signs, or one severe and one warning. Yellow: one severe, two warnings, or an HRV warning. Green: the rest. The coach may be stricter for pain or illness, never milder.', RULES_FROM, test(mor.filter(x => (x.flag_said ?? x.readiness_flag) in FLAG_N), x => !x.flag_said, x => `${dShort(x.date)}: the coach wrote ${x.flag_said}, the rules say ${x.readiness_flag}`));
+    add(m, 'Score', 'Green 75–100, yellow 50–74, red 0–49.', RULES_FROM, test(mor.filter(x => isNum(x.readiness_score) && x.readiness_flag in FLAG_N && !x.flag_said), x => x.readiness_flag === (x.readiness_score >= 75 ? 'green' : x.readiness_score >= 50 ? 'yellow' : 'red'), x => `${dShort(x.date)}: ${x.readiness_flag} with ${x.readiness_score}`));
+    add(m, 'Sleep', `Warning: score under ${R.sleep_score[1]}, or under ${R.sleep_h[1]} h. Severe: score under ${R.sleep_score[0]}, or under ${R.sleep_h[0]} h. Under ${R.sleep_h[0]} h is always red.`, RULES_FROM);
+    add(m, 'Resting heart rate', `Warning: ${R.rhr_yellow}–${R.rhr_red - 1}, or ${R.rhr_above_14d} or more above the 14-day average. Severe: ${R.rhr_red} or more.${isNum(R.rhr_two_days) ? ` ${R.rhr_two_days} or more two mornings in a row: at least yellow.` : ''}`, '2026-12-29');
+    add(m, 'HRV', `Unbalanced is a warning only when the night was under your range too (about ${R.hrv_base_low} ms), or when the 7-day average fell ${R.hrv_falls} mornings in a row. Low or poor is severe.`, '2026-12-31');
+    add(m, 'Bedtime', `Warning from ${R.bedtime_after}.`, RULES_FROM);
+
+    add('What a colour changes', 'Yellow', 'Long sessions get 20% shorter. Hard sessions move to the next green day. Easy sessions stay easy, strength stays light.');
+    add('What a colour changes', 'Red', 'Nothing hard. Up to 40 min easy, or rest. A long session drops to about half, 45 min at most.');
+    add('What a colour changes', 'Tests', 'Only on a green morning.');
+
+    const swimMin = s => { let sec = 0; for (const x of arr(s.workout?.steps)) { const n = isNum(x.reps) && x.reps > 1 ? x.reps : 1, p = paceMid(x.pace || (['warmup', 'cooldown', 'recovery'].includes(x.kind) ? null : s.workout?.targets?.pace)), one = isNum(x.min) ? x.min * 60 : isNum(x.sec) ? x.sec : isNum(x.m) && p ? x.m / 100 * p : null; if (one == null) return null; sec += one * n + (secOf(x.rest_sec) ?? secOf(x.rest) ?? 0) * (n - 1); } return sec ? sec / 60 : null; };
+    add('Time and distance', 'What a week counts', `Swim, bike and run only. Strength and extras stay out. ${WEEK.step}% or more: the plan steps up. Under ${WEEK.hold}%: it holds.`);
+    add('Time and distance', 'Planned swim time', 'The sum of the sets at their target pace, with the rests.', '2026-12-29', test(ses.filter(s => s.sport === 'swim' && s.date >= '2026-12-29' && isNum(s.planned_min) && swimMin(s) != null), s => Math.abs(swimMin(s) - s.planned_min) <= 2, s => `${name(s)}: ${s.planned_min} min, the sets come to ${Math.round(swimMin(s))}`));
+    add('Time and distance', 'Pace and distance of a run', 'The app works them out from your zones. The coach only sets the heart rate or the pace.', '2026-12-31', test(ses.filter(s => s.sport === 'run' && s.status === 'planned' && kindOf(s) !== 'test' && !trail(s)), s => !!runByHr(D, s), s => `${name(s)}: a set has no heart rate or pace`));
+    const n = arr(D.daily).filter(x => x.date <= t && isNum(x.nutrition?.targets?.kcal_in)).pop()?.nutrition.targets;
+    if (n) add('Food', 'Daily target', `Eat what you are expected to burn that day.${isNum(n.protein_g) ? ` Protein ${n.protein_g} g` : ''}${isNum(n.fat_g) ? `, fat ${n.fat_g} g, carbs fill the rest` : ''}.`, null, isNum(n.kcal_out_expected) ? { n: Math.abs(n.kcal_in - n.kcal_out_expected) <= 50 ? 1 : 0, of: 1, bad: Math.abs(n.kcal_in - n.kcal_out_expected) <= 50 ? [] : [`Today’s target is ${n.kcal_in}, the expected burn ${n.kcal_out_expected}`] } : null);
+    add('Calendar', 'What blocks a session', 'Only events with a 30-minute reminder. The rest are for information.', '2026-12-05');
+    add('Calendar', 'Colours', 'Yellow planned, green done, grey missed.', '2026-12-10');
+    return out;
+  }
+
   // ---------- messages to the coach ----------
   // Plain English lines built from a few taps, so the coach gets everything it needs in one short message.
   const dLong = s => { const d = pd(s); return d ? d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : ''; };
@@ -920,8 +962,9 @@ const Coach = (() => {
     // The day is still open, so the number goes in its own field: kcal_out would close the day and show a wrong balance.
     else if (kind === 'burn') { P.push(`Calories burned so far today${f.time ? ` (${f.time})` : ''}?`); end.push('Please read the total from Garmin (active + resting), tell me the number, and save it in today\'s nutrition as kcal_out_now, with the time in kcal_out_now_at (HH:MM). Until the day is over kcal_out, balance_kcal and status stay null. Keep the rest as it is.'); }
     else if (kind === 'fix') { P.push('Please fix these in the Sheet:'); arr(f.items).forEach(x => P.push(`- ${x}`)); }
+    else if (kind === 'rules') { P.push('These are the rules we agreed. Please compare them with the rules you have saved:'); arr(f.items).forEach(x => P.push(`- ${x}`)); end.push('Tell me what is different before you change anything.'); }
     else if (kind === 'foods') { P.push(`Please break down these meals by food (${dLong(f.date)}):`); arr(f.items).forEach(x => P.push(`- ${x}`)); end.push('Save a foods list on each meal in the Sheet: food, amount, kcal, protein_g, carbs_g, fat_g, and the vitamins and minerals it is a good source of. Keep the rest of the day as it is.'); }
-    const sep = kind === 'food' || kind === 'foods' || kind === 'fix' ? '\n' : ' ';
+    const sep = kind === 'food' || kind === 'foods' || kind === 'fix' || kind === 'rules' ? '\n' : ' ';
     return [...P, ...(note ? [kind === 'food' ? `- ${note}` : `Note: ${note}${/[.!?]$/.test(note) ? '' : '.'}`] : []), ...end].join(sep);
   }
 
@@ -931,6 +974,6 @@ const Coach = (() => {
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, ruleFlag, tidy, DYN, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
     WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
-    insights, wrongPace, owed, dataCheck, secOf, segments, tellText
+    insights, wrongPace, owed, dataCheck, secOf, segments, rulesList, tellText
   };
 })();

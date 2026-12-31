@@ -809,7 +809,7 @@ function scrPlan() {
   ${ph.map(phaseBox).join('')}
   ${W.filter(w => !ph.some(p => p.id === w.phase)).map(w => weekRow(w, cur, mxH)).join('')}
   <h2>More</h2>
-  <div class="lgrp"><a class="lrow" href="#tests">Zones and tests</a><a class="lrow" href="#history">History and records</a><a class="lrow" href="#log">Coach log and data${(n => n ? `<span class="bdg">${n}</span>` : '')(Coach.dataCheck(D, today(), nowMin()).length)}</a></div>`;
+  <div class="lgrp"><a class="lrow" href="#tests">Zones and tests</a><a class="lrow" href="#rules">The rules we agreed</a><a class="lrow" href="#history">History and records</a><a class="lrow" href="#log">Coach log and data${(n => n ? `<span class="bdg">${n}</span>` : '')(Coach.dataCheck(D, today(), nowMin()).length)}</a></div>`;
 }
 function weekRow(w, cur, mxH) {
   const open = planOpen === w.week;
@@ -1486,6 +1486,16 @@ function scrTests() {
   ${['run', 'bike', 'swim'].map(sp => `<h2 class="sph">${spIc(sp)}${esc(SPORT_NAME[sp])}</h2><section class="card">${safe('zones', () => zoneCard(sp))}</section>`).join('')}
   <h2>Tests</h2>
   ${T.length ? `<section class="card tsts">${near.map(x => testRow(x, cur)).join('')}${done.map(x => testRow(x, cur)).join('')}${far.length ? `<details class="dfull"${ddKeep('tests')}><summary>${far.length} more later in the plan</summary>${far.map(x => testRow(x, cur)).join('')}</details>` : ''}</section>` : '<div class="empty">No tests scheduled yet.</div>'}`;
+}
+// ---------- the rules we agreed ----------
+// One place for every rule the app and the coach go by. A mark shows only where the coach's own entries can be compared with the rule.
+function scrRules() {
+  const G = Coach.rulesList(D, today()), all = G.flatMap(g => g.items), chk = all.filter(x => x.ok), off = chk.filter(x => x.ok.bad.length);
+  const row = x => `<li><div class="rlh"><b>${esc(x.k)}</b>${x.ok ? (x.ok.bad.length ? '<span class="pill" style="color:var(--yellow)">! Differs</span>' : '<span class="pill" style="color:var(--green)">✓ Matches</span>') : ''}</div><p>${esc(x.v)}</p>${x.ok?.bad.length ? `<p class="rlb">${x.ok.bad.slice(0, 3).map(esc).join('<br>')}${x.ok.bad.length > 3 ? `<br>and ${x.ok.bad.length - 3} more` : ''}</p>` : ''}${x.since ? `<small>Since ${esc(fd(x.since, { day: 'numeric', month: 'short', year: 'numeric' }))}</small>` : ''}</li>`;
+  return `<p style="margin:0"><a class="sub back" href="#plan">‹ Plan</a></p><h1>The rules we agreed</h1>
+  <section class="card"><b${off.length ? ' style="color:var(--yellow)"' : ' class="up"'}>${off.length ? `! ${plural(off.length, 'rule')} to look at` : '✓ No differences found'}</b><p class="sub" style="margin:4px 0 0">${chk.length} of ${all.length} rules can be checked against what the coach wrote in the last two weeks. The others are listed only.</p><div class="acts"><button class="btn ghost"${ddA('tell:rules')}>Send the rules to the coach</button></div></section>
+  ${G.map(g => `<h2>${esc(g.group)}</h2><section class="card"><ul class="rls">${g.items.map(row).join('')}</ul></section>`).join('')}
+  <p class="sub" style="margin:16px 0 0">Every change is dated in the <a href="#log">coach log</a>.</p>`;
 }
 let logAll = false;
 // Slips in the data that the app found on its own. The coach fixes them; the button writes the request.
@@ -2319,10 +2329,11 @@ function tellMsg(k) {
   const nk = /^(food|eat|burn)(?::(.+))?$/.exec(k);
   if (nk) return Coach.tellText(nk[1], { ...f, date: nk[2], time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
   if (k === 'fix') return Coach.tellText('fix', { items: Coach.dataCheck(D, today(), nowMin()).map(x => x.text) });
+  if (k === 'rules') return Coach.tellText('rules', { items: Coach.rulesList(D, today()).flatMap(g => g.items.map(x => `${x.k}: ${x.v}`)) });
   if (k.startsWith('foods:')) { const d = k.slice(6); return Coach.tellText('foods', { date: d, items: mealsOf(D.daily.find(x => x.date === d)).filter(m => !foodsOf(m).length).map(m => `${m.name || 'Meal'}${m.time ? ` (${m.time})` : ''}${m.items ? `: ${m.items}` : ''}`) }); }
   return Coach.tellText(k, f);
 }
-const tellReady = k => { const f = tellState(k); return k === 'fix' || /^(eat|burn)(:|$)/.test(k) || k.startsWith('foods:') || (isFood(k) ? arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
+const tellReady = k => { const f = tellState(k); return k === 'fix' || k === 'rules' || /^(eat|burn)(:|$)/.test(k) || k.startsWith('foods:') || (isFood(k) ? arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
 function ddTell(k) {
   const f = tellState(k), s = k.startsWith('s:') ? findSes(k.slice(2)) : null; if (k.startsWith('s:') && !s) return '<div class="empty">This session is no longer in the data.</div>';
   const q = (label, field, opts, multi) => `<div class="tq"><span id="tq_${field}">${label}</span><div class="opt${opts.length >= 10 && !multi ? ' ten' : ''}" role="group" aria-labelledby="tq_${field}">${opts.map(o => `<button data-tf="${field}" data-tv="${esc(o)}"${multi ? ' data-tm="1"' : ''} aria-pressed="${multi ? arr(f[field]).includes(String(o)) : String(f[field] ?? '') === String(o)}">${esc(o)}</button>`).join('')}</div></div>`;
@@ -2340,6 +2351,7 @@ function ddTell(k) {
     body = note('For example: 3 eggs, 2 slices of bread, salad', 'Write what you ate') + (M.length ? meals : '');
   } else if (k === 'race') { head = ddH('Choose your race', 'The coach builds the plan back from this day'); body = `<div class="tq"><label for="trace">Race</label><input id="trace" data-tn="race" type="text" placeholder="For example: Ironman Barcelona" value="${esc(f.race || '')}"></div><div class="tq"><label for="tdate">Date</label><input id="tdate" data-tn="date" type="date" value="${esc(f.date || '')}"></div>`; }
   else if (k.startsWith('foods:')) { head = ddH('Ask for the breakdown', 'Values for each food, for all the meals of that day that don’t have them'); body = ''; }
+  else if (k === 'rules') { head = ddH('Send the rules to the coach', 'The coach compares them with the rules it saved'); body = ''; }
   else if (k === 'fix') { head = ddH('Ask the coach to fix the data', 'The app found these on its own'); body = ''; }
   else return '<div class="empty">Nothing to show.</div>';
   const ok = tellReady(k), told = toldAt(tellKey(k));
@@ -2371,7 +2383,7 @@ async function tellClick(b) {
 }
 
 // ---------- screens and routing ----------
-const ROUTES = { food: scrFood, today: scrToday, week: scrWeek, plan: scrPlan, trends: scrTrends, history: scrHistory, tests: scrTests, log: scrLog, reads: scrReads };
+const ROUTES = { food: scrFood, today: scrToday, week: scrWeek, plan: scrPlan, trends: scrTrends, history: scrHistory, tests: scrTests, rules: scrRules, log: scrLog, reads: scrReads };
 function route() { const h = location.hash.slice(1); return ROUTES[h] ? h : 'today'; }
 // Where the keyboard focus was, so a redraw doesn't lose it.
 function focusKey() {
@@ -2380,7 +2392,7 @@ function focusKey() {
   if (a.getAttribute('aria-label')) return { q: `${a.tagName.toLowerCase()}[aria-label="${CSS.escape(a.getAttribute('aria-label'))}"]` };
   const k = ['data-dd', 'data-wk', 'data-pw', 'data-range', 'data-hsp'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
 }
-const WIDE = ['today', 'week', 'history'], UNDER = { tests: 'plan', log: 'plan', history: 'trends', reads: 'today' }; // two columns on a wide screen; which tab a sub-page belongs to
+const WIDE = ['today', 'week', 'history'], UNDER = { tests: 'plan', rules: 'plan', log: 'plan', history: 'trends', reads: 'today' }; // two columns on a wide screen; which tab a sub-page belongs to
 function render() {
   if (!D) return;
   document.body.classList.remove('login');
@@ -2594,7 +2606,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612310914';
+const APP_V = '202612312346';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
