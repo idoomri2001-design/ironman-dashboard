@@ -561,7 +561,7 @@ const Coach = (() => {
   }
 
   // ---------- expected distance ----------
-  // How far a planned session should go: the coach's planned_km, else the workout's own distance, else the steps (time × pace, jogged
+  // How far a planned session should go: for a run my zones say it (runByHr), otherwise the coach's planned_km, else the workout's own distance, else the steps (time × pace, jogged
   // rests too), else its minutes at my usual speed. by says which. null when there is nothing honest to say.
   const paceMid = p => { const m = [...String(p || '').matchAll(/(\d{1,2}):(\d\d)/g)].slice(0, 2).map(x => +x[1] * 60 + +x[2]); return m.length ? avg(m) : null; };
   function usualSpeed(D, s) { // km per minute
@@ -570,9 +570,48 @@ const Coach = (() => {
     const L = arr(D.sessions).filter(o => o !== s && o.sport === s.sport && isDone(o) && o.date < s.date && o.date >= shift(s.date, -120) && ok(o)).slice(-10);
     return L.length >= 2 ? sp(L) : null;
   }
+  // Seconds per km at a heart rate, from the run zones: the edges of each heart-rate zone sit at the edges of its pace zone, straight lines between.
+  // Below zone 2 the speed falls with the heart rate above rest. null without both tables.
+  function hrPace(D, hr, date) {
+    const Z = zonesAt(D, 'run', date), P = [], rest = isNum(D.baselines?.rhr_28d) ? D.baselines.rhr_28d : 50;
+    for (const k of ['z2', 'z3', 'z4', 'z5']) {
+      const h = Z.hr?.[k], p = [...String(Z.pace?.[k] || '').matchAll(/(\d{1,2}):(\d\d)/g)].slice(0, 2).map(x => +x[1] * 60 + +x[2]).sort((a, b) => b - a);
+      if (h && p.length === 2) for (const [x, y] of [[h[0], p[0]], [h[1], k === 'z5' ? null : p[1]]]) if (isNum(x) && isNum(y) && (!P.length || (x > P[P.length - 1][0] && y < P[P.length - 1][1]))) P.push([x, y]);
+    }
+    if (P.length < 2 || !isNum(hr) || hr <= rest) return null;
+    if (hr <= P[0][0]) return P[0][1] * (P[0][0] - rest) / (hr - rest);
+    const i = P.findIndex(x => x[0] >= hr); if (i < 0) return P[P.length - 1][1];
+    const [a, p] = P[i - 1], [b, q] = P[i]; return p + (q - p) * (hr - a) / (b - a);
+  }
+  // The pace a heart-rate target should give: [fast, slow] and the middle, in seconds per km. With only a ceiling, the 10 beats under it.
+  function paceAt(D, hr, date) {
+    let [lo, hi] = Array.isArray(hr) ? hr : [hr, hr]; if (!isNum(hi)) hi = lo; if (!isNum(hi)) return null;
+    if (!isNum(lo) || lo < hi - 20) lo = hi - 10;
+    const fast = hrPace(D, hi, date), slow = hrPace(D, lo, date), mid = hrPace(D, (lo + hi) / 2, date);
+    return fast && slow && mid ? { fast, slow, mid } : null;
+  }
+  // A run on the road is worked out here, from my zones: every step's minutes at its own pace, or at the pace its heart rate should give.
+  // Steps with only a distance keep it. pace: what the heart rate should give when all the work has one target. null when a step says too little.
+  function runByHr(D, s) {
+    if (s.sport !== 'run' || trail(s) || kindOf(s) === 'test') return null;
+    const W = s.workout && typeof s.workout === 'object' ? s.workout : {}, T = W.targets || {}, soft = x => ['warmup', 'cooldown', 'recovery'].includes(x.kind);
+    const st = arr(W.steps).filter(Boolean), L = st.length ? st : isNum(s.planned_min) ? [{ min: s.planned_min }] : [], easy = zonesAt(D, 'run', s.date).easy;
+    const jog = easy ? hrPace(D, easy[0], s.date) : null, seen = new Map(); let km = 0, own = false;
+    for (const x of L) {
+      const n = isNum(x.reps) && x.reps > 1 ? x.reps : 1, min = isNum(x.min) ? x.min : isNum(x.sec) ? x.sec / 60 : null, set = paceMid(x.pace && !wrongPace(st, x) ? x.pace : !soft(x) ? T.pace : null);
+      const hr = x.hr_bpm ?? (soft(x) ? null : T.hr_bpm), e = set ? null : paceAt(D, hr, s.date), v = set ?? e?.mid ?? (soft(x) ? jog : null);
+      if (!soft(x)) { if (e) seen.set(`${Math.round(e.fast)}-${Math.round(e.slow)}`, e); else own = true; }
+      const one = min != null ? (v ? min * 60 / v : null) : isNum(x.km) ? x.km : isNum(x.m) ? x.m / 1000 : null;
+      if (one == null) return null;
+      const rest = isNum(x.rest_sec) ? x.rest_sec : secOf(x.rest);
+      km += one * n + (n > 1 && rest && jog && /jog|easy|run|float/i.test(`${x.rest || ''}`) ? rest / jog * (n - 1) : 0);
+    }
+    return km > 0 ? { km, by: 'zones', pace: seen.size === 1 && !own ? [...seen.values()][0] : null } : null;
+  }
   function expectedKm(D, s) {
     const sp = s.sport, W = s.workout && typeof s.workout === 'object' ? s.workout : {}, T = W.targets || {}, pos = v => isNum(v) && v > 0;
     if (!['run', 'bike', 'swim', 'hike'].includes(sp)) return null;
+    const z = runByHr(D, s); if (z) return z;
     if (pos(s.planned_km)) return { km: s.planned_km, by: 'coach' };
     if (pos(T.distance_km)) return { km: T.distance_km, by: 'coach' };
     if (pos(T.distance_m)) return { km: T.distance_m / 1000, by: 'coach' };
@@ -782,7 +821,7 @@ const Coach = (() => {
     }
     for (const s of arr(D.sessions)) {
       if (s.status !== 'planned' || isExtra(s) || isStrength(s) || s.date < t || s.date > shift(t, 7)) continue;
-      const m = [...lacks(s, ['start', 'planned_min', 'planned_km']), ...lacks(s.workout, ['goal', 'conditions'])]; if (m.length) add(s, `the plan is missing ${m.join(', ')}`);
+      const m = [...lacks(s, ['start', 'planned_min', ...(runByHr(D, s) ? [] : ['planned_km'])]), ...lacks(s.workout, ['goal', 'conditions'])]; if (m.length) add(s, `the plan is missing ${m.join(', ')}`);
     }
     // From the day after a week ends: the week is closed in the log, and the new one has sessions.
     const cur = arr(D.weeks).find(w => w.start <= t && t <= w.end), prev = cur && arr(D.weeks).find(w => w.week === cur.week - 1);
@@ -891,7 +930,7 @@ const Coach = (() => {
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, checks, ruleFlag, tidy, DYN, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
-    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, effortSplit, similar, longestBefore, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
+    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
     insights, wrongPace, owed, dataCheck, secOf, segments, tellText
   };
 })();

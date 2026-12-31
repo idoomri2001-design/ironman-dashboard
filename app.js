@@ -290,10 +290,12 @@ const NOTE_MAX = 70;
 const tgBox = ([k, v]) => `<span class="tg"><small>${esc(k)}</small><b>${esc(v)}</b></span>`;
 // The distance a planned session should come to: "~9.4 km", or metres in the pool.
 const distTxt = s => { const e = Coach.expectedKm(D, s); return !e ? '' : s.sport === 'swim' ? `~${(Math.round(e.km * 20) * 50).toLocaleString('en-US')} m` : `~${e.km >= 20 ? Math.round(e.km) : r1(e.km)} km`; };
+// The pace the heart rate of a planned run should give, to the nearest 5 seconds: "5:05–5:35 /km".
+const paceTxt = s => { const p = Coach.expectedKm(D, s)?.pace, r = v => mss(Math.round(v / 5) * 5); return !p ? '' : r(p.fast) === r(p.slow) ? `~${r(p.mid)} /km` : `${r(p.fast)}–${r(p.slow)} /km`; };
 function wkView(s, card, adj) {
   const w = wkOf(s), cut = {}, asked = adj || (card && s.date === today() && D.daily.some(x => x.date === s.date && x.readiness_flag));
   if (isNum(adj?.min)) for (const g of Coach.segments(s, { min: adj.min })) if (g.sec && g.k !== 'rest') cut[g.step] = g.sec;
-  const far = !card && (s.status || 'planned') === 'planned' ? distTxt(s) : '', time = card ? '' : quotaTxt(s), farBox = (time ? tgBox(['Planned time', time]) : '') + (far ? tgBox(['Est. distance', far]) : '');
+  const far = !card && (s.status || 'planned') === 'planned' ? distTxt(s) : '', time = card ? '' : quotaTxt(s), farBox = (time ? tgBox(['Planned time', time]) : '') + (far ? tgBox(['Est. distance', far]) : '') + (far && paceTxt(s) ? tgBox(['Est. pace', paceTxt(s)]) : '');
   if (far) w.tg = w.tg.filter(([k]) => k !== 'Distance');
   if (time) w.tg = w.tg.filter(([k]) => !/^(duration|time)$/i.test(k));
   if (!w.steps.length && !w.tg.length) return farBox ? `<div class="wo"><div class="tgs">${farBox}</div>${s.description ? `<div class="desc">${esc(s.description)}</div>` : ''}</div>` : s.description ? `<div class="desc">${esc(s.description)}</div>` : '';
@@ -2592,7 +2594,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612310910';
+const APP_V = '202612310914';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
