@@ -234,8 +234,18 @@ const Coach = (() => {
 
   // ---------- morning readiness ----------
   // The coach's thresholds, checked per metric. A rule set in D.readiness_rules overrides these key by key.
-  const READY_DEF = { sleep_score: [60, 70], sleep_h: [5, 6], rhr_red: 55, rhr_yellow: 52, rhr_above_14d: 3, rhr_two_days: 53, bedtime_after: '01:00' };
+  const READY_DEF = { sleep_score: [60, 70], sleep_h: [5, 6], rhr_red: 55, rhr_yellow: 52, rhr_above_14d: 3, rhr_two_days: 53, hrv_base_low: 45, hrv_falls: 3, bedtime_after: '01:00' };
   const worst = (...l) => l.includes('bad') ? 'bad' : l.includes('warn') ? 'warn' : l.includes('ok') ? 'ok' : null;
+  // Garmin calls HRV unbalanced when the 7-day average leaves the usual range, so one bad night can colour a week of good mornings.
+  // It is a warning only when this night was below the range too, or when the average fell on each of the last mornings (hrv_falls).
+  // Above the range is never a warning. Without the night's number it stays a warning.
+  function hrvCalm(D, m, R) {
+    const night = m.hrv_overnight_ms, wk = m.hrv_7d_ms, before = i => arr(D.daily).find(x => x.date === shift(m.date, -i))?.hrv_7d_ms;
+    if (isNum(wk) && wk > R.hrv_base_low) return true;
+    if (!isNum(night) || night < R.hrv_base_low) return false;
+    const w = [wk]; for (let i = 1; i <= R.hrv_falls; i++) w.push(before(i));
+    return !w.every((v, i) => isNum(v) && (!i || v > w[i - 1]));
+  }
   function checks(D, m) {
     const R = Object.assign({}, READY_DEF, D.readiness_rules || {});
     const prev = arr(D.daily).filter(x => x.date < m.date && x.date >= shift(m.date, -14) && isNum(x.rhr_bpm)).map(x => x.rhr_bpm);
@@ -246,13 +256,13 @@ const Coach = (() => {
     return {
       rhr14, bt, rhrTwo,
       sleep: worst(low(m.sleep_score, R.sleep_score), low(m.sleep_hours, R.sleep_h)),
-      hrv: /low|poor/.test(hs) ? 'bad' : /unbalanced/.test(hs) ? 'warn' : /balanced/.test(hs) ? 'ok' : null,
+      hrv: /low|poor/.test(hs) ? 'bad' : /unbalanced/.test(hs) ? (hrvCalm(D, m, R) ? 'ok' : 'warn') : /balanced/.test(hs) ? 'ok' : null,
       rhr: !isNum(m.rhr_bpm) ? null : m.rhr_bpm >= R.rhr_red ? 'bad' : rhrTwo || m.rhr_bpm >= R.rhr_yellow || (isNum(rhr14) && m.rhr_bpm - rhr14 >= R.rhr_above_14d) ? 'warn' : 'ok',
       bed: bt ? (bt >= R.bedtime_after && bt < '12:00' ? 'warn' : 'ok') : null
     };
   }
   // The colour the rules give a morning, from Garmin's numbers alone. Only four measures count: sleep, resting HR, HRV, bedtime.
-  // Red: two severe, one severe with a warning, or under 5 h of sleep. Yellow: HRV off balance, two warnings, one severe, or a high resting HR two mornings in a row. Green: the rest.
+  // Red: two severe, one severe with a warning, or under 5 h of sleep. Yellow: an HRV warning, two warnings, one severe, or a high resting HR two mornings in a row. Green: the rest.
   // Green needs sleep, resting HR and HRV to be there. With one of them missing and nothing wrong, the colour stays open (null).
   const RULES_FROM = '2026-12-22', FLAG_N = { green: 0, yellow: 1, red: 2 }; // the rules were agreed on that day; earlier mornings keep the coach's colour
   function ruleFlag(D, x) {
@@ -364,9 +374,12 @@ const Coach = (() => {
     if (isNum(r.kcal_in) && isNum(r.kcal_out)) { const b = Math.round(r.kcal_in - r.kcal_out); if (!isNum(r.balance_kcal) || Math.abs(r.balance_kcal - b) > 3) { if (isNum(r.balance_kcal)) r.bal_said = r.balance_kcal; r.balance_kcal = b; } r.status = balState(r.balance_kcal); }
     return r;
   }
+  // The morning's numbers under the other names the coach has used. "readiness" next to a colour is the coach's score.
+  const DAY_AS = { sleep_hours: ['sleep_h'], wake_time: ['wake'], rhr_bpm: ['rhr'], hrv_overnight_ms: ['hrv_ms'], hrv_7d_ms: ['hrv_7d'], readiness_flag: ['readiness_color', 'readiness_colour'], readiness_score: ['readiness'] };
+  const dayOf = r => { for (const [k, as] of Object.entries(DAY_AS)) if (r[k] == null) { const a = as.find(a => r[a] != null && typeof r[a] !== 'object'); if (a) r[k] = r[a]; } return r; };
   function tidy(D) {
     D.sessions = arr(D.sessions).filter(s => s && typeof s === 'object').map(tidySession);
-    D.daily = arr(D.daily).filter(x => x && typeof x === 'object').map(x => { const r = nums(x); if (r.nutrition && typeof r.nutrition === 'object') r.nutrition = tidyFood(r.nutrition, String(r.date || '')); return r; });
+    D.daily = arr(D.daily).filter(x => x && typeof x === 'object').map(x => { const r = dayOf(nums(x)); if (r.nutrition && typeof r.nutrition === 'object') r.nutrition = tidyFood(r.nutrition, String(r.date || '')); return r; });
     // Colours come last: the resting-HR rule looks at the two weeks before, so those numbers must be clean first.
     for (const x of D.daily) {
       if (!x || !(x.date >= RULES_FROM)) continue;

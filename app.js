@@ -480,7 +480,7 @@ function readyChecks(m) {
   const vs = (v, ref, per) => { const d = Math.round(v - ref); return d ? `${sgn1(d)} vs ${per}` : 'as usual'; };
   return [
     { l: 'Sleep', v: isNum(m.sleep_hours) ? hh(m.sleep_hours) : null, sub: isNum(m.sleep_score) ? `score ${m.sleep_score}` : '', lv: sleepLv, dd: 'm:sleep_hours' },
-    { l: 'HRV', v: isNum(m.hrv_overnight_ms) ? String(m.hrv_overnight_ms) : null, sub: m.hrv_status ? cap1(hs) : isNum(m.hrv_7d_ms) && isNum(m.hrv_overnight_ms) ? vs(m.hrv_overnight_ms, m.hrv_7d_ms, '7d') : 'ms', lv: hrvLv, dd: 'm:hrv_overnight_ms' },
+    { l: 'HRV', v: isNum(m.hrv_overnight_ms) ? String(m.hrv_overnight_ms) : null, sub: m.hrv_status ? (hrvLv === 'ok' && /unbalanced/.test(hs) ? 'night normal' : cap1(hs)) : isNum(m.hrv_7d_ms) && isNum(m.hrv_overnight_ms) ? vs(m.hrv_overnight_ms, m.hrv_7d_ms, '7d') : 'ms', lv: hrvLv, dd: 'm:hrv_overnight_ms' },
     { l: 'Resting HR', v: isNum(m.rhr_bpm) ? String(m.rhr_bpm) : null, sub: isNum(rhr14) && isNum(m.rhr_bpm) ? vs(m.rhr_bpm, rhr14, '14d') : 'bpm', lv: rhrLv, dd: 'm:rhr_bpm' },
     { l: 'Coach score', v: isNum(m.readiness_score) ? String(Math.round(m.readiness_score)) : null, sub: !isNum(m.readiness_score) ? 'not set' : 'of 100', lv: isNum(m.readiness_score) && !m.flag_said ? { green: 'ok', yellow: 'warn', red: 'bad' }[m.readiness_flag] || null : null, dd: 'm:readiness_score' },
     { l: 'Bedtime', v: bt, sub: btLv === 'warn' ? 'late' : '', lv: btLv, extra: true },
@@ -2605,7 +2605,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612291944';
+const APP_V = '202612310853';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
