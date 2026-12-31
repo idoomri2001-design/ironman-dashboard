@@ -335,8 +335,6 @@ const Coach = (() => {
     });
     return r;
   }
-  // A workout of one step: every lap belongs to it. Laps numbered 1, 2, 3 by kilometre would leave all but the first without a target.
-  const oneStep = (L, W) => W.length === 1 && L.some(l => isNum(l?.step) && l.step > 1) ? L.map(l => l && isNum(l.step) ? { ...l, step: 1 } : l) : L;
   function tidySession(s) {
     const r = nums(s);
     if (r.workout && typeof r.workout === 'object' && !Array.isArray(r.workout)) r.workout = tidyWork(r.workout, r);
@@ -346,7 +344,7 @@ const Coach = (() => {
       if (!isNum(a.sec) && isNum(a.min)) a.sec = Math.round(a.min * 60);
       if (a.avg_cadence == null && isNum(a.cadence)) a.avg_cadence = a.cadence;
       if (a.max_cadence == null && isNum(a.cadence_max)) a.max_cadence = a.cadence_max;
-      if (Array.isArray(a.laps)) a.laps = oneStep(tidyLaps(a.laps, arr(r.workout?.steps)), arr(r.workout?.steps)).map(l => r.sport === 'run' && !indoorRun(r) ? lapDyn(l) : l);
+      if (Array.isArray(a.laps)) a.laps = tidyLaps(a.laps, arr(r.workout?.steps)).map(l => r.sport === 'run' && !indoorRun(r) ? lapDyn(l) : l);
     }
     if (r.review && typeof r.review === 'object') {
       const v = r.review = nums(r.review);
