@@ -656,17 +656,6 @@ function nextTestRow() {
 }
 const FLAG = '<path d="M5 21V4M5 4c5-2.5 8 2.5 14 0v10c-6 2.5-9-2.5-14 0"/>';
 
-// What is new, once per release that changes how things work. Closing it is remembered on this phone.
-const NEWS = { id: '2026-12-12', until: '2026-12-31', title: 'What’s new in the app', items: [
-  ['Today adapts', 'On a yellow or red morning each session shows what to change.'],
-  ['Tell the coach', 'A few taps write the message, copy it and open WhatsApp.'],
-  ['What stands out', 'Progress opens with what your data says and what to do.'],
-  ['History', 'A calendar, your records and a search over every session.'],
-] };
-function newsCard() {
-  if (keep.get('im_news') === NEWS.id || today() > NEWS.until) return '';
-  return `<details class="card news"${ddKeep('news')}><summary>${esc(NEWS.title)}</summary><ul>${NEWS.items.map(([k, v]) => `<li><b>${esc(k)}</b> ${esc(v)}</li>`).join('')}</ul><button class="btn ghost" data-news="${esc(NEWS.id)}">Got it</button></details>`;
-}
 
 // When the coach's colour is milder than the rules allow, or not there yet, the app shows the rules' colour and says so.
 const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
@@ -706,7 +695,6 @@ function scrToday() {
   const fcol = { green: 'var(--green)', yellow: 'var(--yellow)', red: 'var(--red)', none: 'var(--faint)' }[fl];
   const sess = D.sessions.filter(s => s.date === t);
   return `<div class="rf"><div><h1>Today</h1><p class="h1s">${esc(fd(t, { weekday: 'long', day: 'numeric', month: 'long' }))}</p></div>${API ? refreshBtn() : ''}</div>
-  ${safe('news', newsCard)}
   <div class="cols"><div>${safe('readiness', () => readyCard(m, dy, ld, fl, ftxt, fcol))}
   ${safe('owed', owedCard)}
   ${safe('training', () => todayTraining(sess, m))}
@@ -2388,7 +2376,7 @@ function focusKey() {
   const a = document.activeElement, root = $('#app'); if (!a || !root?.contains?.(a)) return null;
   if (a.id) return { q: '#' + a.id, s: a.selectionStart, e: a.selectionEnd };
   if (a.getAttribute('aria-label')) return { q: `${a.tagName.toLowerCase()}[aria-label="${CSS.escape(a.getAttribute('aria-label'))}"]` };
-  const k = ['data-dd', 'data-wk', 'data-pw', 'data-range', 'data-hsp', 'data-news'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
+  const k = ['data-dd', 'data-wk', 'data-pw', 'data-range', 'data-hsp'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
 }
 const WIDE = ['today', 'week', 'history'], UNDER = { tests: 'plan', log: 'plan', history: 'trends', reads: 'today' }; // two columns on a wide screen; which tab a sub-page belongs to
 function render() {
@@ -2472,7 +2460,6 @@ document.addEventListener('click', async e => {
   if (t.dataset.ddgo) return ddGo(t.dataset.ddgo);
   if ('own' in t.dataset) { ownSet(t.dataset.own, !!t.dataset.on); render(); return; }
   if (t.dataset.rdone) { const id = t.dataset.rdone; readSet(id, !readLog().read[id]); render(); }
-  if (t.dataset.news) { keep.set('im_news', t.dataset.news); render(); }
   else if (t.dataset.hm) { HS.m = t.dataset.hm; render(); }
   else if (t.dataset.hsp != null) { HS.sp = t.dataset.hsp; HS.n = 30; render(); }
   else if (t.dataset.hclear != null) { HS.sp = HS.q = ''; HS.n = 30; render(); }
@@ -2605,7 +2592,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612310853';
+const APP_V = '202612310910';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
