@@ -8,6 +8,7 @@ const SPORTS = ['swim', 'bike', 'run', 'rings', 'hike', 'climb', 'mobility']; //
 const STATUS = ['planned', 'done', 'skipped', 'moved'];
 const FLAGS = ['green', 'yellow', 'red'];
 const SPORT_WORD = { swim: 'Swim', bike: 'Bike', run: 'Run', strength: 'Strength', rings: 'Strength', hike: 'Hiking', climb: 'Climbing', mobility: 'Mobility' };
+const SPORT_ALL = { swim: 'swims', bike: 'rides', run: 'runs', strength: 'strength', rings: 'strength', hike: 'hikes', climb: 'climbing', mobility: 'mobility' };
 const SPORT_NAME = SPORT_WORD; // the word alone: charts, legends and sentences. Where it is drawn, spIc() puts the sport's icon in front.
 // Icons for the sports (24×24, in the sport's colour), so every phone shows the same marks.
 // Swim, bike and run are the figures of the app icon, traced from it and filled (class sf). The others are drawn to match.
@@ -988,7 +989,7 @@ function tipAt(el, ev) {
   const row = h.rows[i], x = h.x[i], W = el.clientWidth;
   let ov = el.querySelector('.ov'); if (!ov) { ov = document.createElement('div'); ov.className = 'ov'; el.appendChild(ov); }
   ov.innerHTML = `<i class="xl" style="left:${x}px;top:${h.T}px;height:${h.B - h.T}px"></i>${row.v.filter(p => p.y != null).map(p => `<i class="pt" style="left:${x}px;top:${p.y}px;background:${p.c}"></i>`).join('')}
-    <div class="tip" style="${x > W / 2 ? `right:${W - x + 10}px` : `left:${x + 10}px`}"><b>${esc(row.t)}</b>${row.v.length ? row.v.map(p => `<div class="r"><i style="background:${p.c}"></i><span>${esc(p.l)}</span><b>${esc(p.v ?? '—')}</b></div>`).join('') : '<div class="nd">No data</div>'}${row.go ? `<button class="tb" data-goweek="${row.go}">Open week ${row.go} ›</button>` : row.dd ? `<button class="tb"${ddA(row.dd)}>Details ›</button>` : ''}</div>`;
+    <div class="tip" style="${x > W / 2 ? `right:${W - x + 10}px` : `left:${x + 10}px`}"><b>${esc(row.t)}</b>${row.v.length ? row.v.map(p => `<div class="r"><i style="background:${p.c}"></i><span>${esc(p.l)}</span><b>${esc(p.v ?? '—')}</b></div>`).join('') : '<div class="nd">No data</div>'}${row.go ? `<button class="tb" data-goweek="${row.go}">Open week ${row.go} ›</button>` : row.nd ? `<button class="tb" data-nday="${row.nd}">Open this day ›</button>` : row.dd ? `<button class="tb"${ddA(row.dd)}>Details ›</button>` : ''}</div>`;
 }
 const tipHide = el => { el.querySelector('.ov')?.remove(); el._ti = null; };
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.fig')) document.querySelectorAll('.fig .ov').forEach(o => tipHide(o.parentNode)); });
@@ -1754,6 +1755,8 @@ const h3 = t => `<h3>${t}</h3>`;
 // dz: a change smaller than this is normal from day to day, so it stays grey.
 const dlt = (v, ref, fmt, goodUp, dz) => { if (!isNum(v) || !isNum(ref)) return ''; const d = v - ref; if (Math.abs(d) < 1e-9) return '<span class="eq">same</span>'; const cls = goodUp == null || Math.abs(d) < (dz || 0) ? 'eq' : (d > 0) === goodUp ? 'up' : 'dn'; return `<span class="${cls}">${d > 0 ? '+' : '−'}${esc(fmt(Math.abs(d)))}</span>`; };
 // when: how the date is written. Default: day and month, with the year only when it is long ago. '' leaves it out.
+// The year is said only when a date is far enough away to need it.
+const yr = d => Math.abs(pd(d) - pd(today())) > 300 * 864e5 ? ` ${d.slice(0, 4)}` : '';
 const sesRow = (s, right, when) => `<div class="mini lk"${ddA('s:' + sesId(s))}>${when === '' ? '' : `<span class="mm">${esc(fd(s.date, when || { day: 'numeric', month: 'short', ...(s.date < ymd(addD(new Date(), -300)) ? { year: '2-digit' } : {}) }))}</span>`}<span class="tt">${icoTitle(s)} ${star(s)}</span>${right != null ? `<span class="mm">${esc(right)}</span>` : rowEnd(s)}</div>`;
 const dayXs = (a, b) => { const xs = []; for (let d = pd(a); ymd(d) <= b; d = addD(d, 1)) xs.push(ymd(d)); return xs; };
 
@@ -1789,28 +1792,26 @@ function ddMetric(k) {
     + h3('Day by day') + `<table><thead><tr><th>Date</th><th>${esc(M.l)}</th><th>vs 28d avg</th></tr></thead><tbody>${recent.map(x => `<tr${ddA('day:' + x.date)}><td>${esc(fd(x.date))}</td><td><b>${esc(f(x[k]))}</b></td><td>${dlt(x[k], a28, f, M.up, M.dz) || '—'}</td></tr>`).join('')}</tbody></table>`;
 }
 
+// One day, whole: the morning, the sessions, the food, and everything else that was measured.
 function ddDay(date) {
-  const x = D.daily.find(d => d.date === date) || null, ss = [...D.sessions, ...(DR?.dr?.sessions || [])].filter(s => s.date === date), n = x?.nutrition, b = nutBal(n);
-  const prev = ymd(addD(pd(date), -1)), next = ymd(addD(pd(date), 1));
-  const nav = `<div class="ddnav"><button class="btn ghost" data-ddgo="day:${prev}">‹ ${esc(fd(prev, { day: 'numeric', month: 'short' }))}</button>${next <= today() || D.sessions.some(s => s.date >= next) || D.daily.some(x => x.date >= next) ? `<button class="btn ghost" data-ddgo="day:${next}">${esc(fd(next, { day: 'numeric', month: 'short' }))} ›</button>` : ''}</div>`;
-  let body = '';
-  if (x) {
-    const fl = FLAGS.includes(x.readiness_flag) ? x.readiness_flag : null, hrv = isNum(x.hrv_overnight_ms), slp = isNum(x.sleep_hours);
-    const in2 = [...(hrv ? ['hrv_7d_ms', 'hrv_status'] : []), ...(slp ? ['bedtime', 'wake_time'] : [])], has = Object.keys(MET).filter(k => isNum(x[k]) && !in2.includes(k));
-    const sub = { sleep_hours: [x.bedtime, x.wake_time].filter(Boolean).join(' to '), hrv_overnight_ms: [x.hrv_status ? cap1(String(x.hrv_status).toLowerCase()) : '', isNum(x.hrv_7d_ms) ? `7-day ${r1(x.hrv_7d_ms)}` : ''].filter(Boolean).join(', ') };
-    const extra = Object.entries(x).filter(([k, v]) => !MET[k] && !in2.includes(k) && !['date', 'training_readiness', 'readiness_flag', 'flag_said', 'readiness_reason', 'plan_change', 'note'].includes(k) && v != null && typeof v !== 'object'), short = extra.filter(([, v]) => String(v).length <= 22), long = extra.filter(([, v]) => String(v).length > 22);
-    const para = (k, v) => v ? `<p class="dtx"><b>${esc(k)}</b> ${esc(v)}</p>` : '';
-    body = (fl ? `<div class="adj" style="--fc:var(--${fl})"><b>${FLAG_SYM[fl]} ${cap1(fl)} morning</b>${ruleWhy(x) ? `<p>${esc(ruleTxt(x, ruleWhy(x)).replace('this morning is', 'it was'))}${x.flag_said ? ` The coach wrote ${esc(x.flag_said)}:` : ''}</p>` : ''}${x.readiness_reason ? `<p>${esc(x.readiness_reason)}</p>` : ''}</div>` : x.readiness_reason ? para('Morning.', x.readiness_reason) : '')
-      + para('Changed that day.', x.plan_change)
-      + (has.length ? sts(has.map(k => st(MET[k].l, mFmt(k, x[k]), 'm:' + k, esc(sub[k] || '')))) : '')
-      + (short.length || b != null ? sts([...short.map(([k, v]) => st(zlbl(k), cap1(String(v)))), ...(b != null ? [st('Calorie balance', sgn(b), null, nutAssumed(n) ? 'estimate' : '')] : [])]) : '')
-      + long.map(([k, v]) => para(zlbl(k) + '.', v)).join('') + para('Coach’s note.', x.note);
+  const x = D.daily.find(d => d.date === date) || null, ss = [...D.sessions, ...(DR?.dr?.sessions || [])].filter(s => s.date === date), n = x?.nutrition, t = today(), wn = weekOf(date), fl = FLAGS.includes(x?.readiness_flag) ? x.readiness_flag : 'none', am = Coach.hasMorning(x);
+  const prev = ymd(addD(pd(date), -1)), next = ymd(addD(pd(date), 1)), more = next <= t || D.sessions.some(s => s.date >= next) || D.daily.some(x => x.date >= next), lbl = d => fd(d, { weekday: 'short', day: 'numeric', month: 'short' });
+  const nav = `<p class="prow"><button class="pill lk eq" data-ddgo="day:${prev}">‹ ${esc(lbl(prev))}</button>${more ? `<button class="pill lk eq" data-ddgo="day:${next}">${esc(lbl(next))} ›</button>` : ''}${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>`;
+  let morning = '', rest = '';
+  if (am) {
+    const v = isNum(x.readiness_score) ? Math.round(x.readiness_score) : null, when = s => date === t ? s : s.replace('this morning is', 'the morning was').replace('the rules today', 'the rules that day'), say = fl === 'none' ? (x.readiness_reason || '') : when(readySay(x, fl));
+    morning = `<section class="card rdy f-${fl}" style="--fc:${fl === 'none' ? 'var(--faint)' : `var(--${fl})`}">${fl === 'none' && v == null ? '' : `<div class="rdt"><div class="rgw"${ddA('m:readiness_score')}>${ringSvg(v, fl !== 'none', `Readiness ${v ?? ''} ${fl}`)}<b>${v ?? FLAG_SYM[fl] ?? '–'}</b>${v != null && FLAG_SYM[fl] ? `<i aria-hidden="true">${FLAG_SYM[fl]}</i>` : ''}</div><div><h3>${fl === 'none' ? 'The morning' : `${cap1(fl)} morning`}</h3><p>${esc(say)}</p></div></div>`}${vitals(x)}</section>`;
+    const shown = ['sleep_hours', 'sleep_score', 'hrv_overnight_ms', 'rhr_bpm', 'readiness_score'], F = Object.keys(MET).filter(k => isNum(x[k]) && !shown.includes(k)).map(k => ({ v: mFmt(k, x[k]).replace(/ (ms|bpm)$/, ''), l: { hrv_7d_ms: 'HRV, 7 days', body_battery_charged: 'Body Battery charged', acute_load: 'acute load' }[k] || MET[k].l, dd: 'm:' + k }));
+    if (x.training_status) F.push({ v: cap1(String(x.training_status).toLowerCase().replace(/_/g, ' ')), l: 'Garmin’s training status' });
+    const txt = [x.readiness_reason && x.readiness_reason !== say ? ['The coach wrote', x.readiness_reason] : 0, x.plan_change ? ['Changed that day', x.plan_change] : 0, x.note && x.note !== x.readiness_reason ? ['Note', x.note] : 0].filter(Boolean);
+    rest = (F.length ? h3('Also measured') + figBox(F, 3) : '') + (txt.length ? h3('Notes') + txt.map(([k, v]) => `<p class="lpm"><b>${k}.</b> ${esc(v)}</p>`).join('') : '');
   }
-  if (!Coach.hasMorning(x) && date <= today()) body = '<div class="empty">No Garmin data for this day.</div>' + body;
-  const list = h3('Sessions') + (ss.length ? ss.map(s => sesRow(s, null, '')).join('') : `<div class="nd">${date > today() ? 'Nothing planned.' : 'No sessions this day.'}</div>`);
-  return ddH(esc(fd(date, { weekday: 'long', day: 'numeric', month: 'long' })), [weekOf(date) ? `Week ${weekOf(date)}` : '', date.slice(0, 4) !== today().slice(0, 4) ? date.slice(0, 4) : ''].filter(Boolean).join(' · ')) + nav + (Coach.hasMorning(x) ? body + list : list + body) + (Coach.foodPlan(n) ? h3('Food plan') + planBox(x, 'd') : '');
+  const list = ss.length ? `<div class="lgrp wgrp">${ss.map(s => wkRow(s, wn, s.draft)).join('')}</div>` : `<p class="lpm">${date > t ? 'Nothing planned.' : 'No sessions this day.'}</p>`;
+  const P = Coach.foodPlan(n), food = date > t ? (P ? `<p class="lpm">About ${kc(P.kcal)} kcal to eat${P.macros.length ? `: ${esc(P.macros.map(m => `${Math.round(m.g)} g ${m.l.toLowerCase()}`).join(', '))}` : ''}.</p>` : '') : n && (isNum(n.kcal_in) || isNum(n.kcal_out)) ? `<section class="card lf">${foodNow(x)}</section>` : '';
+  return ddH(esc(fd(date, { weekday: 'long', day: 'numeric', month: 'long' })) + yr(date), '') + nav
+    + (am ? morning : date <= t ? '<p class="nxl">No Garmin data for this morning.</p>' : '') + h3('Sessions') + list
+    + (food ? h3('Food') + food + `<div class="lgrp"><button class="lrow2" data-nday="${date}"><div><b>Meals, macros and vitamins</b></div><em>›</em></button></div>` : '') + rest;
 }
-
 // Sessions like this one, newest first, in one table. The session itself is the first row when it is done.
 function likeTable(s, like) {
   if (!like.length) return '';
@@ -1822,7 +1823,7 @@ function likeTable(s, like) {
   const line = cmp.map(([k, v]) => { const d = smVal(s, k) - v, f = k === 'pace' && sp !== 'bike' ? mss(Math.abs(d)) : r1(Math.abs(d)); if (k === 'pace' ? Math.abs(d) < (sp === 'bike' ? .1 : 1) : Math.abs(d) < 1) return `same ${hd[k].replace(/ \/.*/, '').toLowerCase().replace('avg hr', 'heart rate')}`;
     return k === 'pace' ? (sp === 'bike' ? `${f} km/h ${d > 0 ? 'faster' : 'slower'}` : `${f} ${sp === 'swim' ? 'per 100 m' : 'a km'} ${d < 0 ? 'faster' : 'slower'}`) : k === 'avg_hr' ? `heart rate ${Math.round(Math.abs(d))} bpm ${d > 0 ? 'higher' : 'lower'}` : k === 'load' ? `load ${Math.round(Math.abs(d))} ${d > 0 ? 'higher' : 'lower'}` : `${Math.round(Math.abs(d))} W ${d > 0 ? 'more' : 'less'}`; });
   return h3(done ? 'Against sessions like this' : 'Sessions like this') + (line.length ? `<p class="lpm">Against the average of the last ${like.length}: ${esc(line.join(', '))}.</p>` : '')
-    + `<table class="cmp"><thead><tr><th>Date</th>${K.map(k => `<th>${esc(hd[k])}</th>`).join('')}</tr></thead><tbody>${done ? row(s, 'This one', true) : ''}${like.slice(0, 4).map(o => row(o, fd(o.date, { day: 'numeric', month: 'short', ...(o.date.slice(0, 4) !== today().slice(0, 4) ? { year: '2-digit' } : {}) }))).join('')}</tbody></table>`;
+    + `<table class="cmp"><thead><tr><th>Date</th>${K.map(k => `<th>${esc(hd[k])}</th>`).join('')}</tr></thead><tbody>${done ? row(s, 'This one', true) : ''}${like.slice(0, 4).map(o => row(o, fd(o.date, { day: 'numeric', month: 'short', ...(yr(o.date) ? { year: '2-digit' } : {}) }))).join('')}</tbody></table>`;
 }
 const fuelBlock = s => { const F = Coach.fuel(s); return !F ? '' : h3('Fuel') + `<div class="fl3">${[['Before', F.before], ['During', F.during], ['After', F.after]].map(([k, v]) => `<div><b>${k}</b><span>${esc(v)}</span></div>`).join('')}</div>`; };
 // Every number of a done session. Each one opens its own history.
@@ -1855,8 +1856,8 @@ function ddSes(id) {
   const s = findSes(id); if (!s) return '<div class="empty">This session is no longer in the data.</div>';
   const sp = s.sport, done = s.status === 'done', plan = (s.status || 'planned') === 'planned', wn = Coach.weekOfSes(D, s), dy = D.daily.find(d => d.date === s.date), like = Coach.similar(D, s, 6), F = done ? actFigs(s) : [];
   const L = plan ? Coach.longestBefore(D, s) : null, long = L && ['long', 'easy'].includes(kindOf(s)) && s.planned_min > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '';
-  const head = ddH(icoTitle(s), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long' }))}${s.date.slice(0, 4) !== today().slice(0, 4) ? ` ${s.date.slice(0, 4)}` : ''}${s.start ? `, ${esc(s.start)}${s.end && done && !isStrength(s) ? `–${esc(s.end)}` : ''}` : ''}`)
-    + `<p class="prow">${keyPill(s)}${s.draft ? '<span class="pill eq">Draft</span>' : s.unplanned ? '<span class="pill eq">Not planned</span>' : ''}${done ? '' : statusPill(s)}<span class="pill lk eq"${ddA('sp:' + sp)}>All ${esc((SPORT_WORD[sp] || sp || 'session').toLowerCase())} ›</span>${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>`;
+  const head = ddH(icoTitle(s), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long' }))}${yr(s.date)}${s.start ? `, ${esc(s.start)}${s.end && done && !isStrength(s) ? `–${esc(s.end)}` : ''}` : ''}`)
+    + `<p class="prow">${keyPill(s)}${s.draft ? '<span class="pill eq">Draft</span>' : s.unplanned ? '<span class="pill eq">Not planned</span>' : ''}${done ? '' : statusPill(s)}<span class="pill lk eq"${ddA('sp:' + sp)}>All ${esc(SPORT_ALL[sp] || 'sessions')} ›</span>${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>`;
   const morning = dy ? [FLAGS.includes(dy.readiness_flag) ? `${cap1(dy.readiness_flag)}${isNum(dy.readiness_score) ? ` ${dy.readiness_score}` : ''}` : '', isNum(dy.sleep_hours) ? `slept ${hh(dy.sleep_hours)}` : '', isNum(dy.hrv_overnight_ms) ? `HRV ${dy.hrv_overnight_ms}` : '', isNum(dy.rhr_bpm) ? `resting ${dy.rhr_bpm}` : ''].filter(Boolean).join(' · ') : '';
   const day = morning ? `<div class="lgrp"><button class="lrow2" data-dd="day:${s.date}"><div><b>That morning</b><small>${esc(morning)}</small></div><em>›</em></button></div>` : '';
   if (!done) return head + (long && !s.draft ? `<p class="nxl">${esc(long)}</p>` : '') + (plan ? safe('adjust', () => adjustBox(s)) + actions(s) : s.note ? `<p class="nxl">${esc(s.note)}</p>` : '')
@@ -1954,7 +1955,7 @@ function ddZone(sp) {
   const k = sp === 'bike' ? 'avg_power' : sp === 'run' ? 'avg_hr' : 'pace';
   return ddH(`${esc(SPORT_NAME[sp] || sp)} zones`, '', sc(sp)) + `<div class="card">${zoneCard(sp)}</div>`
     + zoneHist(sp) + h3('Tests') + (T.length ? `<div class="card tsts">${[next, ...done].filter(Boolean).map(x => testRow(x, cur)).join('')}</div>` : '<div class="nd">No tests for this sport.</div>')
-    + `<p class="acts" style="margin-top:14px"><button class="btn ghost"${ddA('sm:' + sp + ':' + k)}>${esc(smLbl(sp, k))} history ›</button><button class="btn ghost"${ddA('sp:' + sp)}>All ${esc((SPORT_WORD[sp] || sp).toLowerCase())} ›</button></p>`;
+    + `<p class="acts" style="margin-top:14px"><button class="btn ghost"${ddA('sm:' + sp + ':' + k)}>${esc(smLbl(sp, k))} history ›</button><button class="btn ghost"${ddA('sp:' + sp)}>All ${esc(SPORT_ALL[sp] || 'sessions')} ›</button></p>`;
 }
 
 function ddTest(type) {
@@ -2027,33 +2028,27 @@ function nutState(n) {
 const MAC = [['protein_g', 'Protein', '#ff6b81'], ['carbs_g', 'Carbs', '#ffd60a'], ['fat_g', 'Fat', '#bf5af2']];
 // The coach's targets for a day, or the latest ones he set when that day has none yet.
 function nutTargets(x) { const has = t => t && MAC.some(([k]) => isNum(t[k])); if (has(x?.nutrition?.targets)) return x.nutrition.targets; const L = nutDays().filter(d => d.date <= (x?.date || today()) && has(d.nutrition.targets)); return L.length ? noKcal(L[L.length - 1].nutrition.targets) : {}; }
-// The coach's calorie plan: always dashed, lighter and marked "est.", so it never looks like food eaten or calories Garmin measured.
-const vsPlan = (n, P) => `${nutAssumed(n) ? 'est. ' : ''}${kc(n.kcal_in)} / planned ~${kc(P.kcal)} kcal (est.)`;
-// Eaten as the solid bar, the plan as the dashed outline it fills. Past the plan, a small mark shows where it ended.
-const planTrack = (v, P, mx = Math.max(v || 0, P.kcal, 1)) => `<div class="track plt"><u style="width:${P.kcal / mx * 100}%"></u><i style="width:${(v || 0) / mx * 100}%;background:var(--tint)"></i>${v > P.kcal ? `<s style="left:${P.kcal / mx * 100}%"></s>` : ''}</div>`;
-// One line for a day: planned intake, macros and expected burn. Once food is logged, eaten against planned with a bar. Tap (or hover) for how the coach got there.
-// at: where it is drawn, so each copy stays open by itself. bare: the place around it already shows eaten against planned.
-function planBox(x, at, bare) {
-  const n = x?.nutrition, P = Coach.foodPlan(n); if (!P) return '';
-  const ate = x.date <= today() && isNum(n.kcal_in), g = P.macros.map(m => `${m.l[0]} ${Math.round(m.g)}`).join(' · ');
-  const rows = `${ate ? (bare ? '' : `<span class="fp1">${vsPlan(n, P)}</span>${planTrack(n.kcal_in, P)}`) : `<span class="fp1">Planned intake ~${kc(P.kcal)} kcal (est.)</span>`}
-    <span class="fp2">${[g ? `<span>${ate ? 'Planned ' : ''}${g} g</span>` : '', P.burn != null ? `<span>est. burn ~${kc(P.burn)} kcal</span>` : ''].filter(Boolean).join('')}</span>`;
-  return P.basis ? `<details class="fplan${at === 'w' ? ' lite' : ''}" title="${esc(P.basis)}"${ddKeep(`plan_${at}_${x.date}`)}><summary>${rows}</summary><p>${esc(P.basis)}</p></details>` : `<div class="fplan${at === 'w' ? ' lite' : ''}">${rows}</div>`;
-}
 // Calories burned up to now, when the coach was asked during the day. It never counts as the day's total: that is kcal_out.
 function burnNow(x) {
   const n = x?.nutrition; if (x?.date !== today() || !isNum(n?.kcal_out_now) || isNum(n.kcal_out)) return null;
   const at = /^\d{1,2}:\d{2}/.exec(n.kcal_out_now_at || '')?.[0]; return { v: n.kcal_out_now, by: at ? `by ${at}` : 'so far' };
 }
-// Today so far: eaten against burned, the way to the plan, and a ring for each macro. Until Garmin closes the day, burned is an estimate and says so.
+// Two amounts as one bar: green is what they share, the rest is the difference. On an open day the rest is simply still to eat.
+const foodBar = (a, b, col) => { const lo = Math.min(a, b), d = Math.abs(a - b); return a || b ? `<div class="fbr" aria-hidden="true">${lo ? `<i style="flex:${lo}"></i>` : ''}${d ? `<i style="flex:${d};background:${col || 'none'}"></i>` : ''}</div>` : ''; };
+const planSay = g => Math.abs(g) < 50 ? 'to break even' : `to end ${kc(Math.abs(g))} ${g < 0 ? 'under' : 'over'}`;
+// One day of food, for today and for a day that is over: eaten against burned, what that leaves, and a ring for each macro. Until Garmin closes the day, burned is an estimate and says so.
 function foodNow(x, ideas) {
-  const n = x.nutrition, L = Coach.leftToEat(n, nutTargets(x)); if (!L) return '';
-  const P = Coach.foodPlan(n), ate = isNum(n?.kcal_in) ? n.kcal_in : 0, now = burnNow(x), k = L.kcalLeft, goal = P?.kcal ?? L.kcal;
-  const burn = isNum(n?.kcal_out) ? [kc(n.kcal_out), 'kcal burned'] : now ? [kc(now.v), `kcal burned ${now.by}`] : P?.burn != null ? [`~${kc(P.burn)}`, 'kcal to burn, est.'] : ['—', 'kcal burned'];
-  const left = k > 50 ? `${kc(k)} kcal left of about ${kc(goal)}` : k >= -50 ? `✓ On target, about ${kc(goal)} kcal` : `${kc(-k)} kcal over the plan of ${kc(goal)}`;
-  const p = L.macros.find(m => m.k === 'protein_g'), f = L.macros.find(m => m.k === 'fat_g'), I = ideas && p ? Coach.proteinIdeas(p.left, f?.left) : [];
-  return `${isNum(k) ? `<div class="eb"><div><b>${kc(ate)}</b><small>kcal eaten${nutAssumed(n) ? ', est.' : ''}</small></div><div${isNum(n?.kcal_out) || now ? '' : ' class="est"'}><b>${burn[0]}</b><small>${burn[1]}</small></div></div>${planTrack(ate, { kcal: goal })}<p class="ebs">${left}</p>` : ''}
-    <div class="mrs">${L.macros.map(m => macRing(m.v, m.t, esc(m.l), MAC.find(([k]) => k === m.k)[2], true)).join('')}</div>
+  const n = x?.nutrition || {}, T = nutTargets(x), L = Coach.leftToEat(n, T), P = Coach.foodPlan(n), past = x.date < today(), b = nutBal(n), S = nutState(n), now = burnNow(x);
+  if (!L && b == null && !isNum(n.kcal_in)) return '';
+  const ate = isNum(n.kcal_in) ? n.kcal_in : past ? null : 0, out = isNum(n.kcal_out) ? n.kcal_out : null, goal = P?.kcal ?? L?.kcal, k = isNum(goal) && ate != null ? Math.round(goal - ate) : null, g = T.balance_kcal;
+  const burn = out != null ? [kc(out), 'kcal burned'] : now ? [kc(now.v), `kcal burned ${now.by}`] : !past && P?.burn != null ? [`~${kc(P.burn)}`, 'kcal to burn, est.'] : ['—', 'kcal burned'];
+  const line = b != null ? `<b><i class="dt" style="background:${S.col}"></i>${S.label}</b>, ${kc(Math.abs(b))} kcal ${b < 0 ? 'under' : 'over'} what you burned.${isNum(g) && Math.abs(b - g) > 200 ? ` The plan was ${planSay(g)}.` : ''}${nutAssumed(n) ? ' Food is the coach’s average day, nothing was logged.' : ''}`
+    : past ? (ate == null ? 'No food was logged.' : 'No balance, because the burned calories are missing.')
+    : k == null ? '' : k > 50 ? `${kc(k)} kcal left of about ${kc(goal)}` : k >= -50 ? `✓ On target, about ${kc(goal)} kcal` : `${kc(-k)} kcal over the plan of ${kc(goal)}`;
+  const p = L?.macros.find(m => m.k === 'protein_g'), f = L?.macros.find(m => m.k === 'fat_g'), I = ideas && p && b == null ? Coach.proteinIdeas(p.left, f?.left) : [], mac = L && (!past || MAC.some(([k]) => isNum(n[k])));
+  return `<div class="eb"><div><b>${ate == null ? '—' : kc(ate)}</b><small>kcal eaten${nutAssumed(n) ? ', est.' : ''}</small></div><div${out != null || now ? '' : ' class="est"'}><b>${burn[0]}</b><small>${burn[1]}</small></div></div>
+    ${b != null ? foodBar(n.kcal_in, out ?? n.kcal_in - b, S.st === 'balanced' ? 'color-mix(in srgb,var(--green) 45%,transparent)' : S.col) : ate != null && isNum(goal) ? foodBar(ate, goal, ate > goal ? 'var(--bike)' : '') : ''}${line ? `<p class="ebs">${line}</p>` : ''}
+    ${mac ? `<div class="mrs">${L.macros.map(m => macRing(past && !isNum(n[m.k]) ? null : m.v, m.t, esc(m.l), MAC.find(([k]) => k === m.k)[2], !past && b == null)).join('')}</div>` : ''}
     ${I.length ? `<p class="lfk">For protein: ${esc(I.map(i => `${i.food} (${i.p} g)`).join(', '))}.</p>` : ''}`;
 }
 // One macro as a ring: grams eaten in the middle, the ring filled toward the target. left: say what is left or over instead of the target.
@@ -2075,19 +2070,38 @@ function nutTodayCard() {
   const body = foodNow(x, new Date().getHours() >= 15); if (!body) return '';
   return `${head}<section class="card lf" data-href="#food">${body}${foodActs()}</section>`;
 }
-function balChart(ds, sel, tgt) {
-  const W = 340, H = 130, n = ds.length; if (!n) return '';
-  const vals = ds.map(x => nutBal(x.nutrition)), fin = vals.filter(isNum).concat(isNum(tgt) ? [tgt] : []);
-  const hi = Math.max(120, ...fin) * 1.08, lo = Math.min(-120, ...fin) * 1.08;
-  const sy = v => 4 + (hi - v) / (hi - lo) * (H - 8), y0 = sy(0), sw = (W - 8) / n, bw = Math.min(26, sw - 6);
-  const bars = ds.map((x, i) => {
-    const v = vals[i], cx = 4 + (i + .5) * sw, S = nutState(x.nutrition), on = x.date === sel;
-    const r = isNum(v) ? `<rect x="${cx - bw / 2}" y="${Math.min(sy(v), y0)}" width="${bw}" height="${Math.max(3, Math.abs(sy(v) - y0))}" rx="${Math.min(5, bw / 3)}" fill="${S?.col || 'var(--faint)'}" opacity="${on ? 1 : .5}"${nutAssumed(x.nutrition) ? ` fill-opacity=".2" stroke="${S?.col || 'var(--faint)'}" stroke-width="1.5" stroke-dasharray="3 2"` : ''}/>` : `<circle cx="${cx}" cy="${y0}" r="2" fill="var(--faint)"/>`;
-    return `<g data-nday="${esc(x.date)}" style="cursor:pointer"><rect x="${cx - sw / 2}" y="0" width="${sw}" height="${H + 18}" fill="transparent"/>${r}<text x="${cx}" y="${H + 14}" text-anchor="middle" font-size="11" fill="${on ? 'var(--ink)' : 'var(--faint)'}" font-weight="${on ? 700 : 400}">${esc(pd(x.date).getDate())}</text></g>`;
-  }).join('');
-  const tl = isNum(tgt) ? `<line x1="0" x2="${W}" y1="${sy(tgt)}" y2="${sy(tgt)}" stroke="var(--mute)" stroke-dasharray="4 4" stroke-width="1" pointer-events="none"/>` : '';
-  return `<svg class="nchart" viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="Daily calorie balance"><line x1="0" x2="${W}" y1="${y0}" y2="${y0}" stroke="var(--line)"/>${bars}${tl}</svg>
-  <div class="lg nlg">${lgd('var(--moved)', 'Deficit')}${lgd('var(--green)', 'Balanced')}${lgd('var(--bike)', 'Surplus')}${ds.some(x => nutUnlogged(x.nutrition)) ? lgd('var(--faint)', 'Not logged') : ''}${ds.some(x => nutAssumed(x.nutrition)) ? '<span><i style="width:9px;height:9px;border:1.5px dashed var(--mute)"></i>Estimate</span>' : ''}${isNum(tgt) ? `<span><i style="width:14px;height:0;border-top:1.5px dashed var(--mute)"></i>Target ${sgn(tgt)}</span>` : ''}</div>`;
+// Where a calorie target comes from, line by line. The coach writes it as one sentence: "2178 resting + 228 base + long run 80 min x 11.29 = 903; total 3309".
+// null when the sentence cannot be read or does not add up to the target: then it is shown as it was written.
+function basisRows(T) {
+  const K = T?.kcal_in, src = String(T?.kcal_basis || '').replace(/\([^)]*\)/g, '').replace(/^.*?=\s*(?=\d[\d,]*\s*resting)/i, '').split(/;|\.\s|\.$/)[0], num = v => +v.replace(/,/g, '');
+  const R = src.split(/\s\+\s/).map(p => p.split(/,(?!\d)/)[0].trim()).filter(Boolean).map(p => {
+    const a = /^(\d[\d,]*)\s+(?!(?:min|m|km)\b)([a-z].*)$/i.exec(p), b = /^(.*?[a-z].*?)(?:\s*x\s*[\d.]+)?\s*[=~]?\s*(\d[\d,]*)$/i.exec(p), l = (a ? a[2] : b ? b[1] : p).trim(), v = a ? num(a[1]) : b ? num(b[2]) : null;
+    return /^rest/i.test(l) ? { k: 'rest', l: 'Resting', v } : /^(base|moving)/i.test(l) ? { k: 'base', l: 'Moving around', v } : { k: 'train', l: cap1(l), v };
+  });
+  if (!isNum(K) || R.length < 2 || R[0].k !== 'rest') return null;
+  const no = R.filter(r => r.v == null), sum = R.reduce((t, r) => t + (r.v || 0), 0);
+  if (no.length === 1 && K > sum) no[0].v = Math.round(K - sum); else if (no.length || Math.abs(sum - K) > 15) return null;
+  return R;
+}
+function whyKcal(x, open) {
+  const T = x?.nutrition?.targets; if (!isNum(T?.kcal_in)) return '';
+  const R = basisRows(T), rows = R ? `<ul class="bsr">${R.map(r => `<li><span>${esc(r.l)}</span><b>${kc(r.v)}</b></li>`).join('')}</ul>` : T.kcal_basis ? `<p class="lpm">${esc(T.kcal_basis)}</p>` : '', n = x.nutrition, act = n.kcal_active ?? n.active_kcal, rst = n.kcal_bmr ?? n.resting_kcal;
+  const more = [isNum(n.kcal_out) && isNum(act) && isNum(rst) ? `Burned in the end: ${kc(rst)} resting and ${kc(act)} active.` : '', T.by === 'site' && isNum(T.was) && Math.abs(T.was - T.kcal_in) > 50 ? `The coach wrote ${kc(T.was)}. This one is worked out from the day’s sessions.` : ''].filter(Boolean).join(' ');
+  return !rows ? '' : open ? rows + (more ? `<p class="lpm">${more}</p>` : '') : `<details class="dfull"${ddKeep('kcal_' + x.date)}><summary>${x.date < today() ? `The plan was ${kc(T.kcal_in)} kcal` : `Where ${kc(T.kcal_in)} comes from`}</summary>${rows}${more ? `<p class="lpm">${more}</p>` : ''}</details>`;
+}
+// The balance of the last days, one bar a day. A tap shows the day's numbers and opens it.
+function balSvg(W, H, ds, sel, tgt) {
+  const L = 42, T = 10, B = H - 22, iw = W - L, sw = iw / ds.length, bw = Math.min(20, sw - 4), vals = ds.map(x => nutBal(x.nutrition)), fin = vals.filter(isNum).concat(isNum(tgt) ? [tgt] : []), hi = Math.max(200, ...fin) * 1.06, lo = Math.min(-200, ...fin) * 1.06;
+  const Y = v => T + (hi - v) / (hi - lo) * (B - T), X = i => L + i * sw + sw / 2, y0 = Y(0); let g = '';
+  for (const v of niceTicks(lo, hi, 4)) g += `<line x1="${L}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"${v ? '' : ' stroke-width="1.5"'}/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--faint)" font-size="11.5" text-anchor="end">${v ? sgn(v) : 0}</text>`;
+  ds.forEach((x, i) => {
+    const v = vals[i], c = nutState(x.nutrition)?.col || 'var(--faint)', on = x.date === sel, y = isNum(v) ? Y(v) : y0, h = Math.max(2, Math.abs(y - y0)), r = Math.min(4, bw / 2, h), x0 = X(i) - bw / 2, x1 = X(i) + bw / 2, up = v >= 0, e = up ? y0 - h : y0 + h, q = up ? r : -r;
+    g += isNum(v) ? `<path d="M${x0},${y0}V${e + q}Q${x0},${e} ${x0 + r},${e}H${x1 - r}Q${x1},${e} ${x1},${e + q}V${y0}Z" fill="${c}"${nutAssumed(x.nutrition) ? ' opacity=".45"' : ''}/>` : `<circle cx="${X(i)}" cy="${y0}" r="2" fill="var(--faint)"/>`;
+    if (sw >= 19 || i % 2 === (ds.length - 1) % 2) g += `<text x="${X(i)}" y="${H - 5}" text-anchor="middle" font-size="11.5" fill="${on ? 'var(--ink)' : 'var(--faint)'}"${on ? ' font-weight="700"' : ''}>${pd(x.date).getDate()}</text>`;
+  });
+  if (isNum(tgt) && Math.abs(tgt) >= 50) g += `<line x1="${L}" x2="${W}" y1="${Y(tgt)}" y2="${Y(tgt)}" stroke="var(--ink2)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="${W}" y="${Y(tgt) - 5}" fill="var(--ink2)" font-size="11.5" text-anchor="end">Target ${sgn(tgt)}</text>`;
+  HIT = { T, B, x: ds.map((_, i) => X(i)), rows: ds.map((x, i) => { const n = x.nutrition || {}, S = nutState(n); return { t: fd(x.date, { weekday: 'short', day: 'numeric', month: 'short' }), nd: x.date, v: [{ c: 'var(--green)', l: 'Eaten', v: isNum(n.kcal_in) ? kc(n.kcal_in) : '—', y: null }, { c: 'var(--ink2)', l: 'Burned', v: isNum(n.kcal_out) ? kc(n.kcal_out) : '—', y: null }, ...(isNum(vals[i]) ? [{ c: S.col, l: S.label, v: sgn(vals[i]), y: null }] : [])] }; }) };
+  return g;
 }
 // Vitamins and minerals: daily[].nutrition.micros, compared with targets (coach's nutrition.micro_targets, else Daily Values).
 const MIC = [
@@ -2107,33 +2121,41 @@ const MIC = [
 // One meal, food by food: meals[].foods = [{ food, amount, kcal, protein_g, carbs_g, fat_g, + any key of MIC }], estimated by the coach.
 const mealsOf = x => arr(x?.nutrition?.meals).filter(m => m && typeof m === 'object');
 const foodsOf = m => arr(m?.foods).filter(f => f && typeof f === 'object' && (f.food || f.name));
+// A meal called "Lunch" says nothing, so its food is the title and "Lunch" the small word under it. Every number here is an estimate, so names do not repeat that.
+const MEAL_GEN = /^(?:main meal|meal|breakfast|lunch|dinner|snack|evening(?: food)?|supper|dessert|brunch|post-?workout|pre-?workout|supplements?|alcohol)(?:\s*\d)?$/i;
+function mealTxt(m) {
+  const cl = t => String(t ?? '').replace(/\s*\((?:est[a-z]*\.?|photo|label)[^)]*\)/gi, '').replace(/\s+estimated$/i, '').trim(), name = cl(m.name) || 'Meal', what = arr(m.items).length ? m.items.map(cl).join(', ') : cl(Array.isArray(m.items) ? '' : m.items) || foodsOf(m).map(f => cl(f.food || f.name)).join(', '), gen = MEAL_GEN.test(name) && what, [t, ...at] = name.split(/\s+-\s+/);
+  return { t: cap1(gen ? what : t), s: gen ? cap1(name) : at.join(', '), g: !!gen };
+}
+function mealRow(m, date, i) {
+  const X = mealTxt(m), tm = /^\d{1,2}:\d{2}/.exec(m.time || '')?.[0] || '', nil = !(m.kcal > 0);
+  return `<button class="mlr" data-dd="meal:${date}:${i}"><time>${esc(tm)}</time><div><b>${esc(X.t)}</b><small>${[X.s, isNum(m.protein_g) && m.protein_g >= 1 ? `${Math.round(m.protein_g)} g protein` : ''].filter(Boolean).map(esc).join(' · ')}</small></div><em>${nil ? '' : `${kc(m.kcal)}<small>kcal</small>`}</em><i aria-hidden="true">›</i></button>`;
+}
 function ddMeal(a) {
   const [date, i] = a.split(':'), x = D.daily.find(d => d.date === date), n = x?.nutrition, m = mealsOf(x)[+i];
   if (!m) return '<div class="empty">This meal is no longer in the data.</div>';
-  const F = foodsOf(m), sum = k => F.length && F.every(f => isNum(f[k])) ? F.reduce((s, f) => s + f[k], 0) : null, tot = k => isNum(m[k]) ? m[k] : sum(k);
+  const F = foodsOf(m), sum = k => F.length && F.every(f => isNum(f[k])) ? F.reduce((s, f) => s + f[k], 0) : null, tot = k => isNum(m[k]) ? m[k] : sum(k), X = mealTxt(m);
   const T = nutTargets(x), K = tot('kcal'), sK = sum('kcal'), num = v => v >= 10 ? Math.round(v).toLocaleString('en-US') : String(Math.round(v * 10) / 10);
   const mic = f => MIC.map(([k, l, u, def]) => { const t = isNum(n.micro_targets?.[k]) ? n.micro_targets[k] : def; return isNum(f[k]) && f[k] > 0 ? { k, l, u, v: f[k], p: f[k] / t * 100 } : null; }).filter(Boolean).sort((p, q) => q.p - p.p);
-  const food = f => { const M = mic(f);
-    return `<div class="fd"><div class="fdh"><b>${esc(f.food || f.name)}${f.amount ? `<span>${esc(f.amount)}</span>` : ''}</b><em>${isNum(f.kcal) ? `${kc(f.kcal)}<small> kcal</small>` : '—'}</em></div>
-      <div class="fdm">${MAC.map(([k, l, c]) => `<div style="--c:${c}"><small>${l}</small><b>${isNum(f[k]) ? `${num(f[k])} g` : '—'}</b></div>`).join('')}</div>
-      ${M.length ? `<ul class="fdv">${M.map(r => `<li>${esc(r.l)} <b>${num(r.v)} ${esc(r.u)}</b> <span>${Math.round(r.p)}%</span></li>`).join('')}</ul>` : ''}</div>`; };
-  const cell = ([k, l]) => { const v = tot(k); return st(l, isNum(v) ? `${num(v)} g` : null, null, isNum(v) && isNum(T[k]) && T[k] > 0 ? `${Math.round(v / T[k] * 100)}% of the day’s target` : ''); };
-  return ddH(esc(m.name || 'Meal'), `${esc(fd(date))}${m.time ? ` · ${esc(m.time)}` : ''}`)
-    + sts([st('Calories', isNum(K) ? `${kc(K)} kcal` : null, null, isNum(K) && n.kcal_in > 0 ? `${Math.round(K / n.kcal_in * 100)}% of the day’s food` : ''), ...MAC.map(cell)])
-    + (F.length ? h3('Food by food') + `<div class="fds">${F.map(food).join('')}</div>`
-        + (isNum(sK) && isNum(m.kcal) && Math.abs(sK - m.kcal) > Math.max(40, m.kcal * .1) ? `<p class="sub">These foods add up to ${kc(sK)} kcal, but the meal was saved as ${kc(m.kcal)}.</p>` : '')
-        + `<p class="sub">The coach’s estimates.${F.some(f => mic(f).length) ? ' Percent = share of your daily target.' : ''}</p>`
-      : h3('What you ate') + `<p class="note">${esc(m.items || 'No details were saved.')}</p><p class="sub">The coach saved only the meal’s total, without values for each food.</p>
+  // A food opens to its vitamins and minerals. The row itself has what counts: calories and the three macros.
+  const food = f => { const M = mic(f), mac = MAC.filter(([k]) => isNum(f[k])).map(([k, l]) => `${l.toLowerCase()} ${num(f[k])} g`).join(' · '), line = `<div><b>${esc(f.food || f.name)}</b><small>${esc([f.amount, mac].filter(Boolean).join(' · '))}</small></div><em>${isNum(f.kcal) ? `${kc(f.kcal)}<small>kcal</small>` : '—'}</em>`;
+    return M.length ? `<details class="fdd"><summary>${line}</summary><p>${M.map(r => `${esc(r.l)} ${num(r.v)} ${esc(r.u)} (${Math.round(r.p)}%)`).join(', ')}</p></details>` : `<div class="fdd"><div class="fds0">${line}</div></div>`; };
+  return ddH(esc(X.g ? X.s : X.t), `${esc(fd(date, { weekday: 'long', day: 'numeric', month: 'long' }))}${m.time ? `, ${esc(m.time)}` : ''}${X.s && !X.g ? ` · ${esc(X.s)}` : ''}`)
+    + (X.g && F.length !== 1 ? `<p class="nxl">${esc(X.t)}</p>` : '') + figBox([{ v: isNum(K) ? kc(K) : '—', l: 'kcal', d: isNum(K) && n.kcal_in > 0 ? `${Math.round(K / n.kcal_in * 100)}% of the day’s food` : '' }, ...MAC.map(([k, l]) => { const v = tot(k); return { v: isNum(v) ? `${num(v)} g` : '—', l: l.toLowerCase(), d: isNum(v) && isNum(T[k]) && T[k] > 0 ? `${Math.round(v / T[k] * 100)}% of the day’s target` : '' }; })])
+    + (F.length ? h3('Food by food') + F.map(food).join('')
+        + (isNum(sK) && isNum(m.kcal) && Math.abs(sK - m.kcal) > Math.max(40, m.kcal * .1) ? `<p class="lpm">These foods add up to ${kc(sK)} kcal, but the meal was saved as ${kc(m.kcal)}.</p>` : '')
+        + `<p class="lpm">The coach’s estimates.${F.some(f => mic(f).length) ? ' Tap a food for its vitamins and minerals, as a share of the daily target.' : ''}</p>`
+      : h3('What you ate') + `<p class="whyp">${esc(arr(m.items).join(', ') || (Array.isArray(m.items) ? '' : m.items) || 'No details were saved.')}</p><p class="lpm">The coach saved only the meal’s total, without values for each food.</p>
         <div class="acts">${waBtn('foods:' + date, toldAt('foods:' + date) ? `✓ Asked ${esc(toldAt('foods:' + date))}` : 'Ask the coach for the breakdown')}</div>`);
 }
 const micCol = p => !isNum(p) ? 'var(--fill)' : p < 50 ? 'var(--red)' : p < 80 ? 'var(--yellow)' : 'var(--green)';
+// The three vitamins and minerals you were shortest on this week, with the food that has them. Every one, day by day, is folded under them.
 function microWeek(ds, endDate) {
   const days = []; for (let k = 6; k >= 0; k--) { const d = ymd(addD(pd(endDate), -k)); days.push([d, ds.find(x => x.date === d)?.nutrition || null]); }
-  const logged = days.filter(([, n]) => n?.micros && typeof n.micros === 'object');
-  if (!logged.length) return `<h2>Vitamins &amp; minerals</h2><div class="card nsub2">No vitamin and mineral data for this week yet. The coach adds it with your evening food log.</div>`;
+  const has = n => MIC.some(([k]) => isNum(n?.micros?.[k])), logged = days.filter(([, n]) => has(n)); if (!logged.length) return '';
   const tg = Object.assign({}, ...days.map(([, n]) => n?.micro_targets || {}));
   // A day that is still going would pull the average down, so it joins only when it is over.
-  const full = logged.filter(([d]) => d < today()), base = full.length ? full : logged, open = full.length > 0 && full.length < logged.length;
+  const full = logged.filter(([d]) => d < today()), base = full.length ? full : logged;
   const rows = MIC.map(([k, l, u, def, food, kind]) => {
     const t = isNum(tg[k]) ? tg[k] : def;
     const pcts = days.map(([, n]) => isNum(n?.micros?.[k]) ? n.micros[k] / t * 100 : null);
@@ -2141,68 +2163,51 @@ function microWeek(ds, endDate) {
     return { k, l, u, t, food, info: kind === 'info', pcts, a, ap };
   }).filter(r => r.pcts.some(isNum));
   rows.sort((x, y) => (x.info - y.info) || ((x.ap ?? 999) - (y.ap ?? 999)));
-  const fmtA = (v, u) => v >= 100 ? Math.round(v).toLocaleString('en-US') : v >= 10 ? Math.round(v) : Math.round(v * 10) / 10;
-  const low = rows.filter(r => !r.info && isNum(r.ap) && r.ap < 80);
-  return `<h2>Vitamins &amp; minerals <span class="h2s">7 days</span></h2>
-  <section class="card mic">
-    <div class="mich"><span></span><div class="micd">${days.map(([d]) => `<i>${esc(fd(d, { weekday: 'narrow' }))}</i>`).join('')}</div><span>avg</span></div>
-    ${rows.map(r => `<div class="micr"><span class="micl">${esc(r.l)}</span><div class="micd">${r.pcts.map(p => `<i style="background:${r.info && isNum(p) ? 'var(--moved)' : micCol(p)};"></i>`).join('')}</div><span class="mica" style="color:${r.info ? 'var(--mute)' : micCol(r.ap)}">${isNum(r.ap) ? Math.round(r.ap) + '%' : '—'}</span></div>`).join('')}
-    <div class="lg">${lgd('var(--green)', '80%+ of target')}${lgd('var(--yellow)', '50–80%')}${lgd('var(--red)', 'under 50%')}${lgd('var(--fill)', 'not logged')}${rows.some(r => r.info) ? lgd('var(--moved)', 'info only (sodium)') : ''}</div>
-    <p class="sub" style="margin:8px 0 0">Average of ${plural(base.length, 'logged day')}.${open ? ' Today joins when it is over.' : ''}</p>
-  </section>
-  ${low.length ? `<h2>Add this week <span class="h2s">a day, on average</span></h2><div class="lgrp">${low.map(r => `<div class="meal"><div><b>${esc(r.l)} <span style="white-space:nowrap">${fmtA(r.a)} of ${fmtA(r.t)} ${esc(r.u)}</span></b><p>${esc(r.food)}</p></div><em style="color:${micCol(r.ap)}">${Math.round(r.ap)}%</em></div>`).join('')}</div>` : `<div class="card nsub2" style="margin-top:10px">✓ Everything at 80% of target or more this week. Nicely balanced.</div>`}
-  ${rows.some(r => r.info) ? `<p class="sub" style="margin:12px 2px 0">Sodium is shown for information only: on long or hot sessions you need more, not less.</p>` : ''}`;
+  const low = rows.filter(r => !r.info && isNum(r.ap) && r.ap < 80), pc = p => p > 200 ? '200%+' : `${Math.round(p)}%`;
+  return `<h2>Vitamins &amp; minerals</h2>
+  <section class="card mic"><p class="mih">${low.length ? 'What to add. Average of' : '✓ Everything at 80% of the target or more. Average of'} ${plural(base.length, 'logged day')}</p>
+    ${low.slice(0, 3).map(r => `<div class="mil"><b>${esc(r.l)}</b><span class="mib"><i style="width:${Math.max(3, Math.min(100, r.ap)).toFixed(1)}%;background:${micCol(r.ap)}"></i></span><em>${Math.round(r.ap)}%</em><small>${esc(r.food)}</small></div>`).join('')}
+    ${low.length > 3 ? `<p class="lpm">Also under 80%: ${esc(andList(low.slice(3).map(r => r.l.toLowerCase())))}.</p>` : ''}
+    <details class="dfull"${ddKeep('mic')}><summary>All ${rows.length}, day by day</summary>
+      <div class="mich"><span></span><div class="micd">${days.map(([d]) => `<i>${esc(fd(d, { weekday: 'narrow' }))}</i>`).join('')}</div><span>average</span></div>
+      ${rows.map(r => `<div class="micr"><span class="micl">${esc(r.l)}</span><div class="micd">${r.pcts.map(p => `<i style="background:${r.info && isNum(p) ? 'var(--moved)' : micCol(p)}"></i>`).join('')}</div><span class="mica">${isNum(r.ap) ? pc(r.ap) : '—'}</span></div>`).join('')}
+      <div class="lg">${lgd('var(--green)', '80% or more')}${lgd('var(--yellow)', '50 to 80%')}${lgd('var(--red)', 'under 50%')}${lgd('var(--fill)', 'not logged')}${rows.some(r => r.info) ? lgd('var(--moved)', 'sodium') : ''}</div>
+      ${rows.some(r => r.info) ? `<p class="lpm">Sodium is only for information: on long or hot sessions you need more, not less.</p>` : ''}
+    </details></section>`;
 }
-// A day ahead: what the coach plans to have eaten, and the sessions it is for. Nothing is logged or missing yet.
-function futureFood(x) {
-  const ss = D.sessions.filter(s => s.date === x.date);
-  return `<h2>Food plan</h2>${planBox(x, 'n') || '<div class="card nsub2">No calorie plan for this day yet.</div>'}
-  <h2>Sessions</h2><section class="card">${ss.length ? ss.map(s => sesRow(s, null, '')).join('') : '<div class="nd">Nothing planned.</div>'}</section>`;
+// A day ahead: what to eat, how much of it is for the training, and the fuel of its biggest session. Nothing is logged or missing yet.
+function foodAhead(x) {
+  const T = nutTargets(x), P = Coach.foodPlan(x.nutrition), R = basisRows(x.nutrition?.targets), tr = arr(R).filter(r => r.k === 'train').reduce((a, r) => a + r.v, 0);
+  const ss = [...D.sessions, ...arr(DR?.dr?.sessions)].filter(s => s.date === x.date && s.status !== 'skipped'), key = [...ss].filter(s => Coach.fuel(s)).sort((a, b) => (b.planned_min || 0) - (a.planned_min || 0))[0], F = key && Coach.fuel(key);
+  const M = MAC.filter(([k]) => isNum(T[k])).map(([k, l]) => ({ v: `${Math.round(T[k])} g`, l: l.toLowerCase() }));
+  return `<section class="card lf">${P ? `<div class="eb"><div><b>~${kc(P.kcal)}</b><small>kcal to eat</small></div>${tr ? `<div class="est"><b>${kc(tr)}</b><small>of it for training</small></div>` : ''}</div>` : '<p class="ebs">No calorie plan for this day yet.</p>'}${M.length ? figBox(M, 3) : ''}${whyKcal(x)}</section>
+  ${ss.length ? `<h2>Sessions</h2><div class="lgrp">${ss.map(s => `<button class="lrow2" data-dd="s:${esc(sesId(s))}">${spIc(s.sport, 1)}<div><b>${esc(titleOf(s))}</b><small>${esc([s.start, quotaTxt(s)].filter(Boolean).join(', '))}</small></div><em>›</em></button>`).join('')}</div>` : ''}
+  ${F ? `<h2>Fuel for the ${esc(sword(key))}</h2><div class="fl3">${[['Before', F.before], ['During', F.during], ['After', F.after]].map(([k, v]) => `<div><b>${k}</b><span>${esc(v)}</span></div>`).join('')}</div>` : ''}`;
+}
+// The last two weeks: does the food follow the training, and how every day ended.
+function foodTrend(real, x) {
+  const last = real.slice(-14), t = nutTargets(x), tgtB = isNum(t.balance_kcal) ? t.balance_kcal : null, wk = real.filter(d => !nutUnlogged(d.nutrition) && !nutSoFar(d) && !d.empty).slice(-14); if (wk.length < 2) return '';
+  const avgB = avg(wk.map(d => nutBal(d.nutrition))), avgP = avg(wk.map(d => d.nutrition.protein_g)), tP = nutTargets({ date: today() }).protein_g, FF = Coach.foodFollow(D, today());
+  const say = !FF ? '' : !FF.follows && FF.big < -100 && FF.small > 100 ? `Your food does not follow your training yet. On the days you burn most you end ${kc(-FF.big)} under, on the quiet days ${kc(FF.small)} over. Move some of it to the big days, mostly carbs.` : FF.big < -300 && FF.small < -150 ? 'You end most days under what you burn. That makes recovery harder.' : FF.big > 150 && FF.small > 300 ? 'You end most days over what you burn.' : FF.follows ? 'Your food follows your training: big days and quiet days end about the same.' : '';
+  charts.push(['cBal', (W, H) => balSvg(W, H, last, x.date, tgtB)]);
+  const st = new Set(last.map(d => nutState(d.nutrition)?.st));
+  return `<h2>Last ${last.length} days</h2><section class="card">
+    ${figBox(FF ? [{ v: sgn(FF.big), l: `kcal on your ${FF.n} biggest days` }, { v: sgn(FF.small), l: `kcal on your ${FF.n} quietest days` }, ...(avgP != null ? [{ v: `${Math.round(avgP)} g`, l: `protein a day${isNum(tP) ? `, target ${Math.round(tP)}` : ''}` }] : [])] : [{ v: avgB != null ? sgn(avgB) : '—', l: 'kcal a day, on average' }, { v: avgP != null ? `${Math.round(avgP)} g` : '—', l: `protein a day${isNum(tP) ? `, target ${Math.round(tP)}` : ''}` }], FF ? 3 : 0)}
+    ${say ? `<p class="lpm">${esc(say)}</p>` : ''}
+    <div class="fig bal" id="cBal"><svg role="img" aria-label="Calories eaten minus burned, day by day"></svg></div><div class="lg">${[['deficit', 'var(--moved)', 'Ate less than burned'], ['balanced', 'var(--green)', 'Balanced'], ['surplus', 'var(--bike)', 'Ate more']].filter(([k]) => st.has(k)).map(([, c, l]) => lgd(c, l)).join('')}</div></section>`;
 }
 function scrFood() {
   const ds = nutView();
-  const head = `<h1>Nutrition</h1><p class="h1s">What you ate vs what you burned</p>`;
-  if (!ds.length) return head + `<div class="card nempty"><svg class="ne" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 8h3"/></svg><b>No nutrition data yet</b><p>At the end of each day, tell the coach what you ate. He compares it with the calories Garmin says you burned and the day shows up here.</p></div>`;
-  const i = nutCur(ds), x = ds[i], n = x.nutrition, t = nutTargets(x), isT = x.date === today();
-  const b = nutBal(n), S = nutState(n), unl = nutUnlogged(n), tgtB = isNum(t.balance_kcal) ? t.balance_kcal : null, sof = nutSoFar(x), asm = nutAssumed(n);
-  // Until Garmin closes the day there is no balance yet: show eaten, the expected burn and what is left.
-  const left = isT && b == null ? foodNow(x, new Date().getHours() >= 15) : '', L = Coach.leftToEat(n, t), kT = L?.kcal, P = Coach.foodPlan(n), isF = x.date > today();
-  const now = burnNow(x), mxK = Math.max(unl ? 0 : n.kcal_in || 0, n.kcal_out || now?.v || 0, isNum(n.kcal_out) ? 0 : kT || 0, P?.kcal || 0, 1);
-  const vsT = b != null && tgtB != null ? (Math.abs(b - tgtB) <= 200 ? ['On target', 'var(--green)'] : b < tgtB ? ['Bigger deficit than target', 'var(--yellow)'] : ['Above target', 'var(--yellow)']) : null;
-  const bar = (l, v, c, sub, pl) => `<div class="nb"><div class="nbl"><span>${l}</span><b>${kc(v) ?? '—'}<small> kcal</small></b></div>${pl ? planTrack(v, pl, mxK) : `<div class="track"><i style="width:${isNum(v) ? v / mxK * 100 : 0}%;background:${c}"></i></div>`}${sub ? `<div class="nbs">${sub}</div>` : ''}</div>`;
-  const outSub = [isNum(n.kcal_active) ? `${kc(n.kcal_active)} active` : '', isNum(n.kcal_bmr) ? `${kc(n.kcal_bmr)} resting` : ''].filter(Boolean).join(' · ');
-  const inSub = unl ? 'Not logged. Send meals as you eat to see your balance.' : asm ? 'Average day, estimated by the coach. No food was logged.' : P ? vsPlan(n, P) : !isNum(n.kcal_out) && isNum(kT) ? `of about ${kc(kT)} planned` : '';
-  const ring = ([k, l, c]) => macRing(n[k], t[k], l, c);
-  const hasMac = MAC.some(([k]) => isNum(n[k]));
-  const meals = arr(n.meals).filter(m => m && typeof m === 'object');
-  const real = ds.filter(d => d.date <= today()), last = real.slice(-14), wk = real.filter(d => !nutUnlogged(d.nutrition) && !nutSoFar(d)).slice(-7); // an open day is not an average day yet
-  const avgB = avg(wk.map(d => nutBal(d.nutrition))), defD = wk.filter(d => nutState(d.nutrition)?.st === 'deficit').length, avgP = avg(wk.map(d => d.nutrition.protein_g));
-  return head + `
-  <div class="wnav"><button data-nmove="-1" aria-label="Previous day"${i <= 0 ? ' disabled' : ''}>‹</button><div class="mid"><b>${isT ? 'Today' : esc(fd(x.date, { weekday: 'long' }))}</b><span class="sub">${esc(fd(x.date, { day: 'numeric', month: 'long' }))}</span></div><button data-nmove="1" aria-label="Next day"${i >= ds.length - 1 ? ' disabled' : ''}>›</button></div>
-  ${isF ? futureFood(x) : left ? `<h2>So far today</h2><section class="card lf">${left}${n.note ? `<p class="lfk">${esc(n.note)}</p>` : ''}${foodActs()}<p class="sub" style="margin:10px 0 0">Garmin gives the burned calories when the day is over. Then you get your balance.</p></section>`
-    : x.empty ? `<section class="card nh"><div class="nst"><span class="pill" style="--pc:var(--mute)">${isT ? 'Nothing logged yet' : 'Nothing logged'}</span></div><p class="note">${isT ? 'Send the coach what you eat during the day. Your meals, calories and balance show up here.' : 'There is no food and no burned total for this day. Ask the coach to add them.'}</p>${foodActs(x.date)}</section>` : `<section class="card nh">
-    <div class="nst"><span class="pill" style="--pc:${S?.col || (sof ? 'var(--ink)' : 'var(--faint)')}">${S ? S.label : sof ? 'So far today' : 'No balance'}</span>${vsT ? `<span class="nvt" style="color:${vsT[1]}">${vsT[0]}</span>` : ''}${asm ? '<span class="nvt" style="color:var(--mute)">estimate</span>' : ''}</div>
-    ${sof ? '' : `<div class="nbig" style="color:${S?.col || 'var(--ink)'}">${b != null ? sgn(b) : '—'}<small> kcal</small></div>`}
-    ${tgtB != null && !sof ? `<div class="nsub">Target ${sgn(tgtB)} kcal</div>` : ''}
-    ${bar('Eaten', unl ? null : n.kcal_in, 'var(--tint)', inSub, P)}
-    ${bar(now ? `Burned ${now.by}` : 'Burned', n.kcal_out ?? now?.v, 'var(--bike)', outSub || (sof ? 'The day’s total comes from Garmin when the day is over. Then you get your balance.' : ''))}
-    ${planBox(x, 'n', true)}
-    ${n.note ? `<p class="note">${esc(n.note)}</p>` : ''}
-    ${n.estimated && !unl && !asm ? '<div class="nsub">Food calories are estimates.</div>' : ''}
-    ${foodActs(x.date)}
-  </section>`}
-  ${!isF && !left && (hasMac || MAC.some(([k]) => isNum(t[k]))) ? `<h2>Macros</h2><section class="card"><div class="mrs">${MAC.map(ring).join('')}</div>${hasMac ? '' : `<div class="nsub" style="margin-top:10px">${x.empty ? 'Your targets for the day.' : 'No food logged this day, so there are only targets.'}</div>`}</section>` : ''}
-  ${meals.length ? `<h2>Meals</h2><div class="lgrp">${meals.map((m, mi) => `<div class="meal lk"${ddA(`meal:${x.date}:${mi}`)}><div><b>${esc(m.name || 'Meal')}${m.time ? ` <span>${esc(m.time)}</span>` : ''}</b>${m.items ? `<p>${esc(m.items)}</p>` : ''}</div>${isNum(m.kcal) ? `<em>${kc(m.kcal)}<small> kcal</small>${isNum(m.protein_g) ? `<small class="mp">${Math.round(m.protein_g)} g protein</small>` : ''}</em>` : ''}<i class="go1" aria-hidden="true">›</i></div>`).join('')}</div>` : ''}
-  ${isF ? '' : safe('micros', () => microWeek(real, x.date))}
-  <h2>Last ${last.length} days</h2>
-  <section class="card">
-    ${balChart(last, x.date, tgtB)}
-    <div class="mx3">
-      <div><small>Avg balance</small><b>${avgB != null ? sgn(avgB) : '—'}</b><span>kcal / day · 7d</span></div>
-      <div><small>Deficit days</small><b>${defD}/${wk.length}</b><span>last 7 logged</span></div>
-      <div><small>Avg protein</small><b>${avgP != null ? Math.round(avgP) : '—'}</b><span>g / day · 7d</span></div>
-    </div>
-  </section>`;
+  if (!ds.length) return `<h1>Nutrition</h1><div class="card nempty"><svg class="ne" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 8h3"/></svg><b>No nutrition data yet</b><p>Tell the coach what you eat. Your meals, calories and balance show up here.</p></div>`;
+  const i = nutCur(ds), x = ds[i], n = x.nutrition, t = today(), isT = x.date === t, isF = x.date > t, yd = ymd(addD(pd(t), -1)), tm = ymd(addD(pd(t), 1)), M = mealsOf(x), nx = isT ? ds.find(d => d.date === tm) : null, nP = Coach.foodPlan(nx?.nutrition), nS = nx ? D.sessions.filter(s => s.date === tm && s.status === 'planned').map(s => [titleOf(s), quotaTxt(s)].filter(Boolean).join(' ')) : [];
+  const day = isT ? 'Today' : x.date === yd ? 'Yesterday' : x.date === tm ? 'Tomorrow' : fd(x.date, { weekday: 'long' }), body = isF ? '' : foodNow(x, isT && new Date().getHours() >= 15);
+  return `<div class="wnav"><button data-nmove="-1" aria-label="Previous day"${i <= 0 ? ' disabled' : ''}>‹</button><div class="mid"><b>${esc(day)}</b><span class="sub">Nutrition, ${esc(fd(x.date, { day: 'numeric', month: 'long' }))}</span></div><button data-nmove="1" aria-label="Next day"${i >= ds.length - 1 ? ' disabled' : ''}>›</button></div>
+  ${isT ? '' : `<button class="lnkb sm wbk" data-nday="${t}">Back to today</button>`}
+  ${isF ? foodAhead(x) : `<section class="card lf">${x.empty && !isT ? '<p class="ebs">Nothing was logged on this day. Ask the coach to add it.</p>' : body || '<p class="ebs">Nothing logged yet. Send the coach what you eat, and it shows up here.</p>'}${n.note ? `<p class="lfk">${esc(n.note)}</p>` : ''}${foodActs(x.date)}${whyKcal(x)}</section>`}
+  ${M.length ? `<h2>Meals</h2><div class="lgrp">${M.map((m, k) => mealRow(m, x.date, k)).join('')}</div>` : ''}
+  ${nP ? `<h2>Tomorrow</h2><div class="lgrp"><button class="lrow2" data-nday="${tm}"><div><b>About ${kc(nP.kcal)} kcal</b><small>${esc([nS.length ? andList(nS) : 'Rest day', isNum(nx.nutrition.targets.carbs_g) ? `${Math.round(nx.nutrition.targets.carbs_g)} g carbs` : ''].filter(Boolean).join(', '))}</small></div><em>›</em></button></div>` : ''}
+  ${isF ? '' : safe('micros', () => microWeek(ds.filter(d => d.date <= t), x.date))}
+  ${isF ? '' : safe('trend', () => foodTrend(ds.filter(d => d.date <= t), x))}`;
 }
 // ---------- what stands out ----------
 function insightsCard() {
@@ -2502,20 +2507,18 @@ function render() {
   ensureWx();
   if (DDS.length) ddDraw(true); // new data: refresh the open detail in place
 }
-// Opens a week on its own screen. From inside a sheet the sheet closes first, so Back does not run into it.
-function goWeek(n) {
-  const go = () => { if (route() === 'week') { weekSel = n; render(); window.scrollTo(0, 0); } else { pendingWeek = n; location.hash = 'week'; } };
-  if (!DDS.length) return go();
-  window.addEventListener('popstate', go, { once: true }); ddClose();
-}
-let pendingWeek = null, swDir = 0, isFresh = true; // isFresh: the next draw is the first of a screen, so its rings and bars may fill
+// Opens a week, or a day of food, on its own screen. From inside a sheet the sheet closes first, so Back does not run into it.
+const fromSheet = go => { if (!DDS.length) return go(); window.addEventListener('popstate', go, { once: true }); ddClose(); };
+const goWeek = n => fromSheet(() => { if (route() === 'week') { weekSel = n; render(); window.scrollTo(0, 0); } else { pendingWeek = n; location.hash = 'week'; } });
+const goFood = d => fromSheet(() => { if (route() === 'food') { nutPick(d); window.scrollTo(0, 0); } else { pendingDay = d; location.hash = 'food'; } });
+let pendingWeek = null, pendingDay = null, swDir = 0, isFresh = true; // isFresh: the next draw is the first of a screen, so its rings and bars may fill
 // Going back returns to the same place on the page. A new page starts at its top.
 const PAGES = {}; let pageId = 0, pageN = 0;
 try { window.history.scrollRestoration = 'manual'; pageId = pageN = window.history.state?.pg || 0; window.history.replaceState({ pg: pageId }, ''); } catch {}
 window.addEventListener('hashchange', () => {
-  PAGES[pageId] = { y: window.scrollY, week: weekSel }; const pg = window.history.state?.pg, old = pg != null ? PAGES[pg] : null;
+  PAGES[pageId] = { y: window.scrollY, week: weekSel, day: nutSel }; const pg = window.history.state?.pg, old = pg != null ? PAGES[pg] : null;
   pageId = pg ?? ++pageN; if (pg == null) try { window.history.replaceState({ ...window.history.state, pg: pageId }, ''); } catch {}
-  weekSel = old ? old.week : pendingWeek; pendingWeek = null; nutSel = null; logAll = false; Object.assign(HS, { m: null, q: '', sp: '', n: 30 }); isFresh = !old; render(); window.scrollTo(0, old?.y || 0); swIn();
+  weekSel = old ? old.week : pendingWeek; pendingWeek = null; nutSel = old ? old.day : pendingDay; nutSelOn = today(); pendingDay = null; logAll = false; Object.assign(HS, { m: null, q: '', sp: '', n: 30 }); isFresh = !old; render(); window.scrollTo(0, old?.y || 0); swIn();
 });
 // Swipe left or right on a screen for the next or previous tab, in the order of the tab bar. The page follows the finger,
 // slides out on release and the next one slides in from the other side; a short or slow drag springs back.
@@ -2572,7 +2575,7 @@ document.addEventListener('click', async e => {
   const wa = e.target.closest('[data-wa]'); if (wa) return waClick(wa);
   const dd = e.target.closest('[data-dd]'), bt = e.target.closest('button');
   if (dd && !(bt && bt !== dd && dd.contains(bt))) return ddOpen(dd.dataset.dd);
-  const nd = e.target.closest('[data-nday]'); if (nd) return nutPick(nd.dataset.nday);
+  const nd = e.target.closest('[data-nday]'); if (nd) return goFood(nd.dataset.nday);
   const t = bt, hr = !t && e.target.closest('[data-href]'); if (hr && !e.target.closest('a,summary,details')) { location.hash = hr.dataset.href; return; }
   if (!t) return;
   if (t.dataset.tf || t.dataset.tcopy) return tellClick(t);

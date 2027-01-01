@@ -763,6 +763,14 @@ const Coach = (() => {
     return ok.sort((a, b) => Math.abs(left / 2 - a[1]) - Math.abs(left / 2 - b[1])).slice(0, 3).map(f => ({ food: f[0], p: f[1] }));
   }
 
+  // Does the food follow the training? The days of the last two weeks, from the most burned to the least, in two halves: how each half ended against what was burned.
+  function foodFollow(D, t) {
+    const L = arr(D.daily).filter(x => x.date < t && x.date >= shift(t, -14) && isNum(x.nutrition?.kcal_in) && isNum(x.nutrition?.kcal_out) && arr(x.nutrition.meals).length).map(x => ({ out: x.nutrition.kcal_out, bal: x.nutrition.kcal_in - x.nutrition.kcal_out - (isNum(x.nutrition.targets?.balance_kcal) ? x.nutrition.targets.balance_kcal : 0) })).sort((a, b) => b.out - a.out);
+    if (L.length < 8) return null;
+    const n = Math.floor(L.length / 2), big = Math.round(avg(L.slice(0, n).map(x => x.bal))), small = Math.round(avg(L.slice(-n).map(x => x.bal)));
+    return { n, big, small, follows: Math.abs(big - small) < 250 };
+  }
+
   // ---------- what stands out ----------
   // Short, ranked findings for the Progress screen. Each one says what the numbers show and one thing to do about it.
   // w ranks them; 'good' ones are kept apart so there is always something to build on.
@@ -1016,7 +1024,7 @@ const Coach = (() => {
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
-    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
+    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
     insights, wrongPace, owed, dataCheck, selfFixed, secOf, segments, rulesList, tellText
   };
 })();
