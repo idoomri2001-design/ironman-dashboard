@@ -59,9 +59,10 @@ function site(o = {}) {
     await p.go('log'); const L = await p.txt(); for (const w of [/missing how hard it felt/, /missing calories burned/, /missing resting heart rate/]) assert.match(L, w); assert.doesNotMatch(L, /[a-z]_[a-z]/); clean(p);
   });
   t('Garmin’s own numbers come in by themselves', async () => { const p = await open(await site({ feed: { from: DAY, at: 'x', last: `${DAY}T11:20:00.000Z`, acts: [{ id: '7', type: 'lap_swimming', date: DAY, start: '12:10', sec: 2640, km: 2, avg_hr: 131, calories: 380, load: 40 }] } })); await p.waitForFunction(d => T.D.sessions.some(s => s.date === d && s.sport === 'swim' && s.status === 'done'), DAY); assert.match(await p.txt(), /1 of 2 done/); clean(p); });
-  t('the refresh button asks Garmin at once', async () => {
-    const s = await site({ feed: { from: DAY, at: 'x', last: 'x', acts: [] }, fresh: { acts: [{ id: '7', type: 'lap_swimming', date: DAY, start: '12:10', sec: 2640, km: 2, avg_hr: 131, calories: 380, load: 40 }] } }), p = await open(s), done = () => p.evaluate(d => T.D.sessions.some(s => s.date === d && s.sport === 'swim' && s.status === 'done'), DAY);
-    await p.waitForTimeout(300); assert.equal(await done(), false); await p.clock.setFixedTime(new Date(`${DAY}T13:31:00+02:00`)); await p.locator('#todayRefresh').click(); await p.waitForFunction(d => T.D.sessions.some(s => s.date === d && s.sport === 'swim' && s.status === 'done'), DAY); await p.waitForFunction(() => /Updated/.test(document.querySelector('#todayRefresh').textContent)); clean(p);
+  t('Garmin is asked at once when the app opens, and again by the refresh button', async () => {
+    const swim = { id: '7', type: 'lap_swimming', date: DAY, start: '12:10', sec: 2640, km: 2, avg_hr: 131, calories: 380, load: 40 }, climb = { id: '8', type: 'bouldering', date: DAY, start: '10:00', sec: 3600, avg_hr: 110, calories: 300 };
+    const s = await site({ feed: { from: DAY, at: 'x', last: 'x', acts: [] }, fresh: { acts: [swim] } }), p = await open(s), has = k => p.waitForFunction(([d, k]) => T.D.sessions.some(s => s.date === d && s.sport === k && s.status === 'done'), [DAY, k]);
+    await has('swim'); s.net.fresh = { acts: [swim, climb] }; await p.clock.setFixedTime(new Date(`${DAY}T13:31:00+02:00`)); await p.locator('#todayRefresh').click(); await has('climb'); await p.waitForFunction(() => /Updated/.test(document.querySelector('#todayRefresh').textContent)); clean(p);
   });
   await Promise.all(jobs); console.log(`${good} passed, ${bad} failed`); await b.close(); process.exit(bad ? 1 : 0);
 })();

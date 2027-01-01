@@ -2679,7 +2679,7 @@ async function userRefresh(show) {
   show('Refreshing…', true);
   await apiLoad();
   const ok = lastLoad !== before;
-  if (ok && FURL) { show('Asking Garmin…', true); await Promise.race([feedLoad(true), new Promise(r => setTimeout(r, 15000))]); }
+  if (ok && FURL) { show('Asking Garmin…', true); await Promise.race([feeding, new Promise(r => setTimeout(r, 15000))]); }
   show(ok ? 'Updated ✓' : 'No connection, try again', false, ok);
   return ok;
 }
@@ -2739,7 +2739,7 @@ async function apiLoad1(quiet) {
     if (!j.data) throw Object.assign(new Error('the meta tab is empty'), { sheet: true });
     lastLoad = Date.now(); UPD = j.updates || []; LOADERR = '';
     show(j.data, quiet);
-    feedLoad();
+    feedLoad(); feedLoad(true); // first what is ready, then what Garmin has at this moment
   } catch (e) {
     loading = false;
     const was = LOADERR, c = saved(); LOADERR = e.sheet ? e.message : '';
@@ -2785,7 +2785,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701011741';
+const APP_V = '202701011809';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
