@@ -1,0 +1,195 @@
+/**
+ * Garmin feed for the training dashboard.
+ *
+ * Reads your own Garmin data with your Personal API key and keeps it in two tabs of the Sheet, so nobody has to copy numbers by hand.
+ * It only reads from Garmin. In the Sheet it writes to its own tabs (g_days, g_acts) and never touches the coach's tabs.
+ * Every night it also saves a copy of the coach's tabs in a second file, one set for each day of the week.
+ *
+ * Setup, once:
+ *  1. Garmin Connect on a computer: Settings > Personal API Key > create a key and copy it.
+ *  2. script.google.com > New project > paste this whole file > Save.
+ *  3. Project Settings (the gear) > Script Properties, add three:
+ *       GARMIN_KEY  the key from step 1
+ *       PASSWORD    the password of the dashboard
+ *       SHEET_ID    the long part of the Sheet's address, between /d/ and /edit
+ *  4. Back in the editor choose the function "check" and press Run. Approve the permissions. The log says what works and what does not.
+ *  5. Choose "start" and press Run. From now on it reads Garmin every 15 minutes.
+ *  6. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone. Copy the address. It goes into config.js as IRONMAN_FEED.
+ * To stop: run "stop". To replace the key: change GARMIN_KEY.
+ * The key stays in Script Properties. Never put it in this code, in the Sheet or in a chat.
+ */
+const GARMIN = 'https://personal.connectapi.garmin.com';
+const BACK_DAYS = 45, BACK_STEP = 6, RECENT = 12; // how far back to fill, how many older days and workouts each run adds, how many of the newest workouts are looked at
+const DAY_TAB = 'g_days', ACT_TAB = 'g_acts', COACH_TABS = ['meta', 'sessions', 'daily', 'history', 'updates'];
+
+// ---------- what you run by hand ----------
+function check() {
+  const say = [], props = PropertiesService.getScriptProperties();
+  for (const k of ['GARMIN_KEY', 'PASSWORD', 'SHEET_ID']) say.push(`${props.getProperty(k) ? 'OK' : 'MISSING'}  ${k}`);
+  try { say.push(`OK  Sheet: ${sheet_().getSheets().map(s => s.getName()).join(', ')}`); } catch (e) { say.push(`PROBLEM  Sheet: ${e.message}`); }
+  try { token_(true); say.push('OK  Garmin accepts the key'); const d = day_(today_()); say.push(`OK  Today from Garmin: ${JSON.stringify(d)}`); const a = list_(0, 3); say.push(`OK  Last workouts: ${a.map(x => `${x.startTimeLocal} ${x.activityName || x.activityType.typeKey}`).join(' | ') || 'none'}`); }
+  catch (e) { say.push(`PROBLEM  Garmin: ${e.message}`); }
+  say.push(`${ScriptApp.getProjectTriggers().length ? 'OK' : 'NOT YET'}  Timer: run "start"`);
+  Logger.log(say.join('\n')); return say;
+}
+function start() {
+  if (!prop_('FROM')) put_('FROM', today_()); // from this day on, the dashboard takes measured numbers from here
+  stop(); ScriptApp.newTrigger('pull').timeBased().everyMinutes(15).create(); ScriptApp.newTrigger('backup').timeBased().everyDays(1).atHour(4).create();
+  pull(); Logger.log('Started. Older days and workouts fill in during the next hours.');
+}
+function stop() { ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t)); }
+
+// ---------- Garmin ----------
+const prop_ = k => PropertiesService.getScriptProperties().getProperty(k), put_ = (k, v) => v == null ? PropertiesService.getScriptProperties().deleteProperty(k) : PropertiesService.getScriptProperties().setProperty(k, String(v));
+const zone_ = () => prop_('TZ') || 'Asia/Jerusalem', fmt_ = (d, f) => Utilities.formatDate(d, zone_(), f), today_ = () => fmt_(new Date(), 'yyyy-MM-dd');
+const shift_ = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+const num_ = v => typeof v === 'number' && isFinite(v) ? v : null, rd_ = (v, n = 0) => num_(v) == null ? null : Math.round(v * 10 ** n) / 10 ** n;
+// Garmin's times come as text without a zone. gmt_ reads one as the moment it was.
+const gmt_ = s => { const t = s ? Date.parse(String(s).replace(' ', 'T').replace(/\.\d+$/, '') + 'Z') : NaN; return isNaN(t) ? null : new Date(t); };
+
+// The key gives a pass for a day. The pass is kept for six hours, so Garmin is asked for a new one only now and then.
+function token_(fresh) {
+  const c = CacheService.getScriptCache(), have = fresh ? null : c.get('pass'); if (have) return have;
+  const r = UrlFetchApp.fetch(`${GARMIN}/personalapitoken-service/personal-api/personal-api-key/token`, { method: 'post', headers: { Accept: '*/*', Authorization: `ApiKey ${String(prop_('GARMIN_KEY') || '').trim()}` }, muteHttpExceptions: true }), code = r.getResponseCode(), t = r.getContentText().trim().replace(/^"|"$/g, '');
+  if (code === 401 || code === 404) throw new Error('Garmin does not accept the key. Make a new one and put it in GARMIN_KEY.');
+  slow_(r); if (code !== 200 || t.split('.').length !== 3) throw new Error(`Garmin did not give a pass (${code}).`);
+  c.put('pass', t, 21600); return t;
+}
+// Garmin asks to slow down: remember until when, and stay quiet.
+function slow_(r) { if (r.getResponseCode() !== 429) return; const h = r.getHeaders(), s = Number(h['Retry-After'] || h['retry-after']) || 900; put_('QUIET_UNTIL', Date.now() + s * 1000); throw new Error(`Garmin asks to wait ${Math.round(s / 60)} min.`); }
+// Several requests at once. An answer that is missing or empty is null, so one gap never stops the rest.
+function many_(paths, raw) {
+  const go = t => UrlFetchApp.fetchAll(paths.map(p => ({ url: GARMIN + p, headers: { Accept: raw ? '*/*' : 'application/json', Authorization: `Bearer ${t}` }, muteHttpExceptions: true })));
+  let L = go(token_()); if (L.some(r => r.getResponseCode() === 401)) L = go(token_(true));
+  return L.map(r => { slow_(r); if (r.getResponseCode() === 401) throw new Error('Garmin does not accept the pass.'); if (r.getResponseCode() !== 200) return null; if (raw) return r.getBlob(); const s = r.getContentText(); try { return s ? JSON.parse(s) : null; } catch (e) { return null; } });
+}
+const list_ = (from, n) => many_([`/activitylist-service/activities/search/activities?start=${from}&limit=${n}`])[0] || [];
+
+// One day: the night, the morning and the calories.
+function day_(d) {
+  const [u, s0, h] = many_([`/usersummary-service/usersummary/daily?calendarDate=${d}`, `/sleep-service/sleep/dailySleep?date=${d}`, `/hrv-service/hrv/${d}`]), s = s0 && (s0.dailySleepDTO || s0), v = h && h.hrvSummary, o = { date: d };
+  const set = (k, x) => { if (x != null && x !== '') o[k] = x; }, hhmm = ms => num_(ms) == null ? null : new Date(ms).toISOString().slice(11, 16);
+  if (s && num_(s.sleepTimeSeconds)) { set('sleep_hours', rd_(s.sleepTimeSeconds / 3600, 2)); set('sleep_score', num_(s.sleepScores && s.sleepScores.overall && s.sleepScores.overall.value)); set('bedtime', hhmm(s.sleepStartTimestampLocal)); set('wake_time', hhmm(s.sleepEndTimestampLocal)); }
+  if (v) { set('hrv_overnight_ms', num_(v.lastNightAvg)); set('hrv_7d_ms', num_(v.weeklyAvg)); if (v.status && v.status !== 'NONE') set('hrv_status', v.status.charAt(0) + v.status.slice(1).toLowerCase().replace(/_/g, ' ')); if (v.baseline) { set('hrv_base_low', num_(v.baseline.balancedLow)); set('hrv_base_high', num_(v.baseline.balancedUpper)); } }
+  if (u) {
+    set('rhr_bpm', num_(u.restingHeartRate)); set('body_battery_charged', num_(u.bodyBatteryChargedValue)); set('steps', num_(u.totalSteps));
+    set('kcal_total', rd_(u.totalKilocalories)); set('kcal_active', rd_(u.activeKilocalories)); set('kcal_bmr', rd_(u.bmrKilocalories));
+    const at = gmt_(u.lastSyncTimestampGMT); if (at) { o.sync = at.toISOString(); o.sync_local = fmt_(at, 'yyyy-MM-dd HH:mm'); o.closed = fmt_(at, 'yyyy-MM-dd') > d; } // closed: the watch synced after midnight, so the day's calories are final
+  }
+  return o;
+}
+
+// One workout: the summary from the list, and the laps from the file the watch recorded.
+function act_(a) {
+  const t = String(a.startTimeLocal || '').replace('T', ' '), o = { id: String(a.activityId), name: a.activityName || null, type: (a.activityType && a.activityType.typeKey) || null, date: t.slice(0, 10), start: t.slice(11, 16) };
+  const set = (k, x) => { if (x != null && x !== '') o[k] = x; }, sec = num_(a.duration);
+  set('sec', rd_(sec)); set('elapsed_sec', rd_(a.elapsedDuration)); set('km', a.distance ? rd_(a.distance / 1000, 2) : null); set('avg_hr', rd_(a.averageHR)); set('max_hr', rd_(a.maxHR)); set('calories', rd_(a.calories)); set('load', rd_(a.activityTrainingLoad)); set('avg_power', rd_(a.avgPower)); set('up_m', rd_(a.elevationGain));
+  const e = num_(a.elapsedDuration) || sec; if (e && o.start) { const m = Number(o.start.slice(0, 2)) * 60 + Number(o.start.slice(3)) + Math.round(e / 60); o.end = `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; }
+  try {
+    const zip = many_([`/download-service/files/activity/${o.id}`], true)[0], f = zip && Utilities.unzip(zip.setContentType('application/zip')).find(b => /\.fit$/i.test(b.getName()));
+    if (f) Object.assign(o, fitInfo_(fitRead_(Uint8Array.from(f.getBytes(), b => b & 255)), o.type)); else o.nofile = true;
+  } catch (err) { o.nofile = true; o.why = String(err.message).slice(0, 120); if (/wait|pass|key/.test(err.message)) throw err; }
+  return o;
+}
+
+// ---------- the watch's file (FIT) ----------
+// Reads only the messages that matter here: session, lap, swim length and the name of the planned workout.
+const FIT_BASE = { 0: ['getUint8', 1, 255], 1: ['getInt8', 1, 127], 2: ['getUint8', 1, 255], 3: ['getInt16', 2, 32767], 4: ['getUint16', 2, 65535], 5: ['getInt32', 4, 2147483647], 6: ['getUint32', 4, 4294967295], 8: ['getFloat32', 4, null], 9: ['getFloat64', 8, null], 10: ['getUint8', 1, 0], 11: ['getUint16', 2, 0], 12: ['getUint32', 4, 0], 13: ['getUint8', 1, 255] };
+function fitRead_(u) {
+  const dv = new DataView(u.buffer, u.byteOffset, u.byteLength), want = { 18: 'session', 19: 'lap', 26: 'workout', 101: 'length' }, out = { session: [], lap: [], workout: [], length: [] }; let p = 0;
+  while (p + 12 <= u.length) {
+    const head = u[p]; if ((head !== 12 && head !== 14) || String.fromCharCode(u[p + 8], u[p + 9], u[p + 10], u[p + 11]) !== '.FIT') { if (!p) throw new Error('not a FIT file'); break; }
+    const end = Math.min(u.length, p + head + dv.getUint32(p + 4, true)), defs = {}; p += head;
+    while (p < end) {
+      const h = u[p++], k = h & 128 ? (h >> 5) & 3 : h & 15;
+      if (!(h & 128) && h & 64) { // a definition: which fields the next messages of this kind hold
+        const le = u[p + 1] === 0, d = { num: dv.getUint16(p + 2, le), le, f: [], size: 0 }; let n = u[p + 4]; p += 5;
+        for (; n--; p += 3) { d.f.push([u[p], d.size, u[p + 1], u[p + 2]]); d.size += u[p + 1]; }
+        if (h & 32) for (let m = u[p++]; m--; p += 3) d.size += u[p + 1]; // fields of add-on sensors: only their length counts
+        defs[k] = d; continue;
+      }
+      const d = defs[k]; if (!d) throw new Error('the FIT file is damaged');
+      if (want[d.num]) {
+        const o = {};
+        for (const [no, at, size, type] of d.f) {
+          const q = p + at; if (type === 7) { let s = ''; for (let i = 0; i < size && u[q + i]; i++) s += String.fromCharCode(u[q + i]); if (s) o[no] = s; continue; }
+          const b = FIT_BASE[type & 31]; if (!b || size < b[1] || q + size > u.length) continue; const v = dv[b[0]](q, d.le); if (b[2] === null ? isFinite(v) : v !== b[2]) o[no] = v;
+        }
+        out[want[d.num]].push(o);
+      }
+      p += d.size;
+    }
+    p = end + 2;
+  }
+  return out;
+}
+const FIT_KIND = ['work', 'rest', 'warmup', 'cooldown', 'recovery', 'interval', 'other'];
+function fitInfo_(F, type) {
+  const run = /run/.test(type || ''), swim = /swim/.test(type || ''), S = F.session[0] || {}, o = {};
+  const clean = x => { for (const k of Object.keys(x)) if (x[k] == null) delete x[k]; return x; }, over = (v, n, r = 0) => num_(v) == null ? null : rd_(v / n, r), cad = (c, f) => num_(c) == null || !c ? null : Math.round((c + (num_(f) || 0) / 128) * (run ? 2 : 1));
+  const dyn = (x, a) => run ? { gct_ms: over(x[a[0]], 10), gct_balance_left_pct: over(x[a[1]], 100, 1), vertical_osc_cm: over(x[a[2]], 100, 1), vertical_ratio_pct: over(x[a[3]], 100, 1), stride_m: over(x[a[4]], 10000, 2) } : {}; // the strap's numbers, in the units of the Sheet
+  Object.assign(o, clean({ avg_cadence: cad(S[18], S[92]), max_cadence: swim ? null : cad(S[19], S[93]), np: num_(S[34]), max_power: num_(S[21]), pool_m: over(S[44], 100), total_strokes: swim ? num_(S[10]) : null, avg_strokes_per_length: swim ? over(S[79], 10, 1) : null, avg_swolf: swim ? num_(S[80]) : null, rpe: num_(S[193]) ? rd_(S[193] / 10) : null, feel: num_(S[192]), ...dyn(S, [91, 133, 89, 132, 134]) }));
+  const w = F.workout.map(x => x[8]).find(Boolean); if (w) o.workout = w;
+  o.laps = F.lap.map(l => {
+    const sec = over(l[8], 1000, 1), m = over(l[9], 100, 1), rest = swim && num_(l[32]) != null && !l[40];
+    return clean({ kind: rest ? 'rest' : FIT_KIND[l[23]] || null, wi: num_(l[71]), sec, m: swim ? rd_(m) : null, km: swim ? null : over(m, 1000, 2), avg_hr: num_(l[15]), max_hr: num_(l[16]), avg_power: num_(l[19]), np: num_(l[33]), max_power: num_(l[20]), cadence: rest ? null : cad(l[17], l[80]), strokes: swim && !rest ? num_(l[10]) : null, swolf: swim && !rest ? num_(l[73]) : null, calories: num_(l[11]), ...dyn(l, [79, 119, 77, 118, 120]) });
+  }).filter(l => l.sec > 0);
+  return o;
+}
+
+// ---------- the Sheet ----------
+const sheet_ = () => SpreadsheetApp.openById(String(prop_('SHEET_ID') || '').trim());
+function tab_(name) { const ss = sheet_(); let t = ss.getSheetByName(name); if (!t) { t = ss.insertSheet(name); t.appendRow(['id', 'start', 'what', 'json', 'read_at']); t.setFrozenRows(1); t.getRange('A:E').setNumberFormat('@'); } return t; }
+function rows_(name) { const t = tab_(name), n = t.getLastRow() - 1, V = n > 0 ? t.getRange(2, 1, n, 5).getValues() : []; return V.map((r, i) => { let o = null; try { o = JSON.parse(r[3]); } catch (e) {} return { row: i + 2, id: String(r[0]), at: String(r[4]), json: String(r[3]), o }; }); }
+function save_(name, R, id, start, what, o) { const json = JSON.stringify(o), old = R.find(r => r.id === id); if (old && old.json === json) return false; const line = [[id, start, what, json, new Date().toISOString()]], t = tab_(name); if (old) { t.getRange(old.row, 1, 1, 5).setValues(line); Object.assign(old, { json, o, at: line[0][4] }); } else { t.appendRow(line[0]); R.push({ row: t.getLastRow(), id, json, o, at: line[0][4] }); } return true; }
+
+// Every 15 minutes: today, yesterday until its calories are final, new workouts, and a few older ones until the last weeks are complete.
+function pull() {
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(1000)) return 'busy'; const began = Date.now(), t = today_(), log = [];
+  try {
+    if (Date.now() < Number(prop_('QUIET_UNTIL') || 0)) return 'quiet';
+    const days = rows_(DAY_TAB), have = d => { const r = days.find(x => x.id === d); return r && r.o; }, want = [t];
+    for (let i = 1; i <= 3; i++) { const d = shift_(t, -i), o = have(d); if (!o || !o.closed) want.push(d); }
+    for (let i = 4, n = 0; i <= BACK_DAYS && n < BACK_STEP; i++) { const d = shift_(t, -i); if (!have(d)) { want.push(d); n++; } }
+    for (const d of want) { const o = day_(d); if (Object.keys(o).length > 1 || d < t) save_(DAY_TAB, days, d, d, 'day', o); log.push(d); }
+    const acts = rows_(ACT_TAB), got = id => acts.find(x => x.id === String(id)), sign = a => [a.activityName, a.duration, a.distance, a.calories, a.averageHR, a.activityTrainingLoad].join('|');
+    let L = list_(0, RECENT); const off = Number(prop_('BACK_FROM') || RECENT), oldest = shift_(t, -BACK_DAYS);
+    if (off >= 0) { const M = list_(off, BACK_STEP); L = L.concat(M); put_('BACK_FROM', !M.length || String(M[M.length - 1].startTimeLocal).slice(0, 10) < oldest ? -1 : off + M.length); }
+    for (const a of L) {
+      if (String(a.startTimeLocal).slice(0, 10) < oldest || Date.now() - began > 240000) continue;
+      const r = got(a.activityId), s = sign(a), again = r && r.o && r.o.nofile && (r.o.tries || 1) < 4; if (r && r.o && r.o.sign === s && !again) continue;
+      const o = act_(a); o.sign = s; if (o.nofile) o.tries = ((r && r.o && r.o.tries) || 0) + 1; save_(ACT_TAB, acts, o.id, `${o.date} ${o.start}`, `${o.type} ${o.name || ''}`.trim(), o); log.push(`${o.date} ${o.name || o.type}`);
+    }
+    put_('BROKEN', JSON.stringify(broken_())); put_('LAST_OK', new Date().toISOString()); put_('LAST_ERROR', null); return log;
+  } catch (e) { put_('LAST_ERROR', `${new Date().toISOString()} ${e.message}`); return e.message; } finally { lock.releaseLock(); }
+}
+
+// ---------- what the dashboard asks for ----------
+// {action: 'feed', password, since}: the days and workouts that were read after "since", or all of them.
+function doPost(e) {
+  const out = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON), c = CacheService.getScriptCache(), bad = Number(c.get('wrong') || 0);
+  let q = {}; try { q = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'bad_request' }); }
+  if (bad >= 20) return out({ ok: false, error: 'try_later' }); // twenty wrong passwords in ten minutes: closed for a while
+  if (!prop_('PASSWORD') || q.password !== prop_('PASSWORD')) { c.put('wrong', String(bad + 1), 600); return out({ ok: false, error: 'unauthorized' }); }
+  if (q.action !== 'feed') return out({ ok: false, error: 'unknown_action' });
+  // Three minutes of overlap, so a row that is being written at this moment is not missed. Sending one twice does no harm.
+  const last = Date.parse(q.since || ''), since = isNaN(last) ? '' : new Date(last - 180000).toISOString(), pick = n => rows_(n).filter(r => r.o && r.at > since).map(r => { const o = { ...r.o }; delete o.sign; delete o.tries; delete o.why; return o; });
+  const err = prop_('LAST_ERROR'); return out({ ok: true, at: new Date().toISOString(), from: prop_('FROM'), last: prop_('LAST_OK'), ...(err ? { problem: err.slice(25) } : {}), days: pick(DAY_TAB), acts: pick(ACT_TAB), broken: JSON.parse(prop_('BROKEN') || '[]') });
+}
+const doGet = () => ContentService.createTextOutput('This address serves the training dashboard.');
+
+// Rows of the coach's tabs that can't be read any more, for example after a cut-off edit. The dashboard would silently miss them.
+function broken_() {
+  const out = [], ss = sheet_();
+  for (const n of ['sessions', 'daily']) { const t = ss.getSheetByName(n); if (!t || t.getLastRow() < 2) continue; const V = t.getDataRange().getValues(), j = V[0].findIndex(h => String(h).trim().toLowerCase() === 'json'); if (j < 0) continue; for (let i = 1; i < V.length; i++) { const s = String(V[i][j]).trim(); if (!s) { if (V[i].some(x => x !== '')) out.push({ tab: n, row: i + 1, why: 'empty' }); continue; } try { JSON.parse(s); } catch (e) { out.push({ tab: n, row: i + 1, why: 'not valid JSON' }); } } }
+  return out.slice(0, 20);
+}
+
+// ---------- the nightly copy ----------
+// Seven sets in a second file, one for each day of the week, so a bad edit can be undone for a whole week.
+function backup() {
+  const src = sheet_(); let id = prop_('BACKUP_ID'), dst; try { dst = id && SpreadsheetApp.openById(id); } catch (e) {} if (!dst) { dst = SpreadsheetApp.create('Training dashboard, nightly copies'); put_('BACKUP_ID', dst.getId()); }
+  const d = fmt_(new Date(), 'EEE');
+  for (const n of COACH_TABS) { const t = src.getSheetByName(n); if (!t) continue; const old = dst.getSheetByName(`${n} ${d}`), c = t.copyTo(dst); if (old) dst.deleteSheet(old); c.setName(`${n} ${d}`); }
+  put_('LAST_BACKUP', new Date().toISOString()); return dst.getUrl();
+}

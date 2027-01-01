@@ -79,6 +79,7 @@ const HEAT = {
 // ---------- state ----------
 let D = null, SRC = 'loading', NOTE = '', DB = null, META = null, SES = {}, DAY = {}, HIST = [], UPD = [];
 const API = window.IRONMAN_API || ''; // set in config.js on the standalone site; empty inside Claude
+let FEED = null; // Garmin's own numbers, when IRONMAN_FEED is set in config.js (see feed.js)
 let weekSel = null, planOpen = null, range = '12w';
 const ROs = [];
 
@@ -92,7 +93,10 @@ function norm() {
   D.daily = arr(D.daily).filter(x => x && pd(x.date)).sort((a, b) => a.date.localeCompare(b.date));
   D.weeks = arr(D.weeks).filter(w => w && isNum(w.week)).map(w => ({ ...w, target_hours: Coach.enduranceTarget(w) })).sort((a, b) => a.week - b.week);
   D.phases = arr(D.phases).filter(Boolean);
+  // Measured numbers from Garmin, then the coach's entries read and put right, then what nobody wrote is worked out.
+  if (FEED) Feed.merge(D, FEED, today());
   Coach.tidy(D);
+  Plan.fill(D, today());
 }
 function useSample(msg) { D = makeSample(); norm(); SRC = 'sample'; NOTE = msg; render(); }
 
@@ -2504,16 +2508,28 @@ document.addEventListener('click', async e => {
   }
   else if (t.id === 'cpy') {
     // Full export (all history), used to seed the Google Sheet. If the clipboard is blocked, show it to select by hand.
-    // The coach's own words go out, not what the app worked out on top of them.
-    const own = x => { const { flag_said, ...o } = x, n = o.nutrition; if ('flag_said' in x) o.readiness_flag = flag_said; if (n && (n.slips || 'bal_said' in n)) { const { slips, bal_said, ...m } = n; arr(slips).forEach(s => { m[s.k] = s.said; }); if (isNum(bal_said)) m.balance_kcal = bal_said; o.nutrition = m; } return o; };
-    const txt = JSON.stringify({ ...D, daily: D.daily.map(own) }), n = `${D.sessions.length} sessions, ${D.daily.length} days`;
+    // What the coach wrote goes out as it came, not what the app worked out on top of it.
+    const txt = (SRC === 'api' || SRC === 'cache') && localStorage.getItem(CK) || JSON.stringify(D), n = `${D.sessions.length} sessions, ${D.daily.length} days`;
     try { await navigator.clipboard.writeText(txt); $('#cpyMsg').textContent = `Copied: ${n}.`; }
     catch { $('#cpyMsg').innerHTML = `Copy was blocked here. Select all the text below and copy it (${esc(n)}):<textarea id="cpyTxt" readonly spellcheck="false" style="min-height:120px;margin-top:8px"></textarea>`; const a = $('#cpyTxt'); a.value = txt; a.focus(); a.select(); }
   }
 });
 
 // ---------- standalone site: data from the Google Sheet (Apps Script) behind a read password ----------
-const PWK = 'im_pw', CK = 'im_cache', CKT = 'im_cache_at';
+const PWK = 'im_pw', CK = 'im_cache', CKT = 'im_cache_at', FURL = window.IRONMAN_FEED || '', FK = 'im_feed';
+try { FEED = FURL && JSON.parse(localStorage.getItem(FK)) || null; } catch {}
+// Garmin's numbers come from their own address. The page never waits for them: they are laid over what is on screen when they arrive.
+async function feedLoad() {
+  const pw = localStorage.getItem(PWK); if (!FURL || !pw) return;
+  try {
+    const r = await fetch(FURL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'feed', password: pw, since: FEED?.at || '' }) }), j = await r.json();
+    if (!j.ok) return;
+    const sig = f => JSON.stringify([f?.days, f?.acts, f?.problem, f?.broken]), next = Feed.join(FEED, j), news = sig(next) !== sig(FEED);
+    FEED = next; try { localStorage.setItem(FK, JSON.stringify(FEED)); } catch {}
+    const raw = localStorage.getItem(CK); if (news && raw && (SRC === 'api' || SRC === 'cache')) { D = JSON.parse(raw); norm(); render(); }
+  } catch {}
+}
+const forget = () => { for (const k of [PWK, CK, CKT, FK]) localStorage.removeItem(k); FEED = null; };
 let lastLoad = 0, loading = false, inflight = null;
 const sinceTxt = t => { const s = Math.round((Date.now() - t) / 1000); return s < 45 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); };
 // Refresh button on the Today screen: pulls the latest from the Sheet and says when it last did.
@@ -2563,7 +2579,7 @@ async function apiLoad1(quiet) {
     const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'read', password: pw }), signal: ac?.signal });
     const j = await r.json();
     if (!j.ok) {
-      if (j.error === 'unauthorized') { localStorage.removeItem(PWK); localStorage.removeItem(CK); return showLogin('Wrong password.'); }
+      if (j.error === 'unauthorized') { forget(); return showLogin('Wrong password.'); }
       throw new Error((j.details && j.details[0]) || j.error);
     }
     lastLoad = Date.now(); UPD = j.updates || [];
@@ -2573,6 +2589,7 @@ async function apiLoad1(quiet) {
     try { localStorage.setItem(CK, raw); localStorage.setItem(CKT, new Date().toISOString()); } catch {}
     loading = false;
     if (!same || !quiet || inflight?.loud) render();
+    feedLoad();
   } catch (e) {
     loading = false;
     const c = localStorage.getItem(CK);
@@ -2586,7 +2603,7 @@ if (API) {
     const b = e.target.closest('button'); if (!b) return;
     if (b.id === 'reload') apiLoad();
     else if (b.id === 'todayRefresh') todayRefresh();
-    else if (b.id === 'logout') { localStorage.removeItem(PWK); localStorage.removeItem(CK); localStorage.removeItem(CKT); D = null; showLogin(); }
+    else if (b.id === 'logout') { forget(); D = null; showLogin(); }
   });
   // Pull down from the top of any screen to refresh (not while a detail sheet is open).
   const PULL = 60; let py = null, pd0 = 0, busy = false;

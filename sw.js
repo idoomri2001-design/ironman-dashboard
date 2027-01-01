@@ -3,7 +3,7 @@
 // bump.sh stamps V. One version = one cache, filled in one go, so the saved page and its scripts always belong together.
 const V = '202701010914';
 const CACHE = 'im-' + V, WAIT = 2500; // ms to wait for the network before showing the saved page
-const FILES = [`config.js?v=${V}`, `sample.js?v=${V}`, `coach.js?v=${V}`, `reads.js?v=${V}`, `app.js?v=${V}`, 'manifest.webmanifest', 'icons/icon-32.png?v=3', 'icons/icon-180.png?v=3', 'icons/icon-512.png?v=3'];
+const FILES = [`config.js?v=${V}`, `sample.js?v=${V}`, `coach.js?v=${V}`, `plan.js?v=${V}`, `feed.js?v=${V}`, `reads.js?v=${V}`, `app.js?v=${V}`, 'manifest.webmanifest', 'icons/icon-32.png?v=3', 'icons/icon-180.png?v=3', 'icons/icon-512.png?v=3'];
 
 // After a stuck deploy a server can answer "200 OK" with an empty file. That is a white screen, so it counts as no answer.
 const full = async x => x.ok && (await x.clone().blob()).size ? x : null;
