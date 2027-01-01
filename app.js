@@ -2113,7 +2113,7 @@ function basisRows(T) {
   const K = T?.kcal_in, src = String(T?.kcal_basis || '').replace(/\([^)]*\)/g, '').replace(/^.*?=\s*(?=\d[\d,]*\s*resting)/i, '').split(/;|\.\s|\.$/)[0], num = v => +v.replace(/,/g, '');
   const R = src.split(/\s\+\s/).map(p => p.split(/,(?!\d)/)[0].trim()).filter(Boolean).map(p => {
     const a = /^(\d[\d,]*)\s+(?!(?:min|m|km)\b)([a-z].*)$/i.exec(p), b = /^(.*?[a-z].*?)(?:\s*x\s*[\d.]+)?\s*[=~]?\s*(\d[\d,]*)$/i.exec(p), l = (a ? a[2] : b ? b[1] : p).trim(), v = a ? num(a[1]) : b ? num(b[2]) : null;
-    return /^rest/i.test(l) ? { k: 'rest', l: 'Resting', v } : /^(base|moving)/i.test(l) ? { k: 'base', l: 'Moving around', v } : { k: 'train', l: cap1(l), v };
+    return /^rest/i.test(l) ? { k: 'rest', l: 'Resting', v } : /^(base|moving)/i.test(l) ? { k: 'base', l: /30-day/.test(T.kcal_basis) ? 'Moving around, 30-day average' : 'Moving around', v } : { k: 'train', l: cap1(l), v };
   });
   if (!isNum(K) || R.length < 2 || R[0].k !== 'rest') return null;
   const no = R.filter(r => r.v == null), sum = R.reduce((t, r) => t + (r.v || 0), 0);
@@ -2785,7 +2785,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701011719';
+const APP_V = '202701011741';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

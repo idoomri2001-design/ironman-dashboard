@@ -383,20 +383,29 @@ const Plan = (() => {
   }
 
   // ---------- food target ----------
-  // What a day will burn: resting, a base for moving around, and each session at what the same kind of session really cost you lately.
-  const FOOD = { near: 150 }; // a target of the coach within this many kcal of ours stays as it is
+  // What a day will burn: resting, everyday movement, and each session at what the same kind of session really cost you lately.
   const KCAL = { rest: 2000, base: 230, run: 12.5, bike: 8.3, swim: 6.5, rings: 7, hike: 4.3, climb: 4, mobility: 1.5 }; // used until your own days and sessions say better
   const bmrOf = n => n.kcal_bmr ?? n.resting_kcal, restOf = (D, date) => Math.max(0, ...arr(D.daily).filter(x => x.date < date && x.nutrition).map(x => bmrOf(x.nutrition)).filter(v => v > 1200 && v < 3200).slice(-21)) || KCAL.rest; // the last three weeks that have it, however long ago
   function burnRate(D, s) {
     const g = x => x.sport === 'run' || x.sport === 'bike' ? (['quality', 'test'].includes(kindOf(x)) ? 'hard' : 'easy') : x.sport, L = arr(D.sessions).filter(o => o !== s && o.sport === s.sport && isDone(o) && o.date < s.date && o.date >= shift(s.date, -60) && g(o) === g(s) && isNum(o.actual.calories) && sesMin(o) >= 10).slice(-6);
     const rm = restOf(D, s.date) / 1440; return L.length >= 3 ? median(L.map(o => Math.max(0, o.actual.calories / sesMin(o) - rm))) : KCAL[s.sport] ?? 5;
   }
+  // What a session added to its day, without the resting calories of those minutes.
+  const netOf = (s, rest) => Math.max(0, s.actual.calories - sesMin(s) * rest / 1440);
+  // Everyday movement: what you burned beyond rest and training, as the average of the last 30 days. A day with a session whose calories are missing tells nothing.
+  function moveOf(D, date, rest) {
+    const L = arr(D.daily).filter(x => x.date < date && x.date >= shift(date, -30) && isNum(x.nutrition?.kcal_out)).map(x => {
+      const S = arr(D.sessions).filter(s => s.date === x.date && isDone(s)); if (S.some(s => !isNum(s.actual?.calories) || !isNum(sesMin(s)))) return null;
+      const own = bmrOf(x.nutrition), r = own > 1200 && own < 3200 ? own : rest; return x.nutrition.kcal_out - r - sum(S.map(s => netOf(s, r)));
+    }).filter(isNum);
+    return L.length >= 7 ? Math.max(0, Math.round(avg(L))) : null;
+  }
   function foodTarget(D, date) {
-    const rest = restOf(D, date), T = arr(D.daily).filter(x => x.date < date && isNum(x.nutrition?.targets?.protein_g)).reduce((a, x) => !a || x.date > a.date ? x : a, null)?.nutrition.targets; // what the coach last asked for holds
+    const rest = restOf(D, date), own = moveOf(D, date, rest), move = own ?? KCAL.base, T = arr(D.daily).filter(x => x.date < date && isNum(x.nutrition?.targets?.protein_g)).reduce((a, x) => !a || x.date > a.date ? x : a, null)?.nutrition.targets; // what the coach last asked for holds
     const P = T?.protein_g ?? 150, F = isNum(T?.fat_g) ? T.fat_g : 80, parts = [];
-    for (const s of arr(D.sessions).filter(x => x.date === date && x.status !== 'skipped')) { const m = isDone(s) ? sesMin(s) : s.planned_min; if (!isNum(m)) continue; parts.push({ s, kcal: Math.round(isDone(s) && isNum(s.actual.calories) ? Math.max(0, s.actual.calories - m * rest / 1440) : m * burnRate(D, s)) }); }
-    const kcal = Math.round(rest + KCAL.base + sum(parts.map(x => x.kcal)));
-    return { kcal_in: kcal, kcal_out_expected: kcal, protein_g: P, fat_g: F, carbs_g: Math.max(0, Math.round((kcal - P * 4 - F * 9) / 4)), balance_kcal: 0, kcal_basis: [`${Math.round(rest)} resting`, `${KCAL.base} moving around`, ...parts.map(x => `${(x.s.title || x.s.sport)} ${x.kcal}`)].join(' + '), by: 'site' };
+    for (const s of arr(D.sessions).filter(x => x.date === date && x.status !== 'skipped')) { const m = isDone(s) ? sesMin(s) : s.planned_min; if (!isNum(m)) continue; parts.push({ s, kcal: Math.round(isDone(s) && isNum(s.actual.calories) ? netOf(s, rest) : m * burnRate(D, s)) }); }
+    const kcal = Math.round(rest + move + sum(parts.map(x => x.kcal)));
+    return { kcal_in: kcal, kcal_out_expected: kcal, protein_g: P, fat_g: F, carbs_g: Math.max(0, Math.round((kcal - P * 4 - F * 9) / 4)), balance_kcal: 0, kcal_basis: [`${Math.round(rest)} resting`, `${move} moving around${own == null ? '' : ' (30-day average)'}`, ...parts.map(x => `${(x.s.title || x.s.sport)} ${x.kcal}`)].join(' + '), by: 'site' };
   }
 
   // The morning as one number from 0 to 100, next to the colour the rules give: 100 minus what each measure takes off.
@@ -423,10 +432,9 @@ const Plan = (() => {
     for (let d = from < t ? from : t; d <= to; d = shift(d, 1)) {
       // A day that is over keeps the coach's target. Without one it gets what its sessions called for.
       if (d < t) { const n = obj(by[d]?.nutrition), T = obj(n?.targets); if (n && !(T && (isNum(T.kcal_in) || isNum(T.protein_g)) && T.by !== 'site')) by[d].nutrition = { ...n, targets: foodTarget(D, d) }; continue; }
-      const x = by[d], T = obj(x?.nutrition?.targets), own = T && isNum(T.kcal_in) && T.by !== 'site', tg = foodTarget(D, d), near = own && Math.abs(T.kcal_in - tg.kcal_in) <= FOOD.near, P = T?.protein_g, F = T?.fat_g;
+      const x = by[d], T = obj(x?.nutrition?.targets), own = T && isNum(T.kcal_in) && T.by !== 'site', tg = foodTarget(D, d), P = T?.protein_g, F = T?.fat_g;
       if (!x && !arr(D.sessions).some(s => s.date === d && s.status !== 'skipped') && d > t) continue;
-      if (near && isNum(P) && isNum(F) && isNum(T.carbs_g) && Math.abs(P * 4 + F * 9 + T.carbs_g * 4 - T.kcal_in) <= T.kcal_in * .05) continue; // the coach's own target, close to ours and it adds up
-      const kcal = near ? T.kcal_in : tg.kcal_in, p = P ?? tg.protein_g, f = F ?? tg.fat_g, out = { ...(T || {}), ...tg, kcal_in: kcal, kcal_out_expected: kcal, protein_g: p, fat_g: f, carbs_g: Math.max(0, Math.round((kcal - p * 4 - f * 9) / 4)), ...(own ? { was: T.was ?? T.kcal_in, ...(near ? { kcal_basis: T.kcal_basis } : {}) } : {}) };
+      const kcal = tg.kcal_in, p = P ?? tg.protein_g, f = F ?? tg.fat_g, out = { ...(T || {}), ...tg, kcal_in: kcal, kcal_out_expected: kcal, protein_g: p, fat_g: f, carbs_g: Math.max(0, Math.round((kcal - p * 4 - f * 9) / 4)), ...(own ? { was: T.was ?? T.kcal_in } : {}) };
       if (x) x.nutrition = { ...(obj(x.nutrition) || {}), targets: out }; else { const y = { date: d, nutrition: { targets: out } }; D.daily.push(y); by[d] = y; }
     }
     D.daily.sort((a, b) => String(a.date).localeCompare(String(b.date)));
