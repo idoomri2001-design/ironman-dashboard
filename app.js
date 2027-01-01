@@ -2156,6 +2156,8 @@ const MIC = [
   ['fiber_g', 'Fiber', 'g', 30, 'Vegetables, legumes, whole grains, fruit'],
   ['sodium_mg', 'Sodium', 'mg', 2300, 'Salt lost in sweat: more on long or hot sessions', 'info'],
 ];
+// The coach's goals for them hold until new ones are written.
+const micGoals = date => { const L = nutDays().filter(x => x.nutrition.micro_targets && typeof x.nutrition.micro_targets === 'object'), on = L.filter(x => x.date <= date); return (on.length ? on[on.length - 1] : L[0])?.nutrition.micro_targets || {}; };
 // One meal, food by food: meals[].foods = [{ food, amount, kcal, protein_g, carbs_g, fat_g, + any key of MIC }], estimated by the coach.
 const mealsOf = x => arr(x?.nutrition?.meals).filter(m => m && typeof m === 'object');
 const foodsOf = m => arr(m?.foods).filter(f => f && typeof f === 'object' && (f.food || f.name));
@@ -2174,7 +2176,7 @@ function ddMeal(a) {
   if (!m) return '<div class="empty">This meal is no longer in the data.</div>';
   const F = foodsOf(m), sum = k => F.length && F.every(f => isNum(f[k])) ? F.reduce((s, f) => s + f[k], 0) : null, tot = k => isNum(m[k]) ? m[k] : sum(k), X = mealTxt(m);
   const T = nutTargets(x), K = tot('kcal'), sK = sum('kcal'), num = v => v >= 10 ? Math.round(v).toLocaleString('en-US') : String(Math.round(v * 10) / 10);
-  const mic = f => MIC.map(([k, l, u, def]) => { const t = isNum(n.micro_targets?.[k]) ? n.micro_targets[k] : def; return isNum(f[k]) && f[k] > 0 ? { k, l, u, v: f[k], p: f[k] / t * 100 } : null; }).filter(Boolean).sort((p, q) => q.p - p.p);
+  const G = micGoals(date), mic = f => MIC.map(([k, l, u, def]) => { const t = isNum(G[k]) ? G[k] : def; return isNum(f[k]) && f[k] > 0 ? { k, l, u, v: f[k], p: f[k] / t * 100 } : null; }).filter(Boolean).sort((p, q) => q.p - p.p);
   // A food opens to its vitamins and minerals. The row itself has what counts: calories and the three macros.
   const food = f => { const M = mic(f), mac = MAC.filter(([k]) => isNum(f[k])).map(([k, l]) => `${l.toLowerCase()} ${num(f[k])} g`).join(' · '), line = `<div><b>${esc(f.food || f.name)}</b><small>${esc([f.amount, mac].filter(Boolean).join(' · '))}</small></div><em>${isNum(f.kcal) ? `${kc(f.kcal)}<small>kcal</small>` : '—'}</em>`;
     return M.length ? `<details class="fdd"><summary>${line}</summary><p>${M.map(r => `${esc(r.l)} ${num(r.v)} ${esc(r.u)} (${Math.round(r.p)}%)`).join(', ')}</p></details>` : `<div class="fdd"><div class="fds0">${line}</div></div>`; };
@@ -2191,7 +2193,7 @@ const micCol = p => !isNum(p) ? 'var(--fill)' : p < 50 ? 'var(--red)' : p < 80 ?
 function microWeek(ds, endDate) {
   const days = []; for (let k = 6; k >= 0; k--) { const d = ymd(addD(pd(endDate), -k)); days.push([d, ds.find(x => x.date === d)?.nutrition || null]); }
   const has = n => MIC.some(([k]) => isNum(n?.micros?.[k])), logged = days.filter(([, n]) => has(n)); if (!logged.length) return '';
-  const tg = Object.assign({}, ...days.map(([, n]) => n?.micro_targets || {}));
+  const tg = micGoals(endDate);
   // A day that is still going would pull the average down, so it joins only when it is over.
   const full = logged.filter(([d]) => d < today()), base = full.length ? full : logged;
   const rows = MIC.map(([k, l, u, def, food, kind]) => {

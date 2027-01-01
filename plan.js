@@ -386,7 +386,7 @@ const Plan = (() => {
   // What a day will burn: resting, a base for moving around, and each session at what the same kind of session really cost you lately.
   const FOOD = { near: 150 }; // a target of the coach within this many kcal of ours stays as it is
   const KCAL = { rest: 2000, base: 230, run: 12.5, bike: 8.3, swim: 6.5, rings: 7, hike: 4.3, climb: 4, mobility: 1.5 }; // used until your own days and sessions say better
-  const bmrOf = n => n.kcal_bmr ?? n.resting_kcal, restOf = (D, date) => Math.max(0, ...arr(D.daily).filter(x => x.date < date && x.date >= shift(date, -21) && x.nutrition).map(x => bmrOf(x.nutrition)).filter(v => v > 1200 && v < 3200)) || KCAL.rest;
+  const bmrOf = n => n.kcal_bmr ?? n.resting_kcal, restOf = (D, date) => Math.max(0, ...arr(D.daily).filter(x => x.date < date && x.nutrition).map(x => bmrOf(x.nutrition)).filter(v => v > 1200 && v < 3200).slice(-21)) || KCAL.rest; // the last three weeks that have it, however long ago
   function burnRate(D, s) {
     const g = x => x.sport === 'run' || x.sport === 'bike' ? (['quality', 'test'].includes(kindOf(x)) ? 'hard' : 'easy') : x.sport, L = arr(D.sessions).filter(o => o !== s && o.sport === s.sport && isDone(o) && o.date < s.date && o.date >= shift(s.date, -60) && g(o) === g(s) && isNum(o.actual.calories) && sesMin(o) >= 10).slice(-6);
     const rm = restOf(D, s.date) / 1440; return L.length >= 3 ? median(L.map(o => Math.max(0, o.actual.calories / sesMin(o) - rm))) : KCAL[s.sport] ?? 5;
