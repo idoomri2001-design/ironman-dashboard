@@ -104,8 +104,16 @@ function norm() {
 // Work it all out again from what the coach wrote, after something on this phone changed.
 function again() {
   const raw = SRC === 'api' || SRC === 'cache' ? saved() : null;
-  if (raw) { D = raw; norm(); } else if (SRC === 'db') assemble(); else if (SRC === 'sample') { D = makeSample(); norm(); }
+  if (raw) { D = raw; norm(); } else if (SRC === 'db') assemble(); else if (SRC === 'sample') { D = makeSample(); norm(); } else if (D) norm();
 }
+// The app often stays open for hours, or overnight. It starts the new day by itself, and draws again what goes by the clock (tonight, what is left to eat, what the coach
+// still owes), also with no connection and when the coach has written nothing. Not while a sheet is open or something is being typed.
+let drawn = 0;
+function wake() {
+  if (document.hidden || !D) return;
+  if (normed !== today()) { again(); render(); } else if (Date.now() - drawn > 6e5 && !DDS.length && !document.activeElement?.matches?.('input, textarea, select')) render();
+}
+document.addEventListener('visibilitychange', wake); setInterval(wake, 30000);
 function useSample(msg) { D = makeSample(); norm(); SRC = 'sample'; NOTE = msg; render(); }
 
 // ---------- derived ----------
@@ -134,7 +142,7 @@ function header() {
   $('#tWeek').dataset.dd = 'wk:' + n;
   $('#tWeek').textContent = `Week ${n}${D.weeks.length ? ' of ' + D.weeks.length : ''}${ph ? ' · ' + ph.name : ''}${rec ? ' · Recovery' : ''}`;
   const tgt = D.plan?.race?.date ? pd(D.plan.race.date) : null;
-  const days = tgt ? Math.ceil((tgt - pd(today())) / 864e5) : null;
+  const days = tgt ? Math.round((tgt - pd(today())) / 864e5) : null;
   $('#tCd').textContent = days != null && days >= 0 ? `${days} days to ${D.plan.race.name || 'race'}` : '';
 }
 
@@ -2001,7 +2009,7 @@ function ddTest(type) {
 
 function ddRace() {
   const r = D.plan?.race, t = today(), st0 = D.plan?.start_date, end = D.plan?.horizon_end;
-  const days = r?.date ? Math.ceil((pd(r.date) - pd(t)) / 864e5) : null;
+  const days = r?.date ? Math.round((pd(r.date) - pd(t)) / 864e5) : null;
   const el = st0 && end ? Math.max(0, Math.min(100, Math.round((pd(t) - pd(st0)) / (pd(end) - pd(st0)) * 100))) : null;
   const tgt = D.weeks.reduce((a, w) => a + (isNum(w.target_hours) ? w.target_hours : 0), 0) * 60;
   const past = D.weeks.filter(w => w.start <= t), done = past.reduce((a, w) => a + wkMin(w), 0), tgtP = past.reduce((a, w) => a + (isNum(w.target_hours) ? w.target_hours : 0), 0) * 60;
@@ -2512,7 +2520,7 @@ function focusKey() {
 }
 const WIDE = ['today', 'week', 'trends', 'history'], UNDER = { tests: 'plan', rules: 'plan', log: 'plan', history: 'trends', reads: 'today' }; // two columns on a wide screen; which tab a sub-page belongs to
 function render() {
-  if (!D) return;
+  if (!D) return; drawn = Date.now();
   document.body.classList.remove('login');
   ROs.forEach(r => r.disconnect()); ROs.length = 0; charts.length = 0;
   header();
