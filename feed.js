@@ -103,6 +103,15 @@ const Feed = (() => {
     const by = (A, B, k) => [...new Map([...arr(A), ...arr(B)].map(x => [String(x[k]), x])).values()].sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-400);
     return { from: j.from || old?.from || null, at: j.at, last: j.last, problem: j.problem || null, broken: arr(j.broken), days: by(old?.days, j.days, 'date'), acts: by(old?.acts, j.acts, 'id') };
   }
-  return { merge, again, join, pair, lapsOf, sportOf };
+  // All the steps between the coach's rows and a screen, in one place: for the app, the widget and the tests. D changes in place, and doing it twice is the same as once.
+  // o: feed (Garmin's numbers) and off (days you can't train). Gives back the last day the coach wrote anything about.
+  function read(D, t, o = {}) {
+    Coach.clean(D); Coach.tidy(D);
+    const heard = [String(D.updated || '').slice(0, 10), ...D.daily.filter(x => Coach.hasMorning(x) || isNum(x.nutrition?.kcal_in)).map(x => x.date), ...D.sessions.filter(s => s.status !== 'planned').map(s => s.date)].filter(d => d && d <= t).sort().pop() || null;
+    if (o.feed) { Plan.steps(D, t); merge(D, o.feed, t); Coach.tidy(D); } // a short row gets its steps before the watch's laps are tied to them
+    Plan.fill(D, t, { off: o.off, tie: o.feed && (s => Coach.tidySession(again(s, o.feed))) });
+    return heard;
+  }
+  return { read, merge, again, join, pair, lapsOf, sportOf };
 })();
 if (typeof module !== 'undefined') module.exports = Feed;

@@ -16,10 +16,10 @@ Sheet -> Apps Script -> Coach.guard   what an edit wiped comes back from the cop
                      -> Coach.tidy    numbers under other names or as text, food totals, the morning colour
 Garmin script ------> Feed.merge      measured numbers over copied ones, laps tied to the steps of the plan
                      -> Plan.fill     what nobody wrote: steps, zones, a whole week, scores, food targets
-                     -> screens (app.js)
+                     -> screens (app.js), widget (widget/widget.js)
 ```
 
-This runs in `norm()` in `app.js`, on every load. Each step works on what it gets, can run twice, and never throws on a broken row.
+`Feed.read` runs these steps in this order, on every load, for the app, the widget and the tests. Each step works on what it gets, can run twice, and never throws on a broken row.
 
 ## Files
 
@@ -35,6 +35,7 @@ This runs in `norm()` in `app.js`, on every load. Each step works on what it get
 | `config.js` | Addresses of the two scripts and the place for the weather |
 | `sw.js` | Offline copy of the app itself |
 | `server/garmin-feed.gs` | The Garmin script. Its setup is described at the top of the file |
+| `widget/` | The iPhone widget. `phone.js` is pasted once into the Scriptable app and brings `widget.js` and the files above from the site, so the widget follows every release |
 | `thoughts/` | Another small site. Not part of the dashboard |
 
 ## The plan
@@ -54,6 +55,7 @@ This runs in `norm()` in `app.js`, on every load. Each step works on what it get
 
 ```
 node test/engine.js                              rules, drafts, repairs, Garmin. No browser
+node test/widget.js                              the widget in a pretend Scriptable. No browser
 NODE_PATH=$(npm root -g) node test/site.js       every screen and sheet at three widths. Needs Playwright
 ./bump.sh                                        a new version stamp, once before each release
 ```

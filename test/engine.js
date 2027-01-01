@@ -8,8 +8,7 @@ const { Coach: C, Plan: P, Feed: F } = ctx, { shift, isExtra } = C, plain = x =>
 let good = 0, bad = 0; const t = (what, f) => { try { f(); good++; } catch (e) { bad++; console.log(`FAIL ${what}\n     ${String(e.stack).split('\n').slice(0, 6).join('\n     ')}`); } };
 
 const raw = (day = DAY) => plain(ctx.window.makeSample(day)), sunday = day => shift(day, -C.pd(day).getDay()), SUN = sunday(DAY), D7 = [0, 1, 2, 3, 4, 5, 6].map(i => shift(SUN, i));
-// The same steps as norm() in app.js.
-const load = (D, day = DAY, o = {}) => { C.clean(D); C.tidy(D); if (o.feed) { P.steps(D, day); F.merge(D, o.feed, day); C.tidy(D); } return P.fill(D, day, { off: o.off, tie: o.feed && (s => C.tidySession(F.again(s, o.feed))) }); };
+const load = (D, day = DAY, o = {}) => { F.read(D, day, o); return D; };
 const from = (D, d) => { D.sessions = D.sessions.filter(s => s.date < d); return D; }, draftLine = D => D.sessions.filter(s => s.draft && s.date <= D7[6]).map(s => `${s.date} ${s.start} ${s.type} ${s.planned_min}`).join('\n');
 const texts = L => L.map(x => x.text), find = (D, d, sp) => D.sessions.find(s => s.date === d && s.sport === sp);
 

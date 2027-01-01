@@ -93,13 +93,8 @@ function assemble() {
 // What every other part of the app relies on: clean rows, the coach's entries read and put right, Garmin's own numbers over them, then what nobody wrote is worked out.
 let normed = ''; // the day it was last done
 function norm() {
-  const t = normed = today(); metaLen = JSON.stringify({ ...D, sessions: 0, daily: 0 }).length;
-  Coach.clean(D); Coach.tidy(D);
-  // The last day the coach wrote anything about, before Garmin's own numbers come in.
-  heard = [String(D.updated || '').slice(0, 10), ...D.daily.filter(x => Coach.hasMorning(x) || isNum(x.nutrition?.kcal_in)).map(x => x.date), ...D.sessions.filter(s => s.status !== 'planned').map(s => s.date)].filter(d => d && d <= t).sort().pop() || null;
-  // A short row gets its steps before the watch's laps are tied to them.
-  if (FEED) { Plan.steps(D, t); Feed.merge(D, FEED, t); Coach.tidy(D); }
-  Plan.fill(D, t, { off: offMarks(), tie: FEED && (s => Coach.tidySession(Feed.again(s, FEED))) });
+  normed = today(); metaLen = JSON.stringify({ ...D, sessions: 0, daily: 0 }).length;
+  heard = Feed.read(D, normed, { feed: FEED, off: offMarks() });
 }
 // Work it all out again from what the coach wrote, after something on this phone changed.
 function again() {
