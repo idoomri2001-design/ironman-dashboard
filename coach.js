@@ -27,8 +27,9 @@ const Coach = (() => {
   const EXTRA = ['hike', 'climb', 'mobility'];
   const isExtra = s => EXTRA.includes(s.sport);
   // The names the coach or Garmin may use for the same sport.
-  const SPORT_AS = { strength: 'rings', hiking: 'hike', trek: 'hike', trekking: 'hike', climbing: 'climb', rock_climbing: 'climb', indoor_climbing: 'climb', bouldering: 'climb' };
-  const sportOf = sp => { const k = typeof sp === 'string' ? sp.trim().toLowerCase().replace(/[\s-]+/g, '_') : ''; return Object.hasOwn(SPORT_AS, k) ? SPORT_AS[k] : EXTRA.includes(k) ? k : sp; };
+  const SPORT_AS = { strength: 'rings', strength_training: 'rings', gym: 'rings', weights: 'rings', hiking: 'hike', trek: 'hike', trekking: 'hike', climbing: 'climb', rock_climbing: 'climb', indoor_climbing: 'climb', bouldering: 'climb', yoga: 'mobility', stretching: 'mobility',
+    running: 'run', trail_running: 'run', treadmill_running: 'run', treadmill: 'run', cycling: 'bike', ride: 'bike', biking: 'bike', indoor_cycling: 'bike', swimming: 'swim', pool_swim: 'swim', lap_swimming: 'swim', open_water_swimming: 'swim', open_water: 'swim' };
+  const sportOf = sp => { const k = typeof sp === 'string' ? sp.trim().toLowerCase().replace(/[\s-]+/g, '_') : ''; return Object.hasOwn(SPORT_AS, k) ? SPORT_AS[k] : ['swim', 'bike', 'run', 'rings', ...EXTRA].includes(k) ? k : sp; };
   const isQ = s => !isExtra(s) && (s.quality === true || (s.quality !== false && QUAL.test(`${s.title || ''}`)));
   const isTest = s => !isExtra(s) && /\btest\b/i.test(s.title || '');
   const isLong = s => (s.sport === 'run' || s.sport === 'bike') && /\blong\b/i.test(s.title || '');
@@ -322,6 +323,56 @@ const Coach = (() => {
     if (!l || ![l.km, l.sec, l.cadence, l.stride_m].every(isNum) || l.km < .2 || !(l.sec > 0) || !(l.cadence > 0) || !(l.stride_m > 0)) return l;
     if (Math.abs(l.km * 60000 / l.sec / l.cadence / l.stride_m - 1) <= .08) return l;
     const r = { ...l }; for (const k of DYN) r[k] = null; return r;
+  }
+  // ---------- the rows themselves ----------
+  // "2027-1-2", "2.1.2027" (day first) or the day number a spreadsheet makes of a date. null: no day can be read from it.
+  function dateOf(v) {
+    if (isNum(v) && v > 40000 && v < 70000) return shift('1899-12-30', Math.floor(v));
+    const s = String(v ?? '').trim(), a = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/.exec(s), b = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?!\d)/.exec(s), [y, m, d] = a ? [+a[1], +a[2], +a[3]] : b ? [+b[3], +b[2], +b[1]] : [0];
+    if (!y || m < 1 || m > 12 || d < 1 || d > new Date(y, m, 0).getDate()) return null;
+    return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+  const clockOf = v => { const m = /^(\d{1,2})[:.](\d{2})(?::\d{2})?$/.exec(typeof v === 'string' ? v.trim() : ''); return m && +m[1] < 24 && +m[2] < 60 ? `${m[1].padStart(2, '0')}:${m[2]}` : v; };
+  const STATE_AS = { completed: 'done', complete: 'done', finished: 'done', canceled: 'skipped', cancelled: 'skipped', missed: 'skipped', scheduled: 'planned', upcoming: 'planned', rescheduled: 'moved' };
+  const stateOf = s => { const k = String(s.status ?? '').trim().toLowerCase(); return ['planned', 'done', 'skipped', 'moved'].includes(k) ? k : STATE_AS[k] || (isNum(+s.actual?.min) && +s.actual.min > 0 ? 'done' : 'planned'); };
+  const flagOf = v => { const s = String(v ?? '').toLowerCase(); return ['green', 'yellow', 'red'].find(f => new RegExp(`\\b${f}\\b`).test(s)) ?? (v || null); };
+  const plain = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+  // One over the other, field by field. What the upper one leaves empty stays.
+  const lay = (a, b) => { if (!plain(a) || !plain(b)) return b == null ? a : b; const r = { ...a }; for (const k of Object.keys(b)) r[k] = k in a ? lay(a[k], b[k]) : b[k]; return r; };
+  // The first pass over what came from the Sheet: days, hours, sports and states as they were meant, and two rows for one thing joined (the later one wins).
+  // A row without a day cannot be shown anywhere, so it is named in D.lost: otherwise nobody would know that it is missing.
+  function clean(D) {
+    const lost = [], joined = [], join = (L, key, say) => { const at = new Map(), out = []; for (const x of L) { const k = key(x), i = at.get(k); if (i == null) { at.set(k, out.length); out.push(x); } else { out[i] = lay(out[i], x); joined.push({ d: x.date, text: say(x) }); } } return out; };
+    const rows = (k, f) => arr(D[k]).flatMap(x => { if (x == null) return []; const d = plain(x) ? dateOf(x.date) : null; if (!d) { lost.push(`A row of ${k} has no valid date (${plain(x) ? [x.date ?? 'empty', x.title].filter(Boolean).join(', ') : 'not an object'}). The app does not see it`); return []; } return [f({ ...x, date: d })]; });
+    let S = rows('sessions', s => { const r = { ...s, sport: sportOf(s.sport), status: stateOf(s) }; for (const k of ['start', 'end']) if (k in r) r[k] = clockOf(r[k]); return r; });
+    S = join(S, sesId, s => `Two rows for ${s.title || s.sport}, joined into one`);
+    // The result came as a new row and the planned one stayed: same day, sport and name. Short extras can really be there twice, so for them the hour has to fit too.
+    for (const q of S.filter(s => s.status === 'done' || s.status === 'skipped')) {
+      const P = S.filter(s => s.status === 'planned' && s.date === q.date && s.sport === q.sport && s.title && String(s.title).trim().toLowerCase() === String(q.title || '').trim().toLowerCase()), a = toMin(P[0]?.start), b = toMin(q.start);
+      if (P.length !== 1 || (isExtra(q) && a != null && b != null && Math.abs(a - b) > 180)) continue;
+      S = S.filter(s => s !== P[0]).map(s => s === q ? lay(P[0], q) : s); joined.push({ d: q.date, text: `The plan and the result of ${q.title} were two rows, joined into one` });
+    }
+    D.sessions = S.sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
+    D.daily = join(rows('daily', x => ('readiness_flag' in x ? { ...x, readiness_flag: flagOf(x.readiness_flag) } : x)), x => x.date, () => 'Two rows for this day, joined into one').sort((a, b) => a.date.localeCompare(b.date));
+    D.weeks = arr(D.weeks).filter(w => w && isNum(+w.week)).map(w => { const r = { ...nums(w), week: +w.week }; for (const k of ['start', 'end']) if (r[k]) r[k] = dateOf(r[k]) ?? r[k]; return { ...r, target_hours: enduranceTarget(r) }; }).sort((a, b) => a.week - b.week);
+    D.phases = arr(D.phases).filter(Boolean);
+    D.coach_log = arr(D.coach_log).map(x => typeof x === 'string' ? { date: dateOf(x) || '', change: x } : x && x.date ? { ...x, date: dateOf(x.date) ?? x.date } : x);
+    D.lost = lost; D.joined = [...arr(D.joined), ...joined];
+    return D;
+  }
+  // A careless edit can wipe what took months to write. What the last copy on the phone had and the new one lost comes back from the copy and is named, until the coach puts it right.
+  // Only settled days count, and only when more than two are gone: taking out a single row is the coach's right.
+  function guard(now, old, t) {
+    const lost = [], data = { ...now }; if (!plain(now) || !plain(old)) return { data: now, lost };
+    const size = v => Array.isArray(v) ? v.length : plain(v) ? Object.keys(v).length : 0, NAME = { plan: 'plan dates', phases: 'phases', weeks: 'weeks', zones: 'zones', tests: 'tests', coach_log: 'log' };
+    for (const k of Object.keys(NAME)) { const a = size(old[k]), b = size(now[k]); if (a && (!b || (k === 'weeks' && b < a - 2))) { data[k] = old[k]; lost.push(b ? `${a - b} of ${a} weeks are gone from the plan (weeks in meta)` : `The ${NAME[k]} are gone from the Sheet (${k} in meta)`); } }
+    const end = shift(t, -3), by = L => arr(L).reduce((m, x) => { const d = plain(x) ? dateOf(x.date) : null; if (d && d <= end) m.set(d, [...(m.get(d) || []), x]); return m; }, new Map());
+    for (const [k, name] of [['sessions', 'sessions'], ['daily', 'days']]) {
+      const A = by(old[k]), B = by(now[k]), gone = [];
+      for (const [d, L] of A) { const M = [...(B.get(d) || [])], n = L.length - M.length; if (n <= 0) continue; const same = x => M.findIndex(y => k === 'daily' || (x.actual?.garmin_id != null && x.actual.garmin_id === y.actual?.garmin_id) || (sportOf(x.sport) === sportOf(y.sport) && (x.start === y.start || x.title === y.title))); gone.push(...L.filter(x => { const i = same(x); if (i >= 0) M.splice(i, 1); return i < 0; }).slice(0, n)); }
+      if (gone.length > 2) { data[k] = [...arr(now[k]), ...gone]; const D2 = gone.map(x => dateOf(x.date)).sort(); lost.push(`${gone.length} ${name} from ${D2[0]} to ${D2[D2.length - 1]} are gone from the Sheet (${k} tab)`); }
+    }
+    return lost.length ? { data, lost } : { data: now, lost };
   }
   // A planned workout under the names the app reads.
   const STEP_AS = { hr_bpm: ['hr', 'hr_range', 'hr_range_bpm', 'heart_rate'], cadence_rpm: ['cadence', 'cadence_spm'], power_w: ['power', 'watts'], pace: ['pace_range', 'target_pace'], text: ['description', 'desc'], label: ['name'] };
@@ -915,6 +966,7 @@ const Coach = (() => {
   // Arithmetic slips the app has already put right on its own. For information: nobody has to do anything.
   function selfFixed(D, t, days = 14) {
     const out = [], NM = { kcal_in: 'calories eaten', protein_g: 'protein', carbs_g: 'carbs', fat_g: 'fat' }, add = (d, text) => out.push({ id: null, d, text });
+    for (const x of arr(D.joined)) if (x.d > shift(t, -days)) add(x.d, x.text);
     for (const x of arr(D.daily)) {
       if (!x || !(x.date > shift(t, -days)) || x.date > t) continue;
       if (x.flag_said) { const ru = ruleFlag(D, x); if (ru) add(x.date, `Morning colour: ${ru.flag}, not ${x.flag_said}`); }
@@ -1033,7 +1085,7 @@ const Coach = (() => {
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
-    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
+    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
     insights, wrongPace, owed, dataCheck, selfFixed, secOf, segments, rulesList, tellText
   };
 })();

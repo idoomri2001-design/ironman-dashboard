@@ -4,6 +4,7 @@
  * Reads your own Garmin data with your Personal API key and keeps it in two tabs of the Sheet, so nobody has to copy numbers by hand.
  * It only reads from Garmin. In the Sheet it writes to its own tabs (g_days, g_acts) and never touches the coach's tabs.
  * Every night it also saves a copy of the coach's tabs in a second file, one set for each day of the week.
+ * And when one bad cell stops the script that usually reads the Sheet, this one reads the rest and says which row is broken.
  *
  * Setup, once:
  *  1. Garmin Connect on a computer: Settings > Personal API Key > create a key and copy it.
@@ -166,11 +167,13 @@ function pull() {
 
 // ---------- what the dashboard asks for ----------
 // {action: 'feed', password, since}: the days and workouts that were read after "since", or all of them.
+// {action: 'read', password}: the coach's tabs as they are now, without the rows that can't be read.
 function doPost(e) {
   const out = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON), c = CacheService.getScriptCache(), bad = Number(c.get('wrong') || 0);
   let q = {}; try { q = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'bad_request' }); }
   if (bad >= 20) return out({ ok: false, error: 'try_later' }); // twenty wrong passwords in ten minutes: closed for a while
   if (!prop_('PASSWORD') || q.password !== prop_('PASSWORD')) { c.put('wrong', String(bad + 1), 600); return out({ ok: false, error: 'unauthorized' }); }
+  if (q.action === 'read') return out(read_());
   if (q.action !== 'feed') return out({ ok: false, error: 'unknown_action' });
   // Three minutes of overlap, so a row that is being written at this moment is not missed. Sending one twice does no harm.
   const last = Date.parse(q.since || ''), since = isNaN(last) ? '' : new Date(last - 180000).toISOString(), pick = n => rows_(n).filter(r => r.o && r.at > since).map(r => { const o = { ...r.o }; delete o.sign; delete o.tries; delete o.why; return o; });
@@ -178,11 +181,24 @@ function doPost(e) {
 }
 const doGet = () => ContentService.createTextOutput('This address serves the training dashboard.');
 
-// Rows of the coach's tabs that can't be read any more, for example after a cut-off edit. The dashboard would silently miss them.
-function broken_() {
-  const out = [], ss = sheet_();
-  for (const n of ['sessions', 'daily']) { const t = ss.getSheetByName(n); if (!t || t.getLastRow() < 2) continue; const V = t.getDataRange().getValues(), j = V[0].findIndex(h => String(h).trim().toLowerCase() === 'json'); if (j < 0) continue; for (let i = 1; i < V.length; i++) { const s = String(V[i][j]).trim(); if (!s) { if (V[i].some(x => x !== '')) out.push({ tab: n, row: i + 1, why: 'empty' }); continue; } try { JSON.parse(s); } catch (e) { out.push({ tab: n, row: i + 1, why: 'not valid JSON' }); } } }
-  return out.slice(0, 20);
+// The coach's tabs, cell by cell. A cell that is cut off or not valid is left out and named with its row: otherwise the dashboard would silently miss it, or not open at all.
+function tabs_() {
+  const ss = sheet_(), bad = [], got = { meta: null, sessions: [], daily: [] };
+  const m = ss.getSheetByName('meta'), cells = m && m.getLastRow() ? m.getDataRange().getValues().flat().map(String).filter(Boolean) : [], txt = cells.slice(Math.max(0, cells.findIndex(c => c.trim().startsWith('{')))).join(''); // one cell, or cut into several
+  try { got.meta = JSON.parse(txt); } catch (e) { bad.push({ tab: 'meta', row: 1, why: txt ? txt.length >= 50000 ? 'cut off at 50,000 characters' : 'not valid JSON' : 'empty' }); }
+  for (const n of ['sessions', 'daily']) {
+    const s = ss.getSheetByName(n), V = s && s.getLastRow() > 1 ? s.getDataRange().getValues() : [], j = V.length ? V[0].findIndex(h => String(h).trim().toLowerCase() === 'json') : -1; if (j < 0) continue;
+    for (let i = 1; i < V.length; i++) {
+      const c = String(V[i][j]).trim(); if (!c) { if (V[i].some(x => x !== '')) bad.push({ tab: n, row: i + 1, why: 'empty' }); continue; }
+      try { got[n].push(JSON.parse(c)); } catch (e) { bad.push({ tab: n, row: i + 1, why: 'not valid JSON' }); }
+    }
+  }
+  return { got, bad: bad.slice(0, 20) };
+}
+const broken_ = () => tabs_().bad;
+function read_() {
+  const { got, bad } = tabs_(); put_('BROKEN', JSON.stringify(bad)); if (!got.meta) return { ok: false, error: 'meta_broken', broken: bad };
+  return { ok: true, data: { ...got.meta, sessions: got.sessions, daily: got.daily }, updates: [], broken: bad };
 }
 
 // ---------- the nightly copy ----------

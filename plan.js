@@ -343,7 +343,7 @@ const Plan = (() => {
   // ---------- food target ----------
   // What a day will burn: resting, a base for moving around, and each session at what the same kind of session really cost you lately.
   const FOOD = { near: 150 }; // a target of the coach within this many kcal of ours stays as it is
-  const KCAL = { rest: 2000, base: 228, run: 12.5, bike: 8.3, swim: 6.5, rings: 7, hike: 4.3, climb: 4, mobility: 1.5 }; // used until your own days and sessions say better
+  const KCAL = { rest: 2000, base: 230, run: 12.5, bike: 8.3, swim: 6.5, rings: 7, hike: 4.3, climb: 4, mobility: 1.5 }; // used until your own days and sessions say better
   const bmrOf = n => n.kcal_bmr ?? n.resting_kcal, restOf = (D, date) => Math.max(0, ...arr(D.daily).filter(x => x.date < date && x.date >= shift(date, -21) && x.nutrition).map(x => bmrOf(x.nutrition)).filter(v => v > 1200 && v < 3200)) || KCAL.rest;
   function burnRate(D, s) {
     const g = x => x.sport === 'run' || x.sport === 'bike' ? (['quality', 'test'].includes(kindOf(x)) ? 'hard' : 'easy') : x.sport, L = arr(D.sessions).filter(o => o !== s && o.sport === s.sport && isDone(o) && o.date < s.date && o.date >= shift(s.date, -60) && g(o) === g(s) && isNum(o.actual.calories) && sesMin(o) >= 10).slice(-6);
@@ -351,7 +351,7 @@ const Plan = (() => {
   }
   function foodTarget(D, date) {
     const near = arr(D.daily).filter(x => x.date < date && x.date >= shift(date, -21)).map(x => x.nutrition).filter(Boolean), rest = restOf(D, date), T = near.map(n => n.targets).filter(x => x && isNum(x.protein_g)).pop();
-    const P = T?.protein_g ?? 160, F = isNum(T?.fat_g) ? T.fat_g : 80, parts = [];
+    const P = T?.protein_g ?? 150, F = isNum(T?.fat_g) ? T.fat_g : 80, parts = [];
     for (const s of arr(D.sessions).filter(x => x.date === date && x.status !== 'skipped')) { const m = isDone(s) ? sesMin(s) : s.planned_min; if (!isNum(m)) continue; parts.push({ s, kcal: Math.round(isDone(s) && isNum(s.actual.calories) ? Math.max(0, s.actual.calories - m * rest / 1440) : m * burnRate(D, s)) }); }
     const kcal = Math.round(rest + KCAL.base + sum(parts.map(x => x.kcal)));
     return { kcal_in: kcal, kcal_out_expected: kcal, protein_g: P, fat_g: F, carbs_g: Math.max(0, Math.round((kcal - P * 4 - F * 9) / 4)), balance_kcal: 0, kcal_basis: [`${Math.round(rest)} resting`, `${KCAL.base} moving around`, ...parts.map(x => `${(x.s.title || x.s.sport)} ${x.kcal}`)].join(' + '), by: 'site' };
