@@ -80,7 +80,7 @@ const HEAT = {
 let D = null, SRC = 'loading', NOTE = '', DB = null, META = null, SES = {}, DAY = {}, HIST = [], UPD = [];
 const API = window.IRONMAN_API || ''; // set in config.js on the standalone site; empty inside Claude
 let FEED = null; // Garmin's own numbers, when IRONMAN_FEED is set in config.js (see feed.js)
-let weekSel = null, planOpen = null, range = '12w';
+let weekSel = null, range = '12w';
 const ROs = [];
 
 function assemble() {
@@ -876,50 +876,82 @@ function scrWeek() {
   <div class="wgb">${safe('rules', () => rulesCard(n))}${safe('days', () => weekDays(n, T, L, days, dr))}</div>
   <div class="wgc">${safe('week check', () => weekCheckCard(n))}${X ? `<section class="card" style="margin-top:12px">${X}</section>` : ''}</div></div>`;
 }
-function scrPlan() {
-  const cur = curWeekNo(), W = D.weeks;
-  if (!W.length) return `<h1>Full plan</h1><div class="empty">The coach has not sent the week plan yet.</div>`;
-  const total = W.length, mxH = Math.max(1, ...W.map(w => isNum(w.target_hours) ? w.target_hours : 0));
-  const ph = D.phases.length ? D.phases : [], dm = d => esc(fd(d, { day: 'numeric', month: 'short' }));
-  // The phase you are in is open. The others fold into one line, so the page stays short.
-  const phaseBox = p => {
-    const L = W.filter(w => w.phase === p.id), rows = L.map(w => weekRow(w, cur, mxH)).join(''), now = L.some(w => w.week === cur), h = L.filter(w => !w.recovery_week).map(w => w.target_hours).filter(isNum), tg = h.length ? h[h.length - 1] : null, nT = arr(D.tests).filter(x => x && L.some(w => w.week === x.week)).length;
-    const gone = p.end && p.end < today(), goal = L.reduce((x, w) => x + (isNum(w.target_hours) ? w.target_hours : 0), 0) * 60;
-    const sub = gone && goal ? `${hm(L.reduce((x, w) => x + wkMin(w), 0))} of ${hm(goal)} target` : h.length ? (Math.abs(tg - h[0]) < .2 ? `${hh(tg)} a week` : `from ${hh(h[0])} to ${hh(tg)} a week`) : '';
-    return now ? `<h2>${esc(p.name)} <span class="sub">Week ${cur - p.week_from + 1} of ${L.length} · to ${dm(p.end)}</span></h2><div class="card wlist">${rows}</div>`
-      : `<details class="fold wks"${ddKeep('ph_' + p.id)}><summary>${esc(p.name)} <span class="sub">${[`${dm(p.start)} to ${dm(p.end)}`, plural(L.length, 'week'), sub, nT && !gone ? plural(nT, 'test') : ''].filter(Boolean).join(' · ')}</span></summary><div class="card wlist">${rows}</div></details>`;
-  };
-  return `<h1>${esc(D.plan?.name || 'Full plan')}</h1>
-  <p class="sub">${esc(fd(D.plan?.start_date, { day: 'numeric', month: 'short', year: 'numeric' }))} → ${esc(fd(D.plan?.horizon_end, { day: 'numeric', month: 'short', year: 'numeric' }))}${D.plan?.race ? ` · Race: ${esc(D.plan.race.name || '')} ${esc(fd(D.plan.race.date, { day: 'numeric', month: 'short', year: 'numeric' }))}` : ''}</p>
-  <div class="phases">${ph.map(p => { const n = (p.week_to - p.week_from + 1) || 1; return `<div style="flex:${n};background:${phCol(p.id)}" title="${esc(p.name)}"${ddA('ph:' + p.id)} aria-label="${esc(p.name)}"></div>`; }).join('')}</div>
-  <div class="phl">${ph.map(p => `<span${ddA('ph:' + p.id)}><i style="background:${phCol(p.id)}"></i>${esc(p.name)} <small>W${esc(p.week_from)}–${esc(p.week_to)}</small></span>`).join('')}</div>
-  <div class="bars" aria-label="Target hours per week">${W.map(w => `<i class="${w.recovery_week ? 'rc' : ''}${w.week === cur ? ' cur' : ''}" style="height:${(isNum(w.target_hours) ? w.target_hours : 0) / mxH * 100}%;background:${phCol(w.phase)}" title="Week ${w.week}: ${isNum(w.target_hours) ? hh(w.target_hours) : 'no target'}"${ddA('wk:' + w.week)}></i>`).join('')}</div>
-  <div class="lg"><span>Bar height = target hours</span><span>Striped = recovery week</span><span>Outlined = this week</span></div>
-  ${raceDate() ? '' : `<section class="card" style="margin-top:22px"><b>No race chosen yet</b><p class="sub" style="margin:4px 0 12px">Choose one and the coach builds the weeks back from race day.</p><button class="btn ghost"${ddA('tell:race')}>Choose your race</button></section>`}
-  ${ph.map(phaseBox).join('')}
-  ${W.filter(w => !ph.some(p => p.id === w.phase)).map(w => weekRow(w, cur, mxH)).join('')}
-  <h2>More</h2>
-  <div class="lgrp"><a class="lrow" href="#tests">Zones and tests</a><a class="lrow" href="#rules">The rules we agreed</a><a class="lrow" href="#history">History and records</a><a class="lrow" href="#log">Coach log and data${(n => n ? `<span class="bdg">${n}</span>` : '')(Coach.dataCheck(D, today(), nowMin()).length)}</a></div>`;
-}
-function weekRow(w, cur, mxH) {
-  const open = planOpen === w.week;
-  let x = '';
-  if (open) {
-    const [a, b] = weekRange(w.week), ss = a ? sesIn(a, b) : [];
-    const sm = Object.fromEntries(Object.entries(w.slot_minutes || {}).filter(([k]) => !Coach.EXTRA.includes(slotSport(k)))); // extras have no target
-    x = `<div class="wkx">${Object.keys(sm).length ? `<div class="lg" style="margin-bottom:10px">${Object.keys(sm).map(k => `<span><i style="background:${sc(SPORTS.includes(k) ? k : slotSport(k))}"></i>${esc(slotSport(k) === 'rings' ? 'Strength' : SPORT_NAME[k] || slotName(k))}${slotSport(k) === 'rings' ? '' : ' ' + (hm(sm[k]) ?? '—')}</span>`).join('')}</div>` : ''}
-      ${ss.length ? ss.map(s => `<div class="mini lk"${ddA('s:' + sesId(s))}><span class="dot" style="background:${sc(s.sport)}"></span><span class="mm">${esc(fd(s.date, { weekday: 'short' }))}</span><span class="tt">${esc(titleOf(s))} ${star(s)}</span>${rowEnd(s)}</div>`).join('') : '<span class="nd">Sessions not planned yet. The coach plans them closer to the week.</span>'}
-      <p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn ghost" data-goweek="${w.week}">Open in week view</button><button class="btn ghost"${ddA('wk:' + w.week)}>Week details ›</button></p></div>`;
+// The whole season in one picture: a bar for every week, pale for the plan and full for what was done, with the phases under it.
+const CURVE = { hours: ['Hours', 'var(--ink)', 'biggest week so far'], long_run: ['Long run', 'var(--run)', 'longest so far'], long_ride: ['Long ride', 'var(--bike)', 'longest so far'], swim: ['Swim', 'var(--swim)', 'most in a week so far'] };
+let planKey = 'hours';
+// A bar with a rounded top that stands flat on its line.
+const barPath = (x, y, w, b) => { const h = b - y, r = Math.min(4, w / 2, h); return h <= 0 ? '' : `M${x.toFixed(1)},${b}V${(y + r).toFixed(1)}Q${x.toFixed(1)},${y.toFixed(1)} ${(x + r).toFixed(1)},${y.toFixed(1)}H${(x + w - r).toFixed(1)}Q${(x + w).toFixed(1)},${y.toFixed(1)} ${(x + w).toFixed(1)},${(y + r).toFixed(1)}V${b}Z`; };
+function seasonSvg(W, H, key) {
+  const C = Plan.curve(D, key, today()), cur = curWeekNo(), c = CURVE[key][1], L = 30, T = 18, B = H - 42, iw = W - L, sw = iw / Math.max(1, C.length), bw = Math.max(2, Math.min(20, sw - 1.6)), hi = Math.max(60, ...C.map(x => Math.max(x.plan || 0, x.did || 0))), stp = hi > 480 ? 240 : hi > 200 ? 120 : 60;
+  const Y = v => B - v / (hi * 1.02) * (B - T), X = i => L + i * sw + sw / 2; let g = '';
+  for (let v = stp; v <= hi; v += stp) g += `<line x1="${L}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--faint)" font-size="11.5" text-anchor="end">${v / 60} h</text>`;
+  const ci = C.findIndex(x => x.week === cur);
+  if (ci >= 0) g += `<rect x="${X(ci) - sw / 2 - 1.5}" y="${T - 2}" width="${sw + 3}" height="${B - T + 2}" rx="3" fill="rgba(255,255,255,.12)"/><text x="${Math.max(L + 2, X(ci) - 12)}" y="${T - 7}" fill="var(--ink2)" font-size="11.5" font-weight="600">Now</text>`;
+  C.forEach((x, i) => { const l = X(i) - bw / 2; if (x.plan) g += `<path d="${barPath(l, Y(x.plan), bw, B)}" fill="${c}" opacity="${x.rec ? .2 : .36}"/>`; if (x.did) g += `<path d="${barPath(l, Y(x.did), bw, B)}" fill="${c}"/>`; });
+  g += `<line x1="${L}" x2="${W}" y1="${B}" y2="${B}" stroke="var(--line)"/>`;
+  C.forEach((x, i) => { if (arr(D.tests).some(y => y && y.week === x.week)) g += `<circle cx="${X(i)}" cy="${B + 8}" r="2.2" fill="var(--yellow)"/>`; });
+  // The phases: a strip with a name wherever it fits.
+  for (const p of D.phases) {
+    const a = C.findIndex(x => x.week === p.week_from), z = C.findIndex(x => x.week === p.week_to); if (a < 0 || z < 0) continue;
+    const x0 = X(a) - sw / 2 + 1, w = (z - a + 1) * sw - 2, on = cur >= p.week_from && cur <= p.week_to, name = [p.name, p.name.split(' ')[0], p.name.replace(/-.*/, '')].find(s => s.length > 3 && s.length * 6.1 <= w + 2);
+    g += `<rect x="${x0}" y="${B + 15}" width="${w}" height="5" rx="2.5" fill="${on ? 'var(--ink)' : 'rgba(255,255,255,.22)'}"/>${name ? `<text x="${x0 + w / 2}" y="${B + 35}" text-anchor="middle" fill="${on ? 'var(--ink)' : 'var(--mute)'}" font-size="11.5" font-weight="${on ? 600 : 400}">${esc(name)}</text>` : ''}`;
   }
-  // Weeks that have started show the hours done over the target; test weeks name their tests.
-  const past = w.start && w.start <= today(), doneH = past ? wkMin(w) / 60 : null, tg = isNum(w.target_hours) ? w.target_hours : null;
-  const ts = arr(D.tests).filter(x => x && x.week === w.week), pw = h => Math.min(100, (h || 0) / mxH * 100);
-  return `<button class="wk${w.week === cur ? ' cur' : ''}" data-pw="${w.week}" aria-expanded="${open}"><span class="wn">W${esc(w.week)}</span>
-    <span><span class="wd">${esc(fd(w.start, { day: 'numeric', month: 'short' }))}${w.recovery_week ? ' · <span class="rec">Recovery</span>' : ''}${ts.length ? ` · <span class="tw">Tests: ${ts.map(x => esc(x.test) + (x.done ? ' ✓' : '')).join(', ')}</span>` : ''}</span>
-      <div class="hbx"><div class="hb" style="width:${pw(tg)}%;background:${phCol(w.phase)}${past ? ';opacity:.3' : ''}"></div>${past ? `<div class="hb hbd" style="width:${pw(doneH)}%;background:${phCol(w.phase)}"></div>` : ''}</div></span>
-    <span class="hh">${past ? `${esc(hh(doneH))}<small> / ${tg != null ? esc(hh(tg)) : '—'}</small>` : tg != null ? esc(hh(tg)) : '—'}</span></button>${x}`;
+  HIT = { T, B, x: C.map((_, i) => X(i)), rows: C.map(x => { const tt = arr(D.tests).filter(y => y && y.week === x.week).map(y => y.test).join(', ');
+    return { t: `Week ${x.week} · ${fd(x.start, { day: 'numeric', month: 'short' })}${x.rec ? ' · Recovery' : ''}`, go: x.week, v: [...(x.plan ? [{ c, l: 'Plan', v: hm(x.plan), y: null }] : []), ...(x.did != null ? [{ c, l: 'Done', v: hm(Math.round(x.did)) || '0:00', y: x.did ? Y(x.did) : null }] : []), ...(tt ? [{ c: 'var(--yellow)', l: 'Tests', v: tt, y: null }] : [])] }; }) };
+  return g;
 }
-
+function seasonCard() {
+  const C = Plan.curve(D, planKey, today()), best = Math.max(0, ...C.map(x => x.did || 0)), top = C.reduce((b, x) => x.plan && (!b || x.plan > b.plan) ? x : b, null), has = k => Plan.curve(D, k, today()).some(x => x.plan);
+  charts.push(['cSeason', (W, H) => seasonSvg(W, H, planKey)]);
+  return `<section class="card sea"><div class="sg" role="group" aria-label="What the chart shows">${Object.keys(CURVE).filter(has).map(k => `<button data-pk="${k}" aria-pressed="${planKey === k}">${CURVE[k][0]}</button>`).join('')}</div>
+    <div class="seh"><div><b>${esc(hm(Math.round(best)) ?? '0:00')}</b><small>${CURVE[planKey][2]}</small></div>${top ? `<div><b>${esc(hm(top.plan))}</b><small>at the peak, week ${esc(top.week)}</small></div>` : ''}</div>
+    <div class="fig" id="cSeason" role="img" aria-label="${esc(`${CURVE[planKey][0]} for every week of the season. ${hm(Math.round(best)) ?? '0:00'} ${CURVE[planKey][2]}${top ? `, ${hm(top.plan)} at the peak in week ${top.week}` : ''}.`)}"><svg aria-hidden="true"></svg></div>
+    <div class="lg"><span><i style="background:${CURVE[planKey][1]}"></i>Done</span><span><i style="background:${CURVE[planKey][1]};opacity:.36"></i>Plan</span>${D.tests?.length ? '<span><i class="dt"></i>Test week</span>' : ''}</div></section>`;
+}
+// What a phase is for and how it gets there. Goals: against your last 30 days in the phase you are in, as plain numbers in the others.
+function phaseBody(p, now) {
+  const X = Plan.phaseText(p.id), G = Plan.phaseGoals(D, p.id, today());
+  return `${X ? `<p class="pha">${esc(X.aim)}</p><ul class="hw">${X.how.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}${G.length ? `<p class="phg">${now ? 'Where you are, and where this phase takes you' : 'Where it takes you'}</p>${now
+    ? `<div class="spbs">${G.map(g => `<div class="spb" style="--s:${g.sport ? sc(g.sport) : 'var(--ink2)'}">${g.sport ? spIc(g.sport) : ico(CLOCK, 'var(--ink2)', 22)}<span>${esc(g.k.replace(' a week', ''))}</span><u><i style="width:100%"></i><i class="y" style="width:${Math.min(100, g.now / g.to * 100).toFixed(1)}%"></i></u><em><b>${esc(hm(Math.round(g.now)) ?? '0:00')}</b> of ${esc(hm(g.to))}</em></div>`).join('')}</div>`
+    : figBox(G.map(g => ({ v: hm(g.to), l: g.k.toLowerCase() })))}` : ''}`;
+}
+// One week in the plan: the hours, done over planned, and what is special about it. It opens the week itself.
+function weekRow(w, cur, mxH) {
+  const past = w.start && w.start <= today(), dn = past ? wkMin(w) / 60 : null, tg = isNum(w.target_hours) ? w.target_hours : null, ts = arr(D.tests).filter(x => x && x.week === w.week), pc = h => Math.min(100, (h || 0) / mxH * 100).toFixed(1);
+  const sub = [w.recovery_week ? '<span class="rec">Recovery</span>' : '', ts.length ? `Test${ts.length > 1 ? 's' : ''}: ${ts.map(x => esc(x.test) + (x.done ? ' ✓' : '')).join(', ')}` : ''].filter(Boolean).join(' · ');
+  return `<button class="pwk${w.week === cur ? ' cur' : ''}" data-goweek="${w.week}"><span><b>W${esc(w.week)}</b><small>${esc(fd(w.start, { day: 'numeric', month: 'short' }))}</small></span><span><u><i style="width:${pc(tg)}%"></i>${past ? `<i class="y" style="width:${pc(dn)}%"></i>` : ''}</u>${sub ? `<small>${sub}</small>` : ''}</span><em>${past ? `<b>${esc(hh(dn) ?? '0:00')}</b><small>of ${esc(hh(tg) ?? '—')}</small>` : `<b>${esc(hh(tg) ?? '—')}</b>`}</em></button>`;
+}
+function phaseNow(p, cur, mxH) {
+  const L = D.weeks.filter(w => w.phase === p.id);
+  return `<section class="card phn"><div class="phk"><span>Week ${cur - p.week_from + 1} of ${L.length}</span><em>to ${esc(fd(p.end, { day: 'numeric', month: 'short' }))}</em></div><h2>${esc(p.name)}</h2>${phaseBody(p, true)}
+    <details class="rmr"${ddKeep('ph_' + p.id)}><summary>All ${L.length} weeks</summary><div class="pwl">${L.map(w => weekRow(w, cur, mxH)).join('')}</div></details></section>`;
+}
+function phaseFold(p, cur, mxH) {
+  const L = D.weeks.filter(w => w.phase === p.id), gone = p.end && p.end < today(), top = Math.max(0, ...L.map(w => w.target_hours).filter(isNum)), dm = d => fd(d, { day: 'numeric', month: 'short' });
+  return `<details class="phf"${ddKeep('ph_' + p.id)}><summary><div><b>${esc(p.name)}</b><small>${esc(`${dm(p.start)} to ${dm(p.end)} · ${plural(L.length, 'week')}`)}</small></div><em>${gone ? `<b>${esc(hm(L.reduce((x, w) => x + wkMin(w), 0)) ?? '0:00')}</b><small>done</small>` : top ? `<b>${esc(hh(top))}</b><small>biggest week</small>` : ''}</em></summary><div>${phaseBody(p)}<div class="pwl">${L.map(w => weekRow(w, cur, mxH)).join('')}</div></div></details>`;
+}
+// What comes next on the way: the first time something new happens, and the race.
+function roadCard(cur) {
+  const M = Plan.milestones(D, today()).filter(m => !m.past), rd = raceDate(), r = D.plan?.race, far = n => n <= 0 ? 'this week' : n === 1 ? 'next week' : `in ${n} weeks`;
+  const icon = i => i.sport ? spIc(i.sport) : ico(i.kind === 'test' ? CLOCK : i.kind === 'phase' ? FLAG : PEAK, i.kind === 'test' ? 'var(--yellow)' : 'var(--ink2)', 24), date = d => `<div class="wdd"><small>${esc(fd(d, { month: 'short' }))}</small><b>${pd(d).getDate()}</b></div>`;
+  const row = m => `<button class="wd1 rdm" data-goweek="${m.week}">${date(m.start)}<div>${m.items.map(i => `<span>${icon(i)}<b>${esc(i.text)}</b></span>`).join('')}<small>Week ${esc(m.week)}, ${far(m.week - cur)}</small></div></button>`;
+  const race = `<button class="wd1 rdm" data-dd="${rd ? 'race' : 'tell:race'}">${rd ? date(rd) : `<div class="wdd">${ico(FLAG, 'var(--mute)', 24)}</div>`}<div><span><b>${esc(rd ? r?.name || 'Race day' : 'No race chosen yet')}</b></span><small>${rd ? esc(far(Math.ceil((pd(rd) - pd(today())) / 6048e5))) : 'Choose one, and the coach builds the weeks back from that day'}</small></div></button>`;
+  return `<h2>Next on the way</h2><section class="card wdl rdl">${M.slice(0, 4).map(row).join('')}${M.length > 4 ? `<details class="rmr"${ddKeep('road')}><summary>${M.length - 4} more until ${esc(fd(D.plan?.horizon_end || M[M.length - 1].end, { month: 'long' }))}</summary><div>${M.slice(4).map(row).join('')}</div></details>` : ''}${race}</section>`;
+}
+const PEAK = '<path d="M3 19 9.5 7l4 7 2.5-4L21 19z"/>';
+// The thinking behind the plan, each with a short read on the study it stands on.
+const PLAN_WHY = [['easy-easy', 'Mostly easy, one hard session a week', 'Two hard ones from the build phase'], ['ten-percent', 'Small steps', 'Hours and long runs grow by up to 10% at a time'], ['recovery-week', 'Three weeks up, one week lighter', 'The lighter week is where the work settles'], ['strength-economy', 'Strength twice a week', 'It makes running and riding cost less'], ['lthr-test', 'Tests between the phases', 'New numbers move your zones'], ['brick', 'A run straight after the ride', 'From the build phase, to get used to heavy legs']];
+function ddBasis() {
+  return ddH('Why it is built like this', 'The ideas behind the plan. Tap one for a short read on the study it stands on.') + `<div class="lgrp">${PLAN_WHY.filter(x => READS.some(a => a.id === x[0])).map(x => `<button class="lrow2"${ddA('read:' + x[0]).replace(' role="button" tabindex="0"', '')}><div><b>${esc(x[1])}</b><small>${esc(x[2])}</small></div><em>${readMin(READS.find(a => a.id === x[0]))} min</em></button>`).join('')}</div>`;
+}
+function scrPlan() {
+  const cur = curWeekNo(), W = D.weeks; if (!W.length) return `<h1>Plan</h1><div class="empty">The coach has not sent the week plan yet.</div>`;
+  const mxH = Math.max(1, ...W.map(w => isNum(w.target_hours) ? w.target_hours : 0)), ph = D.phases, now = ph.find(p => cur >= p.week_from && cur <= p.week_to), rest = ph.filter(p => p !== now), lone = W.filter(w => !ph.some(p => p.id === w.phase)), d = x => fd(x, { day: 'numeric', month: 'short', year: 'numeric' }), nW = safe('waiting', () => String(waiting().length));
+  return `<h1>Season plan</h1><p class="sub pls">${esc(`${plural(W.length, 'week')}, ${d(D.plan?.start_date || W[0].start)} to ${d(D.plan?.horizon_end || W[W.length - 1].end)}`)}</p>
+  ${safe('season', seasonCard)}${now ? safe('phase', () => phaseNow(now, cur, mxH)) : ''}${safe('road', () => roadCard(cur))}
+  ${rest.length ? `<h2>${now ? 'The other phases' : 'Phases'}</h2><div class="lgrp phs">${rest.map(p => safe('phase', () => phaseFold(p, cur, mxH))).join('')}</div>` : ''}${lone.length ? `<h2>Weeks</h2><div class="card pwl">${lone.map(w => weekRow(w, cur, mxH)).join('')}</div>` : ''}
+  <h2>More</h2><div class="lgrp"><button class="lrow" data-dd="basis">Why it is built like this</button><a class="lrow" href="#tests">Zones and tests</a><a class="lrow" href="#rules">The rules we agreed</a><a class="lrow" href="#history">History and records</a><a class="lrow" href="#reads">All reads</a><a class="lrow" href="#log">Coach log and data${nW && nW !== '0' ? `<span class="bdg">${nW}</span>` : ''}</a></div>`;
+}
 // ---------- charts ----------
 function niceTicks(lo, hi, n = 4) {
   const span = hi - lo || 1, step0 = span / n, mag = 10 ** Math.floor(Math.log10(step0)), st = [1, 2, 2.5, 5, 10].map(x => x * mag).find(x => x >= step0);
@@ -994,7 +1026,7 @@ function tipAt(el, ev) {
   const row = h.rows[i], x = h.x[i], W = el.clientWidth;
   let ov = el.querySelector('.ov'); if (!ov) { ov = document.createElement('div'); ov.className = 'ov'; el.appendChild(ov); }
   ov.innerHTML = `<i class="xl" style="left:${x}px;top:${h.T}px;height:${h.B - h.T}px"></i>${row.v.filter(p => p.y != null).map(p => `<i class="pt" style="left:${x}px;top:${p.y}px;background:${p.c}"></i>`).join('')}
-    <div class="tip" style="${x > W / 2 ? `right:${W - x + 10}px` : `left:${x + 10}px`}"><b>${esc(row.t)}</b>${row.v.length ? row.v.map(p => `<div class="r"><i style="background:${p.c}"></i><span>${esc(p.l)}</span><b>${esc(p.v ?? '—')}</b></div>`).join('') : '<div class="nd">No data</div>'}${row.dd ? `<button class="tb"${ddA(row.dd)}>Details ›</button>` : ''}</div>`;
+    <div class="tip" style="${x > W / 2 ? `right:${W - x + 10}px` : `left:${x + 10}px`}"><b>${esc(row.t)}</b>${row.v.length ? row.v.map(p => `<div class="r"><i style="background:${p.c}"></i><span>${esc(p.l)}</span><b>${esc(p.v ?? '—')}</b></div>`).join('') : '<div class="nd">No data</div>'}${row.go ? `<button class="tb" data-goweek="${row.go}">Open week ${row.go} ›</button>` : row.dd ? `<button class="tb"${ddA(row.dd)}>Details ›</button>` : ''}</div>`;
 }
 const tipHide = el => { el.querySelector('.ov')?.remove(); el._ti = null; };
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.fig')) document.querySelectorAll('.fig .ov').forEach(o => tipHide(o.parentNode)); });
@@ -1719,7 +1751,7 @@ let ddFrom = null; // what opened the first sheet: it gets the focus back when t
 function ddInert() { const on = DDS.length > 0; document.querySelectorAll('header.top,main,nav.tabs').forEach(x => { x.inert = on; }); document.body.style.overflow = on ? 'hidden' : ''; }
 // Previous and next day or week replace the open sheet, so Back still leads to where you came from.
 function ddGo(key) { if (!DDS.length) return ddOpen(key); DDS[DDS.length - 1] = key; ddDraw(); }
-function ddOpen(key) { if (/^tell:food(:|$)/.test(key) && tellState(key.slice(5)).sent) tellSave(key.slice(5), {}); /* already sent: start a new meal */ if (key.startsWith('read:')) { readSet(key.slice(5), true); render(); } /* opened counts as read */ if (!DDS.length) ddFrom = key; DDS.push(key); try { history.pushState({ dd: DDS.length }, ''); } catch {} ddDraw(); }
+function ddOpen(key) { if (/^tell:food(:|$)/.test(key) && tellState(key.slice(5)).sent) tellSave(key.slice(5), {}); /* already sent: start a new meal */ if (key.startsWith('read:')) { readSet(key.slice(5), true); render(); } /* opened counts as read */ if (!DDS.length) ddFrom = key; DDS.push(key); try { history.pushState({ pg: pageId, dd: DDS.length }, ''); } catch {} ddDraw(); }
 function ddClose() { const n = DDS.length; if (!n) return; DDS = []; ddDraw(); try { history.go(-n); } catch {} }
 function ddBack() { if (DDS.length <= 1) return ddClose(); DDS.pop(); ddDraw(); try { history.back(); } catch {} }
 window.addEventListener('popstate', () => { const n = history.state?.dd || 0; if (n < DDS.length) { DDS.length = n; ddDraw(); } });
@@ -1748,7 +1780,7 @@ function ddDraw(keep) {
 }
 function ddBody(key) {
   const i = key.indexOf(':'), t = i < 0 ? key : key.slice(0, i), a = i < 0 ? '' : key.slice(i + 1);
-  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat, sleep: ddSleep, steady: ddSteady, eff: ddEff, effort: ddEffort, tell: ddTell, meal: ddMeal, read: ddRead }[t];
+  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat, sleep: ddSleep, steady: ddSteady, eff: ddEff, effort: ddEffort, tell: ddTell, meal: ddMeal, read: ddRead, basis: ddBasis }[t];
   return F ? F(a) : '<div class="empty">Nothing to show.</div>';
 }
 const ddc = (fn, h = 180) => { const id = 'ddc' + ddCharts.length; ddCharts.push([id, fn]); return `<div class="fig" id="${id}" style="height:${h}px"><svg></svg></div>`; };
@@ -1944,18 +1976,9 @@ function ddVol() {
 
 function ddPhase(id) {
   const p = phaseById(id); if (!p) return '<div class="empty">This phase is not in the plan.</div>';
-  const W = D.weeks.filter(w => w.phase === id), t = today();
-  const tgt = W.reduce((a, w) => a + (isNum(w.target_hours) ? w.target_hours : 0), 0) * 60;
-  const pastW = W.filter(w => w.start <= t), tgtSoFar = pastW.reduce((a, w) => a + (isNum(w.target_hours) ? w.target_hours : 0), 0) * 60;
-  const doneSoFar = pastW.reduce((a, w) => a + wkMin(w), 0);
-  const extra = Object.entries(p).filter(([k, v]) => !['id', 'name', 'week_from', 'week_to', 'start', 'end'].includes(k) && v != null);
-  const mx = Math.max(1, ...W.map(w => isNum(w.target_hours) ? w.target_hours : 0));
-  return ddH(esc(p.name), `Weeks ${esc(p.week_from)}–${esc(p.week_to)} · ${esc(fd(p.start, { day: 'numeric', month: 'short', year: 'numeric' }))} – ${esc(fd(p.end, { day: 'numeric', month: 'short', year: 'numeric' }))}`, phCol(id))
-    + sts([st('Weeks', `${W.length}`, null, `${pastW.length} started`), st('Target hours', hm(tgt)), st('Target so far', pastW.length ? hm(tgtSoFar) : null), st('Done so far', pastW.length ? hm(doneSoFar) : null, null, tgtSoFar ? `${Math.round(doneSoFar / tgtSoFar * 100)}% of target` : ''), st('Recovery weeks', `${W.filter(w => w.recovery_week).length}`)])
-    + extra.map(([k, v]) => `<p class="sub"><b>${esc(zlbl(k))}:</b> ${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</p>`).join('')
-    + h3('Weeks') + W.map(w => `<div class="mini lk"${ddA('wk:' + w.week)}><span class="mm" style="width:40px">W${esc(w.week)}</span><span class="tt"><span class="hb2" style="width:${(isNum(w.target_hours) ? w.target_hours : 0) / mx * 100}%;background:${phCol(id)}"></span></span><span class="mm">${w.start <= t ? esc(hm(wkMin(w))) + ' / ' : ''}${isNum(w.target_hours) ? esc(hh(w.target_hours)) : '—'}</span>${w.recovery_week ? '<span class="pill eq">Recovery</span>' : ''}</div>`).join('');
+  const W = D.weeks.filter(w => w.phase === id), cur = curWeekNo(), mx = Math.max(1, ...W.map(w => isNum(w.target_hours) ? w.target_hours : 0)), d = x => fd(x, { day: 'numeric', month: 'short', year: 'numeric' });
+  return ddH(esc(p.name), esc(`${plural(W.length, 'week')}, ${d(p.start)} to ${d(p.end)}`)) + phaseBody(p, cur >= p.week_from && cur <= p.week_to) + h3('Weeks') + `<div class="pwl">${W.map(w => weekRow(w, cur, mx)).join('')}</div>`;
 }
-
 function ddZone(sp) {
   const types = Object.keys(TEST_SPORT).filter(k => TEST_SPORT[k] === sp), cur = curWeekNo();
   const T = arr(D.tests).filter(x => x && (types.includes(x.test) || x.sport === sp)).sort((a, b) => (a.week ?? 0) - (b.week ?? 0)), next = T.find(x => !x.done), done = T.filter(x => x.done).reverse();
@@ -2490,7 +2513,7 @@ function focusKey() {
   const a = document.activeElement, root = $('#app'); if (!a || !root?.contains?.(a)) return null;
   if (a.id) return { q: '#' + a.id, s: a.selectionStart, e: a.selectionEnd };
   if (a.getAttribute('aria-label')) return { q: `${a.tagName.toLowerCase()}[aria-label="${CSS.escape(a.getAttribute('aria-label'))}"]` };
-  const k = ['data-dd', 'data-off', 'data-wk', 'data-pw', 'data-range', 'data-hsp'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
+  const k = ['data-dd', 'data-off', 'data-wk', 'data-goweek', 'data-pk', 'data-range', 'data-hsp'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
 }
 const WIDE = ['today', 'week', 'history'], UNDER = { tests: 'plan', rules: 'plan', log: 'plan', history: 'trends', reads: 'today' }; // two columns on a wide screen; which tab a sub-page belongs to
 function render() {
@@ -2500,7 +2523,7 @@ function render() {
   header();
   const r = route(), nr = UNDER[r] || r, root = $('#app'), fk = focusKey(), imp = { v: $('#imp')?.value, t: $('#impMsg')?.textContent, c: $('#impMsg')?.className };
   document.querySelectorAll('nav.tabs a').forEach(a => a.getAttribute('href') === '#' + nr ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-  root.classList.toggle('wide', WIDE.includes(r)); $('.top .in')?.classList.toggle('wide', WIDE.includes(r));
+  root.classList.toggle('fresh', isFresh); isFresh = false; root.classList.toggle('wide', WIDE.includes(r)); $('.top .in')?.classList.toggle('wide', WIDE.includes(r));
   let html;
   try { html = ROUTES[r](); } catch (e) { console.error(e); html = `<div class="empty">This screen could not be drawn from the current data.<br><span class="sub">${esc(e.message)}</span></div>`; }
   root.innerHTML = (NOTE ? `<div class="banner">${esc(NOTE)}</div>` : '') + html;
@@ -2510,8 +2533,21 @@ function render() {
   ensureWx();
   if (DDS.length) ddDraw(true); // new data: refresh the open detail in place
 }
-let pendingWeek = null, swDir = 0;
-window.addEventListener('hashchange', () => { weekSel = pendingWeek; pendingWeek = null; nutSel = null; logAll = false; Object.assign(HS, { m: null, q: '', sp: '', n: 30 }); render(); window.scrollTo(0, 0); swIn(); });
+// Opens a week on its own screen. From inside a sheet the sheet closes first, so Back does not run into it.
+function goWeek(n) {
+  const go = () => { if (route() === 'week') { weekSel = n; render(); window.scrollTo(0, 0); } else { pendingWeek = n; location.hash = 'week'; } };
+  if (!DDS.length) return go();
+  window.addEventListener('popstate', go, { once: true }); ddClose();
+}
+let pendingWeek = null, swDir = 0, isFresh = true; // isFresh: the next draw is the first of a screen, so its rings and bars may fill
+// Going back returns to the same place on the page. A new page starts at its top.
+const PAGES = {}; let pageId = 0, pageN = 0;
+try { window.history.scrollRestoration = 'manual'; pageId = pageN = window.history.state?.pg || 0; window.history.replaceState({ pg: pageId }, ''); } catch {}
+window.addEventListener('hashchange', () => {
+  PAGES[pageId] = { y: window.scrollY, week: weekSel }; const pg = window.history.state?.pg, old = pg != null ? PAGES[pg] : null;
+  pageId = pg ?? ++pageN; if (pg == null) try { window.history.replaceState({ ...window.history.state, pg: pageId }, ''); } catch {}
+  weekSel = old ? old.week : pendingWeek; pendingWeek = null; nutSel = null; logAll = false; Object.assign(HS, { m: null, q: '', sp: '', n: 30 }); isFresh = !old; render(); window.scrollTo(0, old?.y || 0); swIn();
+});
 // Swipe left or right on a screen for the next or previous tab, in the order of the tab bar. The page follows the finger,
 // slides out on release and the next one slides in from the other side; a short or slow drag springs back.
 // Not on charts (a finger there reads the values), form fields or rows that scroll sideways, not while a detail sheet
@@ -2560,8 +2596,8 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('click', async e => {
   if (e.target.id === 'dd') return ddClose();
-  // A tap on the chart itself shows its popup; only the popup's Details button opens a sheet.
-  if (e.target.closest('.fig') && !e.target.closest('.fig [data-dd]')) return;
+  // A tap on the chart itself shows its popup; only the button in the popup opens something.
+  if (e.target.closest('.fig') && !e.target.closest('.fig [data-dd],.fig button')) return;
   if (e.target.closest('[data-ddclose]')) return ddClose();
   if (e.target.closest('[data-ddback]')) return ddBack();
   const wa = e.target.closest('[data-wa]'); if (wa) return waClick(wa);
@@ -2582,8 +2618,8 @@ document.addEventListener('click', async e => {
   else if ('logall' in t.dataset) { logAll = true; render(); }
   else if (t.dataset.nmove) { const ds = nutView(), k = nutCur(ds) + +t.dataset.nmove; if (ds[k]) nutPick(ds[k].date); }
   else if (t.dataset.wk) { weekSel = +t.dataset.wk; render(); }
-  else if (t.dataset.pw) { const n = +t.dataset.pw; planOpen = planOpen === n ? null : n; render(); }
-  else if (t.dataset.goweek) { pendingWeek = +t.dataset.goweek; location.hash = 'week'; }
+  else if (t.dataset.pk) { planKey = t.dataset.pk; render(); }
+  else if (t.dataset.goweek) goWeek(+t.dataset.goweek);
   else if (t.dataset.range) { range = t.dataset.range; render(); }
   else if (t.id === 'impGo' || t.id === 'impCheck') {
     const m = $('#impMsg'); m.className = 'msg'; let obj;
