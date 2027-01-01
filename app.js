@@ -140,6 +140,7 @@ const dashes = t => String(t).replace(/\s*-\s*(?=\d)/g, '–').replace(/<=\s*/g,
 const rng = (v, u) => Array.isArray(v) ? (v.length === 2 && v.filter(isNum).length === 1 ? `${isNum(v[1]) ? '≤' : '≥'} ${isNum(v[1]) ? v[1] : v[0]} ${u}` : v.filter(isNum).length === 2 ? `${v[0]}–${v[1]} ${u}` : null) : isNum(v) ? `≤ ${v} ${u}` : (v ? dashes(v) + (/\d$/.test(String(v)) ? ` ${u}` : '') : null);
 // "Z3 (HR) / Z1 (pace)" names two zones for one easy step. It shows as an effort word, not as a zone colour that says "hard".
 const TWO_ZONES = /Z\s*[1-5]\b[^/]*\/\s*Z\s*[1-5]/i;
+const ALL_OUT = /\ball[- ]out\b/i;
 const stepZ = x => TWO_ZONES.test(x?.zone || '') ? null : zNum(x?.zone);
 // The coach's steps, minus a pace copied by mistake from the easy steps onto a hard one (the data check lists it for the coach).
 const stepsOf = s => { const L = s.workout && typeof s.workout === 'object' ? arr(s.workout.steps) : [], F = L.filter(Boolean); return L.map(x => x && Coach.wrongPace(F, x) ? { ...x, pace: null } : x); };
@@ -160,8 +161,8 @@ function zoneFill(sport, z, date) {
 }
 // One step, as the view draws it: chips + rest + a level for the intensity graph.
 function mkStep(sport, x, date) {
-  const two = TWO_ZONES.test(x.zone || ''), ch = [], z = stepZ(x), zf = zoneFill(sport, z, date);
-  if (two) ch.push(['Effort', x.kind === 'work' && !/\beasy\b/i.test(x.text || '') ? 'Steady' : 'Easy', ZCOL[2]]); else if (z) ch.push(['Zone', `Z${z}`, ZCOL[z]]);
+  const two = TWO_ZONES.test(x.zone || ''), ch = [], z = stepZ(x), max = ALL_OUT.test(x.text || ''), zf = max ? {} : zoneFill(sport, z, date); // a test is all out: no range to aim for
+  if (two) ch.push(['Effort', x.kind === 'work' && !/\beasy\b/i.test(x.text || '') ? 'Steady' : 'Easy', ZCOL[2]]); else if (max) ch.push(['Effort', 'All out']); else if (z) ch.push(['Zone', `Z${z}`, ZCOL[z]]);
   const hr = x.hr_bpm ?? x.hr ?? zf.hr; if (hr != null && hr !== '') ch.push(['HR', rng(hr, 'bpm')]);
   const ftp = Coach.zonesAt(D, 'bike', date).ftp;
   const pw = x.power_w ?? x.power ?? (Array.isArray(x.pct_ftp) && isNum(ftp) ? x.pct_ftp.map(p => Math.round(p / 100 * ftp)) : null) ?? zf.w;
@@ -302,7 +303,8 @@ function figList(s, adj) {
   const time = () => isStrength(s) || isExtra(s) ? add(s.planned_min > 0 ? String(min ?? s.planned_min) : '', 'minutes') : add(hm(min ?? s.planned_min), 'time', min ? { was: hm(s.planned_min) } : {}), dist = () => e && (sp === 'swim' ? add(`${e.by === 'usual' || min ? '~' : ''}${(e.by === 'usual' || min ? Math.round(km * 20) * 50 : Math.round(km * 1000)).toLocaleString('en-US')}`, 'metres') : add(`~${km >= 20 ? Math.round(km) : r1(km)}`, 'km, expected'));
   const pace = () => sp === 'run' && !hard ? add(num(paceTxt(s) || tgt('Pace')), 'min/km, expected') : add(num(tgt('Pace')), sp === 'swim' ? 'per 100 m' : 'min/km'), hr = () => add(num(tgt('HR')), 'bpm'), reps = () => set && add(set.amt.replace(/ (min|m|s)$/, ''), `${{ min: 'min', m: 'metres', s: 'sec' }[/ (min|m|s)$/.exec(set.amt)?.[1]] || ''}, main set`.replace(/^, /, ''));
   const cad = () => add(num(tgt(sp === 'run' ? 'Cadence' : 'RPM')), sp === 'run' ? 'steps/min' : 'rpm'), pw = () => add(num(tgt('Power')), 'watts'), rest = (...K) => K.forEach(k => add(w.tg.find(c => c[0] === k)?.[1], k.toLowerCase()));
-  for (const f of sp === 'swim' ? [dist, reps, pace, time] : sp === 'run' ? (hard ? [time, reps, hr, pace, dist, cad] : [time, hr, dist, pace, cad]) : sp === 'bike' ? (hard ? [time, reps, pw, cad, hr, dist] : [time, hr, pw, cad, dist]) : [time, dist, () => rest('Rounds', 'Reps', 'Rest')]) f();
+  const top = P.filter(x => ALL_OUT.test(x.text) || x.ch.some(c => c[1] === 'All out')), test = () => top.length && add(top.map(x => x.amt.replace(/ (min|m)$/, '')).join(' + '), `${/ m$/.test(top[0].amt) ? 'metres' : 'min'}, all out`);
+  for (const f of top.length ? [time, test, dist] : sp === 'swim' ? [dist, reps, pace, time] : sp === 'run' ? (hard ? [time, reps, hr, pace, dist, cad] : [time, hr, dist, pace, cad]) : sp === 'bike' ? (hard ? [time, reps, pw, cad, hr, dist] : [time, hr, pw, cad, dist]) : [time, dist, () => rest('Rounds', 'Reps', 'Rest')]) f();
   if (L.length < 4 && core?.ch.some(c => c[0] === 'RPE')) add(tgt('RPE'), 'effort, of 10');
   return L;
 }
@@ -315,7 +317,7 @@ function groupSets(w) {
   }
   return out;
 }
-const figBox = L => L.length ? `<div class="figs n${Math.min(L.length, 5)}">${L.map(f => `<div><b>${f.was ? `<s>${esc(f.was)}</s> ` : ''}${esc(f.v)}</b><small>${esc(f.l)}</small></div>`).join('')}</div>` : '';
+const figBox = L => L.length ? `<div class="figs n${Math.min(L.length, 5)}">${L.map(f => `<div${String(f.v).length + (f.was ? String(f.was).length : 0) > 8 ? ' class="lv"' : ''}><b>${f.was ? `<s>${esc(f.was)}</s> ` : ''}${esc(f.v)}</b><small>${esc(f.l)}</small></div>`).join('')}</div>` : ''; // a long value gets smaller figures, so it never runs into the next one
 // A step note of up to NOTE_MAX characters is a cue and stays on the step. Longer ones are the coach's reasoning: they fold away in the detail sheet.
 const NOTE_MAX = 70, AIM = { run: ['HR', 'Pace'], bike: ['Power', 'HR'], swim: ['Pace', 'RPE'] };
 // One row per step: how long, what, and the target. full: the sheet adds the remaining targets and the coach's cue.
@@ -340,7 +342,7 @@ function wkView(s, card, adj) {
   const lone = card && F.length === 1 && cue ? `${F[0].v} ${F[0].l}. ` : ''; // one number does not need a grid of its own
   return `<div class="wo">${lone ? '' : figBox(card ? F.slice(0, 4) : F)}${shape(w.steps)}
     ${w.steps.length && !one ? stepRows(s, w, !card, cut) : ''}${cue && !(card && cue.length < 6) ? `<p class="cue">${esc(lone + cue)}.${one && !card && w.steps[0].note && w.steps[0].note.length <= NOTE_MAX ? ` ${esc(w.steps[0].note)}` : ''}</p>` : ''}
-    ${plan && cond.length ? `<div class="cnd">${card ? '' : '<b>The coach’s conditions</b>'}${cond.map(c => `<p>${esc(c)}</p>`).join('')}</div>` : ''}
+    ${plan && cond.length ? `<div class="cnd">${card ? '' : '<b>Conditions</b>'}${cond.map(c => `<p>${esc(c)}</p>`).join('')}</div>` : ''}
     ${!card && w.garmin ? `<div class="gm">On your watch: <b>${esc(w.garmin)}</b></div>` : ''}
     ${!card && (uniq.length || s.description) ? `<details class="dfull"><summary>Coach’s notes</summary>${uniq.length ? `<ul class="wn">${uniq.map(([k, n]) => `<li>${k ? `<b>${esc(k)}:</b> ` : ''}${esc(n)}</li>`).join('')}</ul>` : ''}${s.description ? `<div class="desc ddesc">${esc(s.description)}</div>` : ''}</details>` : ''}
   </div>`;
@@ -452,7 +454,7 @@ function lapsBlock(s) {
   return h3(`Sets and laps · ${L.length}`) + graph + sum + (common.length ? `<p class="sub lapn">All laps: ${esc(common.filter(p => !common.some(q => q !== p && q.includes(p))).join('; '))}</p>` : '') + `<ol class="stp laps">${rows}</ol>`;
 }
 // Result of a done session as symbol + score (never colour alone); other sessions keep their status word.
-const VSYM = { on_target: '✓', harder: '▲', easier: '▼', partial: '◐', missed: '✕' };
+const VSYM = { on_target: '✓', harder: '▲', easier: '▼', partial: '<svg class="hc" viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5 .8a4.2 4.2 0 0 0 0 8.4z" fill="currentColor"/></svg>', missed: '✕' };
 function resPill(s) {
   const r = s.review, v = s.status === 'done' && r && VERDICT[r.verdict];
   if (!v) return statusPill(s);
@@ -553,7 +555,7 @@ const safe = (name, fn) => { try { return fn() || ''; } catch (e) { console.erro
 const keep = { get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 // "Run threshold 3x8 (quality)" -> "Run threshold 3x8": the star already says it is a key session.
 // "Long run 80" with 80 planned minutes -> "Long run": the time is always written beside it.
-const titleOf = s => (s.title || '').replace(/\s*\(quality\)/i, '').replace(/\s+(\d+)(?:\s*min)?\s*$/i, (m, n) => +n === s.planned_min || (s.sport === 'swim' && +n >= 400) ? '' : m).trim() || SPORT_WORD[s.sport] || 'Session';
+const titleOf = s => (s.title || '').replace(/\s*\((?:quality|extra)\)/i, '').replace(/\s+(\d+)(?:\s*min)?\s*$/i, (m, n) => +n === s.planned_min || (s.sport === 'swim' && +n >= 400) ? '' : m).trim() || SPORT_WORD[s.sport] || 'Session';
 // A session's title with its sport's icon in front (HTML, already escaped).
 const icoTitle = s => `${spIc(s.sport, 1)}${esc(titleOf(s))}`;
 const star = s => isKey(s) ? '<i class="ks" role="img" aria-label="Key session">★</i>' : '';
@@ -579,7 +581,7 @@ function adjustBox(s) {
   return `<div class="adj" style="--fc:var(--${a.flag})"><b>${esc(a.head)}</b><p>${esc(a.why)}${a.twice ? ' Second red morning in a row: rest is the better choice.' : ''}</p><small>${a.own ? 'From the coach’s conditions.' : 'From the plan’s rules.'} The coach has the last word.</small>${moves ? `<button class="lnkb" data-own="${id}" data-on="1">I’m doing it as planned</button>` : ''}</div>`;
 }
 function actions(s) {
-  if (s.date !== today() || s.review || !['planned', 'done'].includes(s.status || 'planned')) return '';
+  if (s.date !== today() || s.review || s.draft || !['planned', 'done'].includes(s.status || 'planned')) return '';
   const id = sesId(s), told = toldAt(id);
   return `<div class="acts"><button class="btn ghost" data-dd="${esc('tell:s:' + id)}">${told ? `✓ Coach told ${esc(told)}` : 'Tell the coach'}</button></div>`;
 }
@@ -642,9 +644,8 @@ function restTip() {
 // The next sessions. The first one says what to aim for; the rest are one line each.
 function nextCard() {
   const t = today(), n = curWeekNo(), A = D.sessions.filter(x => x.date > t && x.status === 'planned' && x.date <= ymd(addD(pd(t), 7))).slice(0, 3), nx = D.weeks.find(w => w.week === n + 1);
-  const aim = s => figList(s).filter(f => !/^(time|minutes)$/.test(f.l)).slice(0, 2).map(f => `${f.v} ${f.l.split(',')[0]}`).join(' · ');
   const note = s => { const L = Coach.longestBefore(D, s), only = Coach.condFor(s.workout?.conditions, 'yellow').find(c => c.only); return [L && ['long', 'easy'].includes(kindOf(s)) && s.planned_min > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '', only ? `${only.text}.` : ''].filter(Boolean).join(' '); };
-  const row = (s, i) => { const d = pd(s.date), q = i ? '' : note(s); return `<div class="nxr"${ddA('s:' + sesId(s))}><time>${esc(fd(s.date, { weekday: 'short' }))}<b>${d.getDate()}</b></time>${spIc(s.sport, 1)}<div><b>${esc(titleOf(s))} ${star(s)}</b><small>${esc(aim(s))}</small></div><em>${[s.start, lenTxt(s) || (s.planned_min ? `${s.planned_min} min` : '')].filter(Boolean).map((x, k) => k ? `<small>${esc(x)}</small>` : esc(x)).join('')}</em>${q ? `<small class="nxq">${esc(q)}</small>` : ''}</div>`; };
+  const row = (s, i) => { const d = pd(s.date), q = i ? '' : note(s); return `<div class="nxr"${ddA('s:' + sesId(s))}><time>${esc(fd(s.date, { weekday: 'short' }))}<b>${d.getDate()}</b></time>${spIc(s.sport, 1)}<div><b>${esc(titleOf(s))} ${star(s)}</b><small>${esc(aimOf(s))}</small></div><em>${[s.start, lenTxt(s) || (s.planned_min ? `${s.planned_min} min` : '')].filter(Boolean).map((x, k) => k ? `<small>${esc(x)}</small>` : esc(x)).join('')}</em>${q ? `<small class="nxq">${esc(q)}</small>` : ''}</div>`; };
   // Near the end of a week, the coach may not have written the next one yet. The app's draft is there to look at.
   const gap = nx && nx.start <= ymd(addD(pd(t), 3)) && !Coach.weekSes(D, n + 1).some(s => !isExtra(s)) ? `<button class="nxr dr" data-goweek="${n + 1}"><time>${esc(fd(nx.start, { weekday: 'short' }))}<b>${pd(nx.start).getDate()}</b></time>${ico(DRAFT, 'var(--tint)', 24)}<div><b>Week ${n + 1} is not written yet</b><small>The app’s draft is ready</small></div><em>›</em></button>` : '';
   return A.length || gap ? `<h2>Next</h2><section class="card nxc">${A.map(row).join('')}${gap}</section>` : '';
@@ -738,39 +739,104 @@ function scrToday() {
   ${safe('food', nutTodayCard)}
   ${todayList()}</div></div>`;
 }
-// The week in numbers, worked out here so the coach doesn't have to write it.
-function weekStats(T, a, b) {
-  const t = today(), main = T.ss.filter(s => !isExtra(s)), due = main.filter(s => s.date < t || (s.date === t && s.status !== 'planned')), done = due.filter(s => s.status === 'done');
-  const score = avg(done.map(s => s.review?.score)), sl = avg(D.daily.filter(x => x.date >= a && x.date <= b && x.date <= t).map(x => x.sleep_hours));
-  return `<div class="mx3"><div><small>Sessions</small><b>${done.length}/${main.length}</b><span>done</span></div><div><small>Avg score</small><b>${score != null ? r1(score) : '—'}</b><span>out of 10</span></div><div><small>Avg sleep</small><b>${sl != null ? hh(sl) : '—'}</b><span>a night</span></div></div>`;
+// ---------- the week ----------
+// Days you can't train: kept on this phone until they have passed. The draft and the moves work around them.
+const offDays = () => arr(keep.get('im_off')).filter(d => d >= today());
+const offIn = n => { const [a, b] = weekRange(n); return offDays().filter(d => d >= a && d <= b); };
+function offSet(d) { const L = offDays(); keep.set('im_off', (L.includes(d) ? L.filter(x => x !== d) : [...L, d]).sort()); }
+// Seven taps, one for each day of the week. A day that has passed is locked.
+function offRow(n) {
+  const [a] = weekRange(n), t = today(), O = offIn(n);
+  return `<div class="ofr" role="group" aria-label="Days you can’t train">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = ymd(addD(pd(a), i)), on = O.includes(d); return `<button data-off="${d}" aria-pressed="${on}"${d < t ? ' disabled' : ''} aria-label="${esc(fd(d))}"><small>${esc(fd(d, { weekday: 'short' }))}</small><b>${pd(d).getDate()}</b></button>`; }).join('')}</div>`;
 }
-// Each sport against its own plan.
-function sportBars(all, lk, ahead) {
-  const ss = all.filter(s => !isExtra(s)), ex = extraRows(all.filter(isExtra), lk); if (!ss.length && ex) return ex;
+// The app's draft for a coming week the coach has not written. What the coach did write stays, the draft fills the rest.
+let DR = null;
+function draftOf(n) {
+  const [a, b] = weekRange(n), t = today(); if (!a || b < t || Coach.weekSes(D, n).filter(s => !isExtra(s)).length >= (a <= t ? 1 : 4)) return null;
+  const off = offIn(n), late = new Date().getHours() >= 19, key = [n, t, late, ...off].join('|');
+  if (DR?.key !== key || DR.d !== D) DR = { key, d: D, dr: Plan.draft(D, n, t, { off, late }) };
+  return DR.dr && (DR.dr.sessions.length || DR.dr.dropped.length) ? DR.dr : null;
+}
+// What the draft changes against the season plan, with the reason once for all the sessions it holds for.
+function draftWhy(dr) {
+  const list = L => { const G = new Map(); for (const [why, say] of L) G.set(why, [...(G.get(why) || []), say]); return `<ul class="drw">${[...G].map(([why, x]) => `<li><b>${esc(x.join('. '))}</b><small>${esc(why.replace(/\.$/, ''))}</small></li>`).join('')}</ul>`; };
+  return (dr.dropped.length ? list(dr.dropped.map(x => [x.why, `Left out: ${x.label}`])) : '') + (dr.changes.length ? `<details class="rmr"${ddKeep('drw')}><summary>Why it is not exactly the season plan</summary>${list(dr.changes.map(c => [c.why, `${c.label} ${c.to} min, not ${c.from}`]))}</details>` : '');
+}
+function draftCard(n, dr) {
+  const told = toldAt('week:' + n), some = dr.have.length;
+  return `<section class="card drc"><div class="drh">${ico(DRAFT, 'var(--tint)', 26)}<div><b>${dr.outline ? 'An outline' : some ? 'Partly written' : 'The app’s draft'}</b><p>${dr.outline ? 'The season plan, laid out on days. The coach writes the real week closer to it, after what you have done.' : `${some ? 'The coach has started this week. The app drafted the rest' : 'The coach has not written this week yet. This is a draft'} from the season plan, your last weeks and our rules.`}</p></div></div>
+    <p class="drq">Not free on a day? Tap it and the week moves.</p>${offRow(n)}
+    ${dr.outline ? '' : `<button class="btn"${ddA('tell:week:' + n).replace(' role="button" tabindex="0"', '')}>${told ? `✓ Copied at ${esc(told)} · open again` : 'Send it to the coach'}</button>`}${draftWhy(dr)}</section>`;
+}
+// The week as seven columns. Height = time, full = done, pale = planned, grey = skipped.
+const wkLen = s => s.status === 'done' ? Coach.sesMin(s) || s.planned_min || 0 : s.planned_min || 0;
+function weekShape(days, L) {
+  const t = today(), by = days.map(d => L.filter(s => s.date === d)), sum = A => A.reduce((x, s) => x + wkLen(s), 0), mx = Math.max(60, ...by.map(sum)), cls = s => s.status === 'done' ? 'y' : s.status === 'skipped' || s.status === 'moved' ? 'x' : 'p';
+  return `<div class="wsh">${days.map((d, i) => { const A = by[i], v = sum(A.filter(s => cls(s) !== 'x')); return `<span${d === t ? ' class="now"' : ''}${ddA('day:' + d)} aria-label="${esc(`${fd(d)}: ${A.map(s => `${titleOf(s)} ${s.status || 'planned'}`).join(', ') || 'rest'}${v ? `, ${hm(v)}` : ''}`)}"><em><small>${v ? hm(v) : ''}</small>${[...A].reverse().map(s => `<i class="${cls(s)}" style="height:${Math.max(4, Math.round(wkLen(s) / mx * 76))}px;--s:${sc(s.sport)}"></i>`).join('')}</em><small>${esc(fd(d, { weekday: 'narrow' }))}</small></span>`; }).join('')}</div>`;
+}
+// Each sport against its own plan, all on one time scale. The notch is 80%: enough for that sport to move up next week.
+function sportBars(all, lk, ahead, notch) {
+  const ss = all.filter(s => !isExtra(s)), ex = extraRows(all.filter(isExtra), lk); if (!ss.length) return ex || '<div class="nd">No sessions this week</div>';
   const per = {}; for (const s of ss) { const k = s.sport || 'other'; per[k] ??= { p: 0, d: 0, n: 0, dn: 0 }; per[k].p += planMin(s); per[k].d += doneMin(s); per[k].n++; per[k].dn += s.status === 'done' ? 1 : 0; }
-  const top = Math.max(1, ...Object.values(per).map(x => x.p));
-  const cnt = k => { const { n, dn } = per[k]; return `<div class="srow lk"${lk ? ddA('sp:' + k) : ''}><span class="chip" style="--c0:${sc(k)}">${spIc(k)}${esc(SPORT_NAME[k])}</span>
-      <span class="n">${ahead ? `<b>${plural(n, 'session')}</b>` : `<b>${dn}</b> of ${n} done${dn >= n ? ' <span class="ok">✓</span>' : ''}`}</span></div>`; };
-  return (Object.keys(per).sort((x, y) => SPORTS.indexOf(x) - SPORTS.indexOf(y)).map(k => k === 'rings' ? cnt(k) : `<div class="srow lk"${lk ? ddA('sp:' + k) : ''}><span class="chip" style="--c0:${sc(k)}">${spIc(k) || '<span class="dot"></span>'}${esc(SPORT_NAME[k] || k)}</span>
-      <span class="n">${ahead ? `<b>${hm(per[k].p)}</b>` : `<b>${hm(per[k].d)}</b> / ${hm(per[k].p)}${per[k].p && per[k].d >= per[k].p ? ' <span class="ok">✓</span>' : ''}`}</span>
-      ${ahead ? `<div class="track"><i style="width:${per[k].p / top * 100}%;background:${sc(k)}"></i></div></div>` : `<div class="track"><i class="pl" style="width:100%;background:${sc(k)}"></i><i style="width:${per[k].p ? Math.min(100, per[k].d / per[k].p * 100) : per[k].d ? 100 : 0}%;background:${sc(k)}"></i></div></div>`}`).join('') || '<div class="nd">No sessions this week</div>') + ex;
+  const top = Math.max(1, ...Object.values(per).map(x => Math.max(x.p, x.d)));
+  return Object.keys(per).sort((x, y) => SPORTS.indexOf(x) - SPORTS.indexOf(y)).map(k => { const { p, d, n, dn } = per[k], ring = k === 'rings', ok = !ahead && (ring ? dn >= n : p && d >= p * .995), pc = v => (v / top * 100).toFixed(1);
+    return `<div class="spb"${lk ? ddA('sp:' + k) : ''} style="--s:${sc(k)}">${spIc(k) || '<span class="dot"></span>'}<span>${esc(SPORT_NAME[k] || k)}</span>${ring ? `<u class="dts">${Array.from({ length: n }, (_, i) => `<i${i < dn ? ' class="y"' : ''}></i>`).join('')}</u>` : `<u><i style="width:${pc(p)}%"></i>${ahead ? '' : `<i class="y" style="width:${pc(d)}%"></i>`}${notch && p ? `<s style="left:${pc(p * .8)}%"></s>` : ''}</u>`}<em>${ring ? (ahead ? n : `<b>${dn}</b> of ${n}`) : ahead ? `<b>${hm(p)}</b>` : `<b>${hm(d)}</b> of ${hm(p)}`}${ok ? '<span class="ok">✓</span>' : ''}</em></div>`; }).join('') + ex;
 }
 // Extras: time done, load and calories. No target and no bar, because nothing is asked of them.
 function extraRows(ss, lk) {
   if (!ss.length) return '';
   const R = formModel().R;
-  return `<p class="sub" style="margin:12px 0 2px">Extra · not in the weekly hours</p>` + Coach.EXTRA.filter(k => ss.some(s => s.sport === k)).map(k => {
+  return Coach.EXTRA.filter(k => ss.some(s => s.sport === k)).map(k => {
     const L = ss.filter(s => s.sport === k), dn = L.filter(s => s.status === 'done'), pl = L.filter(s => (s.status || 'planned') === 'planned').length;
     const lds = dn.map(s => sesLoad(s, R)).filter(Boolean), ld = lds.reduce((a, x) => a + x.v, 0), cal = dn.reduce((a, s) => a + (smVal(s, 'calories') || 0), 0);
-    const sub = [ld ? `load ${lds.some(x => x.est) ? '~' : ''}${Math.round(ld)}` : '', cal ? `${kc(cal)} kcal` : '', dn.length && pl ? `${pl} planned` : ''].filter(Boolean).join(' · ');
-    return `<div class="srow lk"${lk ? ddA('sp:' + k) : ''}><span class="chip" style="--c0:${sc(k)}">${spIc(k)}${esc(SPORT_NAME[k])}</span>
-      <span class="n">${dn.length ? `<b>${hm(dn.reduce((a, s) => a + extraMin(s), 0))}</b> done` : pl ? `${pl} planned` : 'Skipped'}</span>${sub ? `<span class="sub" style="grid-column:1/-1">${sub}</span>` : ''}</div>`; }).join('');
+    const sub = ['extra', ld ? `load ${lds.some(x => x.est) ? '~' : ''}${Math.round(ld)}` : '', cal ? `${kc(cal)} kcal` : '', dn.length && pl ? `${pl} planned` : ''].filter(Boolean).join(' · ');
+    return `<div class="spb ex"${lk ? ddA('sp:' + k) : ''}>${spIc(k)}<span>${esc(SPORT_NAME[k])}</span><u>${esc(sub)}</u><em>${dn.length ? `<b>${hm(dn.reduce((a, s) => a + extraMin(s), 0))}</b>` : pl ? 'planned' : 'skipped'}</em></div>`; }).join('');
+}
+// What the week comes to, its shape over the days, and each sport against its plan.
+function weekSum(n, T, L, days, dr) {
+  const [a, b] = weekRange(n), t = today(), ahead = a > t, main = L.filter(s => !isExtra(s)), total = dr ? dr.total : T.planned, K = ahead || dr ? null : Coach.weekCheck(D, n, t);
+  const due = main.filter(s => s.date < t || (s.date === t && s.status !== 'planned')), done = due.filter(s => s.status === 'done'), score = avg(done.map(s => s.review?.score)), sl = avg(D.daily.filter(x => x.date >= a && x.date <= b && x.date <= t).map(x => x.sleep_hours));
+  const head = ahead || dr ? `<b>${esc(hrs(total || T.target) ?? '—')}</b><span>${total ? 'planned' : 'in the season plan'}</span>${total && T.target && Math.abs(total - T.target) > 4 ? `<em>season plan ${esc(hrs(T.target))}</em>` : ''}`
+    : `<b>${esc(hrs(T.done) ?? '0:00')}</b><span>${T.ref ? `of ${esc(hrs(T.ref))}` : 'done'}</span>${T.pct != null ? `<em>${T.pct}%</em>` : ''}`;
+  return `<section class="card wsm"${ddA('wk:' + n)}><div class="wsh0">${head}</div>${main.length || L.length ? weekShape(days, L) : ''}${L.length ? `<div class="spbs">${sportBars(L, true, ahead || !!dr, K && K.sports.length && !T.w?.recovery_week)}</div>` : ''}
+    ${!ahead && !dr && done.length ? figBox([{ v: `${done.length} of ${main.length}`, l: 'sessions' }, ...(score != null ? [{ v: String(r1(score)), l: 'average score' }] : []), ...(sl != null ? [{ v: hh(sl), l: 'sleep a night' }] : [])]) : ''}</section>`;
+}
+// The numbers of a session that fit under its name in a list.
+const UNIT = { metres: 'm', 'per 100 m': '/100 m', 'min/km': '/km', watts: 'W' };
+const KEYFIG = { swim: /^per 100/, run: /^min\/km/, bike: /^watts/ }; // the one number that says how a session went
+const aimOf = (s, k = 2) => (s.status === 'done' ? (F => [...F].sort((a, b) => KEYFIG[s.sport]?.test(b.l) - KEYFIG[s.sport]?.test(a.l)).slice(0, scoreTxt(s) ? 1 : 2))(doneFigs(s).filter(f => !/^(time|of |minutes)/.test(f.l))) : figList(s)).filter(f => !/^(time|of |minutes)/.test(f.l)).slice(0, k).map(f => { const u = f.l.split(',')[0]; return `${f.l === 'load' ? 'load ' : ''}${f.v}${f.l === 'load' ? '' : ` ${UNIT[u] || u}`}`; }).join(' · ');
+const scoreTxt = s => { const v = s.status === 'done' && !isExtra(s) && VERDICT[s.review?.verdict]; return v ? `<span style="color:${v[1]}" aria-label="${esc(v[0])}">${VSYM[s.review.verdict]}${isNum(s.review.score) ? ` ${esc(s.review.score)}/10` : ''}</span>` : ''; };
+// One session in a list: what it is, its numbers, and the time against the plan.
+function wkRow(s, n, tag) {
+  const st = s.status || 'planned', off = st === 'skipped' || st === 'moved', k = Coach.weekOfSes(D, s), dn = st === 'done', len = isStrength(s) ? (isNum(s.actual?.min) && dn ? `${Math.round(s.actual.min)} min` : s.planned_min ? `${s.planned_min} min` : '') : lenTxt(s), q = dn ? quotaTxt(s) : '', late = st === 'planned' && !s.draft && (s.date < today() || (s.date === today() && s.start && Coach.toMin(s.start) + (s.planned_min || 60) < nowMin() - 120));
+  const sub = [scoreTxt(s), ...[off ? [cap1(st), s.note].filter(Boolean).join(' · ') : aimOf(s), k !== n && k != null && !s.draft ? `counts for week ${k}` : '', late ? 'nothing logged yet' : ''].map(esc)].filter(Boolean).join(' · ');
+  return `<div class="wkr${off ? ' x' : ''}"${ddA('s:' + sesId(s))}>${spIc(s.sport, 1)}<div><b><u>${esc(titleOf(s))}</u> ${star(s)}${tag ? '<span class="dtg">Draft</span>' : ''}</b>${sub ? `<small>${sub}</small>` : ''}</div><em>${st === 'planned' && s.start ? `${esc(s.start)}<small>${esc(len)}</small>` : `${esc(len)}${q ? `<small>of ${esc(q)}</small>` : ''}`}</em></div>`;
+}
+// A day's food in one quiet line: what was eaten, or the plan for a day ahead. The day itself opens the rest.
+function foodLine(x, d) {
+  const n = x?.nutrition, P = Coach.foodPlan(n), ate = d <= today() && isNum(n?.kcal_in) ? n.kcal_in : null; if (ate == null && !P) return '';
+  return `<p class="wkc"${ddA('day:' + d)}>${ate != null ? `${kc(ate)} kcal eaten${P ? `, planned ~${kc(P.kcal)}` : ''}` : `Eat ~${kc(P.kcal)} kcal (est.)`}</p>`;
+}
+function weekDays(n, T, L, days, dr) {
+  const [a, b] = weekRange(n), t = today(), O = offIn(n), some = dr && dr.have.length;
+  const day = d => { const A = L.filter(s => s.date === d), x = D.daily.find(x => x.date === d), rf = x?.readiness_flag, o = O.includes(d);
+    return `<div class="wd1${d === t ? ' now' : ''}"><div class="wdd"${ddA('day:' + d)}><small>${esc(fd(d, { weekday: 'short' }))}</small><b>${pd(d).getDate()}</b>${FLAGS.includes(rf) ? `<i class="f-${rf}" role="img" aria-label="Morning ${rf}">${FLAG_SYM[rf]}</i>` : ''}</div>
+      <div>${A.map(s => wkRow(s, n, some && s.draft)).join('') || `<p class="wrs">${o ? 'Not free' : L.length ? 'Rest' : '—'}</p>`}${o && A.length ? '<p class="wko">You marked this day as not free</p>' : ''}${foodLine(x, d)}</div></div>`; };
+  const moved = T.ss.filter(s => s.date < a || s.date > b), open = !dr && b >= t && T.ss.some(s => s.status === 'planned' && s.date >= t && !isExtra(s));
+  return `<h2>Days</h2><section class="card wdl">${days.map(day).join('')}${moved.length ? `<div class="wd1"><div class="wdd"><small>Moved</small></div><div>${moved.map(s => wkRow({ ...s, note: [fd(s.date), s.note].filter(Boolean).join(' · ') }, n)).join('')}</div></div>` : ''}</section>
+    ${open ? `<button class="lnkb sm"${ddA('tell:off:' + n).replace(' role="button" tabindex="0"', '')}>${O.length ? `Not free: ${esc(O.map(d => fd(d, { weekday: 'short' })).join(', '))} · see what moves` : 'Can’t train on a day?'}</button>` : ''}`;
+}
+// The coach's week against the plan's rules. Only the coach can change it, so there is one button that asks.
+function rulesCard(n) {
+  const [a, b] = weekRange(n), t = today(), L = Plan.audit(D, n, t); if (!L.length) return '';
+  const told = toldAt('fix');
+  return `<section class="card rlc"><b>${plural(L.length, 'thing')} in this week ${L.length > 1 ? 'break' : 'breaks'} our rules</b><ul class="fct">${L.map(x => `<li class="n"${x.id ? ddA('s:' + x.id) : ''}><i aria-hidden="true">!</i>${esc(x.text)}</li>`).join('')}</ul><button class="btn ghost"${ddA('tell:fix').replace(' role="button" tabindex="0"', '')}>${told ? `✓ Asked ${esc(told)}` : 'Ask the coach to fix it'}</button></section>`;
 }
 // The weekly close-out the coach does, worked out live: is this week strong enough to add volume after it?
 function weekCheckCard(n) {
   const K = Coach.weekCheck(D, n, today()); if (!K || !K.rows.length) return '';
   const nx = K.next, hrsN = nx && isNum(nx.hours) ? ` (${hh(nx.hours)})` : '', calm = 'var(--yellow)', good = 'var(--green)';
-  const WORD = { run: 'run', bike: 'bike', swim: 'swim' }, join = L => L.length < 2 ? L.join('') : `${L.slice(0, -1).join(', ')} and ${L[L.length - 1]}`, cap = x => x.replace(/^./, c => c.toUpperCase());
+  const WORD = { run: 'run', bike: 'bike', swim: 'swim' }, join = andList, cap = x => x.replace(/^./, c => c.toUpperCase());
   // What a sport that repeats does next week: the long session it missed, else the same volume.
   const again = L => L.map(sp => { const x = K.sports.find(y => y.sp === sp); return x?.lost ? `The ${hm(x.lost.planned_min)} long ${sp === 'run' ? 'run' : 'ride'} comes again` : `The ${WORD[sp]} repeats this week’s volume`; }).join('. ') + '.';
   const part = L => [`${cap(join(L.map(x => WORD[x])))} ${L.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, good, `${again(L)} The other sports follow the plan.`];
@@ -781,11 +847,12 @@ function weekCheckCard(n) {
     : !K.over ? (K.verdict === 'hold' ? ['Adding volume will wait', calm, 'The checks below already say so. Finish the week calmly.'] : rep.length ? [`${cap(join(rep.map(x => WORD[x])))} will repeat`, good, 'The other sports are still on track to go up.'] : ['On track', good, 'Every check is fine so far.'])
     : nx?.recovery ? [K.verdict === 'hold' ? 'Recovery week comes at the right time' : 'Good week. Recovery week is next', K.verdict === 'hold' ? calm : good, `${light} ${K.verdict === 'hold' ? 'After it, repeat this volume before adding more.' : rep.length ? `After it: ${again(rep).replace(/^T/, 't')}` : 'After it the volume can grow.'}`]
       : K.verdict === 'hold' ? ['Hold the volume', calm, 'Repeat this week’s hours before adding more.'] : K.verdict === 'part' ? part(rep) : K.verdict === 'step' ? ['Ready for the next step', good, `Strong week. Next week can go up as planned${hrsN}.`] : ['Follow the plan', good, `Next week as planned${hrsN}.`];
-  const sym = r => r.ok === true ? ['✓', 'ok', 'OK'] : r.ok === false ? ['!', 'no', 'Not met'] : ['·', 'na', 'Open'];
-  return `<h2>Week check</h2><section class="card wck"><b class="wv" style="color:${V[1]}">${esc(V[0])}</b><p>${esc(V[2])}</p>
-    ${K.rows.map(r => { const y = sym(r); return `<div class="chk"><i class="${y[1]}" role="img" aria-label="${y[2]}">${y[0]}</i><span>${esc(r.k)}<small>${esc(r.need)}</small></span><b>${esc(r.v)}</b></div>`; }).join('')}
-    ${K.miss.length ? `<p class="sub">Missed: ${esc(K.miss.map(titleOf).join(', '))}</p>` : ''}${K.cut.length ? `<p class="sub">Cut short: ${esc(K.cut.map(titleOf).join(', '))}</p>` : ''}
-    <p class="sub">${K.call && K.call.go !== 'hold' && K.bad.some(r => !r.sp || !K.call.sports.includes(r.sp)) ? `By the plan’s own rules ${K.verdict === 'hold' ? 'the volume' : 'the ' + esc(join(rep.map(x => WORD[x])))} would wait. The coach decided to move on.` : K.call ? 'The checks are the plan’s own rules. The coach made the final call.' : 'The plan’s own rules. The coach makes the final call.'}</p></section>`;
+  const sym = r => r.ok === true ? ['✓', 'ok', 'OK'] : r.ok === false ? ['!', 'no', 'Not met'] : ['·', 'na', 'Open'], row = r => { const y = sym(r); return `<div class="chk"><i class="${y[1]}" role="img" aria-label="${y[2]}">${y[0]}</i><span>${esc(r.k)}<small>${esc(r.need)}</small></span><b>${esc(r.v)}</b></div>`; };
+  const bad = K.rows.filter(r => r.ok === false), ok = K.rows.filter(r => r.ok !== false);
+  return `<h2>Week check</h2><section class="card wck"><b class="wv" style="color:${V[1]}">${esc(V[0])}</b><p>${esc(V[2])}</p>${bad.map(row).join('')}
+    <details class="rmr"${ddKeep('wck')}><summary>${bad.length ? `${plural(ok.length, 'other check')}` : `All ${K.rows.length} checks`}</summary><div>${ok.map(row).join('')}
+    ${K.miss.length ? `<p>Missed: ${esc(K.miss.map(titleOf).join(', '))}.</p>` : ''}${K.cut.length ? `<p>Cut short: ${esc(K.cut.map(titleOf).join(', '))}.</p>` : ''}
+    <p>${K.call && K.call.go !== 'hold' && K.bad.some(r => !r.sp || !K.call.sports.includes(r.sp)) ? `By the plan’s own rules ${K.verdict === 'hold' ? 'the volume' : 'the ' + esc(join(rep.map(x => WORD[x])))} would wait. The coach decided to move on.` : K.call ? 'The checks are the plan’s own rules. The coach made the final call.' : 'The plan’s own rules. The coach makes the final call.'} The notch on each sport’s bar is ${Coach.WEEK.hold}%: enough to move up.</p></div></details></section>`;
 }
 // What the extras gave this week, in words: what they train, and whether they stood in for easy sessions that were missed.
 const EX_GIVES = { hike: 'Easy endurance and time on your feet', climb: 'Pulling and grip strength', mobility: 'Range of motion and recovery' };
@@ -798,25 +865,17 @@ function extrasBox(T, n, over) {
   return `<div class="exb"><b>What the extras gave you</b>${X.by.map(x => `<p>${esc(SPORT_NAME[x.k])}: ${esc(EX_GIVES[x.k].replace(/^./, c => c.toLowerCase()))}.</p>`).join('')}${say ? `<p>${esc(say)}</p>` : ''}${said ? `<p class="sub">The coach wrote: ${esc(said)}.</p>` : ''}</div>`;
 }
 function scrWeek() {
-  const cur = curWeekNo(), maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : cur, n = weekSel ?? cur;
-  const [a, b] = weekRange(n), T = Coach.weekTotals(D, n), w = T.w, ph = phaseById(w?.phase), t = today(), days = [];
-  for (let i = 0; i < 7 && a; i++) days.push(ymd(addD(pd(a), i)));
-  const row = s => { const k = Coach.weekOfSes(D, s); return `<div class="mini lk${s.status === 'skipped' ? ' skp' : ''}"${ddA('s:' + sesId(s))}><span class="tt">${icoTitle(s)} ${star(s)}${k !== n && k != null ? `<small>counts for week ${esc(k)}</small>` : ''}</span>${rowEnd(s)}</div>`; };
-  const moved = a ? T.ss.filter(s => s.date < a || s.date > b) : [], scored = T.ss.some(s => s.status === 'done' && VERDICT[s.review?.verdict]);
+  const cur = curWeekNo(), maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : cur, n = weekSel ?? cur, t = today();
+  const [a, b] = weekRange(n), T = Coach.weekTotals(D, n), w = T.w, ph = phaseById(w?.phase), days = a ? [0, 1, 2, 3, 4, 5, 6].map(i => ymd(addD(pd(a), i))) : [], dr = a ? draftOf(n) : null, L = dr ? [...T.ss, ...dr.sessions].sort((x, y) => (x.date + (x.start || '')).localeCompare(y.date + (y.start || ''))) : T.ss;
+  const focus = Plan.focusOf(D, n), over = b < t || (b === t && !T.ss.some(s => s.status === 'planned')), X = L.some(isExtra) ? extrasBox(T, n, over) : '';
   return `<div class="wnav"><button data-wk="${n - 1}" ${n <= 1 ? 'disabled' : ''} aria-label="Previous week">‹</button>
     <div class="mid"><b>Week ${n}</b><span class="sub">${a ? esc(fd(a, { day: 'numeric', month: 'short' })) + ' – ' + esc(fd(b, { day: 'numeric', month: 'short' })) : ''}${ph ? ' · ' + esc(ph.name) : ''}${w?.recovery_week ? ' · <span class="rec">Recovery</span>' : ''}</span></div>
     <button data-wk="${n + 1}" ${n >= maxW ? 'disabled' : ''} aria-label="Next week">›</button></div>
-  ${n !== cur ? `<p style="text-align:center;margin:0 0 8px"><button class="btn ghost" data-wk="${cur}">Back to this week</button></p>` : ''}
-  <div class="cols"><div><section class="card" style="margin:10px 0 6px"${ddA('wk:' + n)}>${a && a > t ? `<div class="k">Planned</div><div class="v">${esc(hrs(T.planned || T.ref))}${T.target ? `<small>target ${esc(hrs(T.target))}</small>` : ''}</div>` : doneLine(T) + (a ? weekStats(T, a, b) : '')}</section>
-  <h2>Days</h2><section class="card dlist">
-  ${days.map(dd => { const ds = D.sessions.filter(s => s.date === dd), d = pd(dd), x = D.daily.find(x => x.date === dd), rf = x?.readiness_flag; return `<div class="day${dd === t ? ' today' : ''}"><div class="dl lk"${ddA('day:' + dd)}>${d.getDate()}<small>${d.toLocaleDateString('en-GB', { weekday: 'short' })}</small>${FLAGS.includes(rf) ? `<i class="rf1 f-${rf}" role="img" aria-label="Readiness ${rf}">${FLAG_SYM[rf]}</i>` : ''}</div>
-    <div>${ds.length ? ds.map(row).join('') : `<span class="nd">${dd > t && !T.ss.length ? '—' : 'Rest'}</span>`}${planBox(x, 'w')}</div></div>`; }).join('')}
-  ${moved.length ? `<div class="day"><div class="dl"><small>Moved</small></div><div>${moved.map(s => row(s).replace('<span class="tt">', `<span class="mm">${esc(fd(s.date, { weekday: 'short', day: 'numeric' }))}</span><span class="tt">`)).join('')}</div></div>` : ''}</section>
-  <div class="lg" style="margin:8px 0 0"><span><i class="ks" style="all:unset;color:var(--planned)">★</i> key session</span>${scored ? '<span>✓ on target</span><span>▲ harder</span><span>▼ easier</span><span>◐ partly done</span>' : ''}</div></div>
-  <div>${T.ss.length ? `<h2>By sport</h2><section class="card">${sportBars(T.ss, true, a && a > t)}${safe('extras', () => extrasBox(T, n, b < t || (b === t && !T.ss.some(s => s.status === 'planned'))))}</section>` : ''}
-  ${safe('week check', () => weekCheckCard(n))}</div></div>`;
+  ${focus ? `<p class="wfo">${esc(focus)}</p>` : ''}${n !== cur ? `<button class="lnkb sm wbk" data-wk="${cur}">Back to this week</button>` : ''}
+  <div class="wgr"><div class="wga">${dr ? safe('draft', () => draftCard(n, dr)) : ''}${safe('sum', () => weekSum(n, T, L, days, dr))}</div>
+  <div class="wgb">${safe('rules', () => rulesCard(n))}${safe('days', () => weekDays(n, T, L, days, dr))}</div>
+  <div class="wgc">${safe('week check', () => weekCheckCard(n))}${X ? `<section class="card" style="margin-top:12px">${X}</section>` : ''}</div></div>`;
 }
-
 function scrPlan() {
   const cur = curWeekNo(), W = D.weeks;
   if (!W.length) return `<h1>Full plan</h1><div class="empty">The coach has not sent the week plan yet.</div>`;
@@ -1624,7 +1683,7 @@ const mFmt = (k, v) => !isNum(v) ? null : MET[k]?.f ? MET[k].f(v) : `${r1(v)}${M
 const SMET = { min: 'Time', km: 'Distance', pace: 'Pace', avg_hr: 'Avg HR', avg_power: 'Avg power', load: 'Load', calories: 'Calories', avg_swolf: 'SWOLF', avg_strokes_per_length: 'Strokes / 50m', gct_ms: 'Ground contact', gct_balance_left_pct: 'Left / right', vertical_osc_cm: 'Bounce', vertical_ratio_pct: 'Vertical ratio', stride_m: 'Stride length' };
 // Swim-only metrics, shown on done swims when Garmin synced them.
 const SWIM_KEYS = ['avg_swolf', 'avg_cadence', 'avg_strokes_per_length'];
-const findSes = id => D.sessions.find(s => sesId(s) === id) || null;
+const findSes = id => D.sessions.find(s => sesId(s) === id) || DR?.dr?.sessions.find(s => sesId(s) === id) || null; // the app's draft of a week can be opened too
 const paceLbl = sp => sp === 'bike' ? 'Speed' : 'Pace';
 const smVal = (s, k) => k === 'min' && isStrength(s) ? null : k === 'pace' ? paceOf(s) : (isNum(s.actual?.[k]) ? s.actual[k] : null);
 const DYN_KEYS = ['avg_cadence', ...Coach.DYN];
@@ -1737,7 +1796,7 @@ function ddMetric(k) {
 }
 
 function ddDay(date) {
-  const x = D.daily.find(d => d.date === date) || null, ss = D.sessions.filter(s => s.date === date), n = x?.nutrition, b = nutBal(n);
+  const x = D.daily.find(d => d.date === date) || null, ss = [...D.sessions, ...(DR?.dr?.sessions || [])].filter(s => s.date === date), n = x?.nutrition, b = nutBal(n);
   const prev = ymd(addD(pd(date), -1)), next = ymd(addD(pd(date), 1));
   const nav = `<div class="ddnav"><button class="btn ghost" data-ddgo="day:${prev}">‹ ${esc(fd(prev, { day: 'numeric', month: 'short' }))}</button>${next <= today() || D.sessions.some(s => s.date >= next) || D.daily.some(x => x.date >= next) ? `<button class="btn ghost" data-ddgo="day:${next}">${esc(fd(next, { day: 'numeric', month: 'short' }))} ›</button>` : ''}</div>`;
   let body = '';
@@ -1789,7 +1848,7 @@ function ddSes(id) {
   const pl = done && quotaTxt(s) && isNum(a.min) ? Math.round(a.min / s.planned_min * 100) : null, like = Coach.similar(D, s, 6);
   const L = plan ? Coach.longestBefore(D, s) : null, long = L && ['long', 'easy'].includes(kindOf(s)) && s.planned_min > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '';
   const head = ddH(icoTitle(s), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${timeTxt(s) ? ' · ' + timeTxt(s) : ''}`)
-    + `<p class="prow"><span class="pill lk eq"${ddA('sp:' + sp)}>All ${esc((SPORT_WORD[sp] || sp || 'session').toLowerCase())} ›</span>${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}${keyPill(s)}${statusPill(s)}</p>`;
+    + `<p class="prow"><span class="pill lk eq"${ddA('sp:' + sp)}>All ${esc((SPORT_WORD[sp] || sp || 'session').toLowerCase())} ›</span>${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}${keyPill(s)}${s.draft ? '<span class="pill eq">Draft</span>' : ''}${statusPill(s)}</p>`;
   if (!done) return head + (long ? `<p class="nxl">${esc(long)}</p>` : '') + (plan ? safe('adjust', () => adjustBox(s)) + actions(s) : '')
     + (s.description || s.workout || (plan && (distTxt(s) || quotaTxt(s))) ? h3(plan ? 'Workout' : 'What was planned') + `<div class="ddwo">${plan ? plannedView(s) : wkView(s)}</div>` : '')
     + (plan ? safe('fuel', () => fuelBlock(s)) + wxBlock(s) : '')
@@ -2359,12 +2418,20 @@ function tellMsg(k) {
   if (k.startsWith('s:')) return Coach.tellText('session', f, findSes(k.slice(2)));
   const nk = /^(food|eat|burn)(?::(.+))?$/.exec(k);
   if (nk) return Coach.tellText(nk[1], { ...f, date: nk[2], time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
-  if (k === 'fix') return Coach.tellText('fix', { items: Coach.dataCheck(D, today(), nowMin()).map(x => x.text) });
+  if (k.startsWith('week:')) { const dr = draftOf(+k.slice(5)); return dr ? Plan.draftText(dr) : ''; }
+  if (k.startsWith('off:')) { const n = +k.slice(4), O = offIn(n); return O.length ? Plan.reflowText(Plan.reflow(D, n, today(), O)) : 'Tap the days that are not free.'; }
+  if (k === 'fix') return Coach.tellText('fix', { items: waiting().map(x => x.text) });
   if (k === 'rules') return Coach.tellText('rules', { items: Coach.rulesList(D, today()).flatMap(g => g.items.map(x => `${x.k}: ${x.v}`)) });
   if (k.startsWith('foods:')) { const d = k.slice(6); return Coach.tellText('foods', { date: d, items: mealsOf(D.daily.find(x => x.date === d)).filter(m => !foodsOf(m).length).map(m => `${m.name || 'Meal'}${m.time ? ` (${m.time})` : ''}${m.items ? `: ${m.items}` : ''}`) }); }
   return Coach.tellText(k, f);
 }
-const tellReady = k => { const f = tellState(k); return k === 'fix' || k === 'rules' || /^(eat|burn)(:|$)/.test(k) || k.startsWith('foods:') || (isFood(k) ? arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
+const tellReady = k => { const f = tellState(k); return k === 'fix' || k === 'rules' || (k.startsWith('week:') && !!draftOf(+k.slice(5))) || (k.startsWith('off:') && offIn(+k.slice(4)).length > 0) || /^(eat|burn)(:|$)/.test(k) || k.startsWith('foods:') || (isFood(k) ? arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
+// Where the sessions of a day that is not free can go by our rules, and what is better left out.
+function moveList(n) {
+  const O = offIn(n); if (!O.length) return ''; const R = Plan.reflow(D, n, today(), O), day = d => fd(d, { weekday: 'short', day: 'numeric' });
+  const row = (s, t) => `<div class="wkr"${ddA('s:' + sesId(s))}>${spIc(s.sport, 1)}<div><b>${esc(titleOf(s))} ${star(s)}</b><small>${t}</small></div></div>`;
+  return `<div class="mvl">${R.moves.map(m => row(m.s, `${esc(day(m.s.date))} → <b>${esc(day(m.to))}</b>`)).join('')}${R.drops.map(m => row(m.s, Coach.isLong(m.s) ? 'Left out. It comes again next week' : 'Left out. Nothing to make up')).join('')}${R.moves.length || R.drops.length ? '' : '<p class="sub">Nothing has to move.</p>'}</div>`;
+}
 function ddTell(k) {
   const f = tellState(k), s = k.startsWith('s:') ? findSes(k.slice(2)) : null; if (k.startsWith('s:') && !s) return '<div class="empty">This session is no longer in the data.</div>';
   const q = (label, field, opts, multi) => `<div class="tq"><span id="tq_${field}">${label}</span><div class="opt${opts.length >= 10 && !multi ? ' ten' : ''}" role="group" aria-labelledby="tq_${field}">${opts.map(o => `<button data-tf="${field}" data-tv="${esc(o)}"${multi ? ' data-tm="1"' : ''} aria-pressed="${multi ? arr(f[field]).includes(String(o)) : String(f[field] ?? '') === String(o)}">${esc(o)}</button>`).join('')}</div></div>`;
@@ -2383,7 +2450,9 @@ function ddTell(k) {
   } else if (k === 'race') { head = ddH('Choose your race', 'The coach builds the plan back from this day'); body = `<div class="tq"><label for="trace">Race</label><input id="trace" data-tn="race" type="text" placeholder="For example: Ironman Barcelona" value="${esc(f.race || '')}"></div><div class="tq"><label for="tdate">Date</label><input id="tdate" data-tn="date" type="date" value="${esc(f.date || '')}"></div>`; }
   else if (k.startsWith('foods:')) { head = ddH('Ask for the breakdown', 'Values for each food, for all the meals of that day that don’t have them'); body = ''; }
   else if (k === 'rules') { head = ddH('Send the rules to the coach', 'The coach compares them with the rules it saved'); body = ''; }
-  else if (k === 'fix') { head = ddH('Ask the coach to fix the data', 'The app found these on its own'); body = ''; }
+  else if (k === 'fix') { head = ddH('Ask the coach to fix it', 'The app found these on its own'); body = ''; }
+  else if (k.startsWith('week:')) { const n = +k.slice(5); head = ddH(`Week ${n} for the coach`, 'The coach checks your calendar and writes it'); body = `<div class="tq"><span>Days you can’t train</span>${offRow(n)}</div>`; }
+  else if (k.startsWith('off:')) { const n = +k.slice(4); head = ddH('Days you can’t train', 'Tap them. The app finds the best place for what was there'); body = offRow(n) + moveList(n); }
   else return '<div class="empty">Nothing to show.</div>';
   const ok = tellReady(k), told = toldAt(tellKey(k));
   return head + `<div class="tell">${body}<div class="tq"><span>Your message</span><pre class="tmsg" id="tmsg">${esc(tellMsg(k))}</pre></div>
@@ -2421,7 +2490,7 @@ function focusKey() {
   const a = document.activeElement, root = $('#app'); if (!a || !root?.contains?.(a)) return null;
   if (a.id) return { q: '#' + a.id, s: a.selectionStart, e: a.selectionEnd };
   if (a.getAttribute('aria-label')) return { q: `${a.tagName.toLowerCase()}[aria-label="${CSS.escape(a.getAttribute('aria-label'))}"]` };
-  const k = ['data-dd', 'data-wk', 'data-pw', 'data-range', 'data-hsp'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
+  const k = ['data-dd', 'data-off', 'data-wk', 'data-pw', 'data-range', 'data-hsp'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
 }
 const WIDE = ['today', 'week', 'history'], UNDER = { tests: 'plan', rules: 'plan', log: 'plan', history: 'trends', reads: 'today' }; // two columns on a wide screen; which tab a sub-page belongs to
 function render() {
@@ -2503,6 +2572,7 @@ document.addEventListener('click', async e => {
   if (!t) return;
   if (t.dataset.tf || t.dataset.tcopy) return tellClick(t);
   if (t.dataset.ddgo) return ddGo(t.dataset.ddgo);
+  if (t.dataset.off) { offSet(t.dataset.off); render(); return; }
   if ('own' in t.dataset) { ownSet(t.dataset.own, !!t.dataset.on); render(); return; }
   if (t.dataset.rdone) { const id = t.dataset.rdone; readSet(id, !readLog().read[id]); render(); }
   else if (t.dataset.hm) { HS.m = t.dataset.hm; render(); }
