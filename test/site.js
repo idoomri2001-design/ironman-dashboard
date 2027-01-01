@@ -64,5 +64,24 @@ function site(o = {}) {
     const s = await site({ feed: { from: DAY, at: 'x', last: 'x', acts: [] }, fresh: { acts: [swim] } }), p = await open(s), has = k => p.waitForFunction(([d, k]) => T.D.sessions.some(s => s.date === d && s.sport === k && s.status === 'done'), [DAY, k]);
     await has('swim'); s.net.fresh = { acts: [swim, climb] }; await p.clock.setFixedTime(new Date(`${DAY}T13:31:00+02:00`)); await p.locator('#todayRefresh').click(); await has('climb'); await p.waitForFunction(() => /Updated/.test(document.querySelector('#todayRefresh').textContent)); clean(p);
   });
+  // Opens the site with Garmin's numbers, and gives a way to change them as if the watch has just synced.
+  const live = async (acts = [], o) => {
+    const day = k => ({ date: DAY, sync_local: `${DAY} 13:0${k}`, kcal_total: 1000 + k }), s = await site({ feed: { from: DAY, at: 'x', last: 'x', acts, days: [day(0)] } }), p = await open(s, o), burn = v => p.waitForFunction(([d, v]) => T.D.daily.find(x => x.date === d)?.nutrition?.kcal_out_now === v, [DAY, v]); await burn(1000);
+    return { s, p, burn, news: async (k, acts) => { Object.assign(s.net.feed, { days: [day(k)], ...(acts ? { acts } : {}) }); await p.clock.setFixedTime(new Date(`${DAY}T13:${30 + 2 * k}:00+02:00`)); await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); } };
+  };
+  t('news wait while something is typed, and come when it is done', async () => {
+    const { p, burn, news } = await live(); await p.open('tell:food'); const a = p.locator('#dd textarea'); await a.click(); await a.pressSequentially('two eggs'); await a.evaluate(e => { e.mine = true; }); await news(1); await p.waitForTimeout(500); await p.keyboard.type(' and tea');
+    assert.deepEqual(await a.evaluate(e => [e.mine, e === document.activeElement, e.value]), [true, true, 'two eggs and tea']); await a.evaluate(e => e.blur()); await burn(1001); assert.equal(await a.inputValue(), 'two eggs and tea');
+    await a.click(); await news(2); await p.waitForTimeout(400); await p.evaluate(() => { document.querySelector('#dd textarea').remove(); document.dispatchEvent(new Event('visibilitychange')); }); await burn(1002); clean(p); // also when the field went away without a word
+  });
+  t('an open detail stays where it was, with what was opened in it, when new numbers come', async () => {
+    const swim = calories => [{ id: '7', type: 'lap_swimming', date: DAY, start: '12:10', sec: 2640, km: 2, avg_hr: 131, calories, load: 40 }], { p, news } = await live(swim(380)), now = () => p.evaluate(() => { const n = document.querySelector('#dd .pn'); return [n.scrollTop, [...n.querySelectorAll('details')].map(d => d.open).join()]; });
+    await p.open(await p.evaluate(d => 's:' + T.sesId(T.D.sessions.find(s => s.date === d && s.sport === 'swim')), DAY)); await p.evaluate(() => { const n = document.querySelector('#dd .pn'); n.querySelectorAll('details').forEach(d => { d.open = !d.open; }); n.scrollTop = 90; }); const was = await now(); assert.equal(was[0], 90); assert.match(was[1], /true/);
+    await news(1, swim(397)); await p.waitForFunction(() => /397/.test(document.querySelector('#dd').innerText)); assert.deepEqual(await now(), was); clean(p);
+  });
+  t('no room left on the phone: what was read last stays on the screen', async () => {
+    const { s, p, burn, news } = await live(); await p.evaluate(() => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'im_cache') throw new DOMException('full', 'QuotaExceededError'); set.call(this, k, v); }; });
+    const has = () => p.evaluate(() => T.D.coach_log.some(x => x.change === 'Brand new')); s.net.data.coach_log.push({ date: DAY, change: 'Brand new' }); await news(1); await p.waitForFunction(() => T.D.coach_log.some(x => x.change === 'Brand new')); await news(3); await burn(1003); assert.ok(await has()); clean(p);
+  });
   await Promise.all(jobs); console.log(`${good} passed, ${bad} failed`); await b.close(); process.exit(bad ? 1 : 0);
 })();

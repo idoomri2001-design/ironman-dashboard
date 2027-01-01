@@ -924,6 +924,8 @@ const Coach = (() => {
   const unwritten = (D, n) => { const L = wrote(D, n); return L.length < 4 && !L.some(s => s.status === 'skipped' || s.status === 'moved'); };
   // The data as the coach wrote it, without the app's own draft.
   const own = D => ({ ...D, sessions: arr(D.sessions).filter(s => !s.draft) });
+  // Garmin answers by itself from that day on, and was read today or yesterday: what the watch did not measure nobody can fill in, so the coach is not asked for it.
+  const byWatch = (D, t, d) => !!(D.feed?.from && d >= D.feed.from && String(D.feed.last || '').slice(0, 10) >= shift(t, -1));
   function owed(D, t, now = 0) {
     const out = [], add = (s, text) => out.push({ id: s ? sesId(s) : null, text: s ? `${s.title || s.sport} (${s.date}): ${text}` : text }), from = shift(t, -7) > MUST.from ? shift(t, -7) : MUST.from;
     // From the day after a week ends: the week is closed in the log, and the new one has sessions.
@@ -934,17 +936,19 @@ const Coach = (() => {
     }
     for (let d = from; d <= t; d = shift(d, 1)) {
       const x = arr(D.daily).find(y => y.date === d);
-      if (d < t || now >= MUST.morning) { const m = hasMorning(x) ? lacks(x, MUST.day) : null; if (!m) add(null, `${d}: no Garmin morning data yet`); else if (m.length) add(null, `${d}: the morning is missing ${m.join(', ')}`); }
-      if (d < shift(t, -1) || (d < t && now >= MUST.morning)) { const n = x?.nutrition, guess = n?.estimated === true && isNum(n.kcal_in) && !arr(n.meals).length, m = lacks(n, MUST.food).filter(k => !(guess && /_g$/.test(k))); /* a day nobody logged has an average intake and no macros */ if (m.length) add(null, `${d}: the food day is not closed${m.length < MUST.food.length ? `, missing ${m.join(', ')}` : ''}`); }
+      const auto = byWatch(D, t, d);
+      if (!auto && (d < t || now >= MUST.morning)) { const m = hasMorning(x) ? lacks(x, MUST.day) : null; if (!m) add(null, `${d}: no Garmin morning data yet`); else if (m.length) add(null, `${d}: the morning is missing ${m.join(', ')}`); }
+      if (d < shift(t, -1) || (d < t && now >= MUST.morning)) { const n = x?.nutrition, guess = n?.estimated === true && isNum(n.kcal_in) && !arr(n.meals).length, m = lacks(n, MUST.food).filter(k => !(guess && /_g$/.test(k)) && !(auto && k === 'kcal_out')); /* a day nobody logged has an average intake and no macros */ if (m.length) add(null, `${d}: the food day is not closed${m.length < MUST.food.length ? `, missing ${m.join(', ')}` : ''}`); }
     }
     for (const s of arr(D.sessions)) {
       if (s.status === 'planned' && s.date === t && toMin(s.start) != null && now > toMin(s.start) + (isNum(s.planned_min) ? s.planned_min : 0) + MUST.after) add(s, 'should be over by now, but it is still marked planned');
       if (isExtra(s) || !isDone(s) || s.date < from || s.date > t) continue;
-      const a = lacks(s.actual, ['min', 'avg_hr', 'load', 'calories', 'rpe', ...(isStrength(s) ? [] : ['km', 'laps'])]), r = lacks(s.review, MUST.review);
-      if (a.length) add(s, `actual is missing ${a.join(', ')}`);
+      const auto = byWatch(D, t, s.date), a = lacks(s.actual, auto ? [...(s.feed ? [] : ['min']), 'rpe'] : ['min', 'avg_hr', 'load', 'calories', 'rpe', ...(isStrength(s) ? [] : ['km', 'laps'])]), r = lacks(s.review, MUST.review), say = []; // one line for a session, with everything it lacks
+      if (a.length) say.push(`actual is missing ${a.join(', ')}`);
       // null says the strap was not worn. Only a field that was never written is asked for.
-      if (s.sport === 'run' && s.date >= MUST.dyn) { const d = DYN.filter(k => !(k in s.actual)); if (d.length) add(s, `no running dynamics: ${d.join(', ')} (null if the chest strap was not worn)`); }
-      if (r.length) add(s, r.length === MUST.review.length ? 'no coach review' : `the review is missing ${r.join(', ')}`);
+      if (s.sport === 'run' && s.date >= MUST.dyn && !auto) { const d = DYN.filter(k => !(k in s.actual)); if (d.length) say.push(`no running dynamics: ${d.join(', ')} (null if the chest strap was not worn)`); }
+      if (r.length) say.push(r.length === MUST.review.length ? 'no coach review' : `the review is missing ${r.join(', ')}`);
+      if (say.length) add(s, say.join('; '));
     }
     for (const s of arr(D.sessions)) {
       if (s.status !== 'planned' || isExtra(s) || isStrength(s) || s.date < t || s.date > shift(t, 7)) continue;
@@ -968,7 +972,7 @@ const Coach = (() => {
       }
       if (isDone(s) && s.date > shift(t, -14) && s.date < t && !seen(s)) { // owed() covers the last week
         if (!s.review) add(s, 'no coach review');
-        if (!isNum(s.actual.avg_hr)) add(s, 'no average heart rate');
+        if (!isNum(s.actual.avg_hr) && !byWatch(D, t, s.date)) add(s, 'no average heart rate');
       }
     }
     for (let i = 1; i <= 3; i++) { const d = shift(t, -i); if (d < MUST.from && d >= (D.plan?.start_date || d) && !arr(D.daily).some(x => x.date === d && hasMorning(x))) add(null, `No Garmin morning data for ${d}`); }

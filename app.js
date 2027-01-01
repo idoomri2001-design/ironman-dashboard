@@ -97,8 +97,9 @@ function norm() {
   heard = Feed.read(D, normed, { feed: FEED, off: offMarks() });
 }
 // Work it all out again from what the coach wrote, after something on this phone changed.
+let RAW = null; // what the coach wrote, as it came last. The copy on the phone can be older, when there was no room to save
 function again() {
-  const raw = SRC === 'api' || SRC === 'cache' ? saved() : null;
+  const raw = SRC === 'api' || SRC === 'cache' ? (RAW ? JSON.parse(RAW) : saved()) : null;
   if (raw) { D = raw; norm(); } else if (SRC === 'db') assemble(); else if (SRC === 'sample') { D = makeSample(); norm(); } else if (D) norm();
 }
 // The app often stays open for hours, or overnight. It starts the new day by itself, and draws again what goes by the clock (tonight, what is left to eat, what the coach
@@ -106,8 +107,13 @@ function again() {
 let drawn = 0;
 function wake() {
   if (document.hidden || !D) return;
-  if (normed !== today()) { again(); render(); } else if (Date.now() - drawn > 6e5 && !DDS.length && !document.activeElement?.matches?.('input, textarea, select')) render();
+  if (late || normed !== today()) redraw(normed !== today()); else if (Date.now() - drawn > 6e5 && !DDS.length && !typing()) render();
 }
+// A draw that nobody asked for (a new day, news from the Sheet, from Garmin or about the weather) waits until the typing is over: it would close the keyboard of the phone.
+let late = 0; // 1: draw, 2: read the data again and draw
+const typing = () => !!document.activeElement?.matches?.('input, textarea, select');
+function redraw(read) { late = Math.max(late, read ? 2 : 1); if (typing()) return; const all = late > 1; late = 0; if (all) again(); render(); }
+document.addEventListener('focusout', () => setTimeout(() => { if (late) redraw(); }, 400));
 document.addEventListener('visibilitychange', wake); setInterval(wake, 30000);
 function useSample(msg) { D = makeSample(); norm(); SRC = 'sample'; NOTE = msg; render(); }
 
@@ -148,6 +154,8 @@ function header() {
 const WK_KIND = { warmup: 'Warm-up', work: 'Main set', main: 'Main set', drills: 'Drills', recovery: 'Easy', steady: 'Steady', set: 'Set', cooldown: 'Cool-down' };
 const ZCOL = ['#64748b', '#60a5fa', '#22c55e', '#facc15', '#fb923c', '#ef4444'];
 const dashes = t => String(t).replace(/\s*-\s*(?=\d)/g, '–').replace(/<=\s*/g, '≤ ').replace(/>=\s*/g, '≥ ');
+// Two numbers as a range. With only one of them: "100+" or "up to 90".
+const rangeTxt = v => !Array.isArray(v) ? String(v) : isNum(v[0]) && isNum(v[1]) ? `${v[0]}–${v[1]}` : isNum(v[0]) ? `${v[0]}+` : isNum(v[1]) ? `up to ${v[1]}` : '';
 const rng = (v, u) => Array.isArray(v) ? (v.length === 2 && v.filter(isNum).length === 1 ? `${isNum(v[1]) ? '≤' : '≥'} ${isNum(v[1]) ? v[1] : v[0]} ${u}` : v.filter(isNum).length === 2 ? `${v[0]}–${v[1]} ${u}` : null) : isNum(v) ? `≤ ${v} ${u}` : (v ? dashes(v) + (/\d$/.test(String(v)) ? ` ${u}` : '') : null);
 // "Z3 (HR) / Z1 (pace)" names two zones for one easy step. It shows as an effort word, not as a zone colour that says "hard".
 const TWO_ZONES = /Z\s*[1-5]\b[^/]*\/\s*Z\s*[1-5]/i;
@@ -181,7 +189,7 @@ function mkStep(sport, x, date) {
   if (Array.isArray(x.pct_ftp)) ch.push(['FTP', `${x.pct_ftp[0]}–${x.pct_ftp[1]}%`]);
   const pace = x.pace || zf.pace; if (pace) ch.push(['Pace', dashes(pace)]);
   if (x.rpe != null && x.rpe !== '') ch.push(['RPE', dashes(x.rpe)]);
-  const cad = x.cadence_rpm ?? x.cadence; if (cad != null) ch.push([sport === 'run' ? 'Cadence' : 'RPM', Array.isArray(cad) ? `${cad[0]}–${cad[1]}` : String(cad)]);
+  const cad = x.cadence_rpm ?? x.cadence; if (cad != null) ch.push([sport === 'run' ? 'Cadence' : 'RPM', rangeTxt(cad)]);
   if (x.target) ch.push(['Target', dashes(x.target)]);
   for (let i = ch.length; i--;) if (ch[i][1] == null || ch[i][1] === '') ch.splice(i, 1); // never a chip with a name and no value
   const reps = isNum(x.reps) && x.reps > 1 ? x.reps : 1;
@@ -201,7 +209,7 @@ function wkOf(s) {
     if (T.pace) tg.push(['Pace', dashes(T.pace)]);
     if (T.power_w != null) tg.push(['Power', Array.isArray(T.power_w) ? rng(T.power_w, 'W') : isNum(T.power_w) ? `${T.power_w} W` : dashes(T.power_w)]);
     if (T.zone) tg.push(['Zone', String(T.zone)]);
-    const tc = T.cadence_rpm ?? T.cadence; if (tc != null) tg.push([sp === 'run' ? 'Cadence' : 'RPM', Array.isArray(tc) ? `${tc[0]}–${tc[1]}` : String(tc)]);
+    const tc = T.cadence_rpm ?? T.cadence; if (tc != null) tg.push([sp === 'run' ? 'Cadence' : 'RPM', rangeTxt(tc)]);
     if (T.rpe != null) tg.push(['RPE', dashes(T.rpe)]);
     if (T.rounds != null) tg.push(['Rounds', String(T.rounds)]);
     if (T.reps != null) tg.push(['Reps', dashes(T.reps)]);
@@ -700,7 +708,7 @@ function readySay(m, fl) {
   return !W.length ? 'Sleep, heart rate and HRV are all normal.' : fl === 'green' ? `${W.length > 1 ? 'Small signs' : 'One small sign'}: ${andList(W)}. The rest is normal.` : `${cap1(andList(W))}.`;
 }
 function readyCard(m, dy, ld, fl) {
-  if (!dy) return `<section class="card rdy"><div class="rdt"><div class="rgw">${ringSvg(null, false, 'No readiness yet today')}<b>–</b></div><div><h3 aria-level="2">No morning data yet</h3><p>${ld ? `Last Garmin morning: ${esc(fd(ld.date))}.` : 'Waiting for the first Garmin morning.'}</p></div></div>
+  if (!dy) return `<section class="card rdy"><div class="rdt"><div class="rgw">${ringSvg(null, false, 'No readiness yet today')}<b>–</b></div><div><h3 aria-level="2">No morning data yet</h3><p>${ld ? `Last Garmin morning: ${esc(fd(ld.date))}.` : 'Waiting for the first Garmin morning.'}${D.feed ? ' Open Garmin Connect so the watch syncs.' : ''}</p></div></div>
     <button class="btn ghost"${ddA('tell:morning').replace(/ role="button" tabindex="0"/, '')}>${toldAt('morning') ? `✓ Sent ${esc(toldAt('morning'))}` : 'Morning check-in'}</button>${mornings()}</section>`;
   const head = { green: 'Ready to train', yellow: 'Train with care', red: 'Recover today', none: 'Not assessed yet' }[fl], v = isNum(m.readiness_score) ? Math.round(m.readiness_score) : null, say = readySay(m, fl);
   const by = m.score_by === 'site' ? 'Worked out by the app from your numbers.' : '', bb = isNum(m.body_battery_charged) ? `Body Battery charged +${m.body_battery_charged} overnight.` : '', own = m.readiness_reason && m.readiness_reason !== say ? m.readiness_reason : '';
@@ -1291,7 +1299,7 @@ async function ensureWx() {
     } catch { wxFail = true; }
   }
   wxBusy = false;
-  if (got) { wxFail = wxFail || need.every(d => !WX[d]); render(); } else wxFail = true;
+  if (got) { wxFail = wxFail || need.every(d => !WX[d]); redraw(); } else wxFail = true;
 }
 // My usual HR / pace for that sport on cooler days (last 90 days, easy sessions).
 const usual = (s, k) => median(D.sessions.filter(o => o !== s && o.sport === s.sport && o.status === 'done' && !isQ(o) && o.actual && okAct(o.actual, 15) && o.date >= ymd(addD(pd(s.date), -90)) && o.date <= s.date && !((wxFor(o)?.a ?? 0) >= HEAT.hot)).map(o => k === 'hr' ? o.actual.avg_hr : paceOf(o)));
@@ -1604,7 +1612,7 @@ function dataCard() {
   const row = (k, v, s, cl) => `<div class="kv"><span>${k}</span><b${cl ? ` class="${cl}"` : ''}>${esc(v)}</b>${s ? `<small>${esc(s)}</small>` : ''}</div>`;
   const say = { db: 'Coach data store', sample: 'Sample data, nothing from the coach yet', cache: LOADERR ? 'Saved copy, the Sheet can’t be read' : 'Saved copy, no connection' }[SRC];
   return `<h2>Where the numbers come from</h2><section class="card kvs">
-    ${F ? row('Garmin', h < 6 ? `Read ${sinceTxt(Date.parse(F.last))}` : 'Not answering', h < 6 ? 'Straight from Garmin, every 15 minutes' : F.problem || '', h < 6 ? '' : 'down') : row('Garmin', 'Through the coach')}
+    ${F ? row('Garmin', h < 6 ? `Read ${sinceTxt(Date.parse(F.last))}` : 'Not answering', h < 6 ? 'Straight from Garmin, each time you open the app' : F.problem || '', h < 6 ? '' : 'down') : row('Garmin', 'Through the coach')}
     ${row('The coach’s Sheet', when(upd), 'Last change the coach signed')}
     ${row('This phone', say || (at ? cap1(sinceTxt(at)) : 'Loading'), SRC === 'api' ? 'Last time it read everything' : '')}
     ${recent.length ? `<details${ddKeep('lgu')}><summary>Recent updates</summary><p class="sub">${recent.slice(0, 8).map(u => esc(when(new Date(u.received_at))) + ` · ${esc(u.mode)} · ${esc(u.sessions)} sessions, ${esc(u.daily)} days`).join('<br>')}</p></details>` : ''}
@@ -1760,6 +1768,9 @@ function mount(list, ros, root) {
     const p = g.p; g = null; p.style.transition = 'transform .18s ease-in'; p.style.transform = 'translateY(100%)'; setTimeout(() => { el.style.background = ''; ddClose(); }, 170);
   });
 }
+let ddHtml = '';
+// Every part of a sheet that opens, by its words, so it can be found again after a redraw.
+const ddParts = el => { const n = {}; return [...el.querySelectorAll('details')].map(d => { const k = d.querySelector('summary')?.textContent || ''; n[k] = (n[k] || 0) + 1; return [k + n[k], d]; }); };
 function ddDraw(keep) {
   ddROs.forEach(r => r.disconnect()); ddROs.length = 0; ddCharts.length = 0;
   const el = $('#dd'); if (!el) return;
@@ -1767,8 +1778,10 @@ function ddDraw(keep) {
   if (!DDS.length || !D) { el.hidden = true; el.innerHTML = ''; if (ddFrom) { const k = ddFrom; ddFrom = null; [...document.querySelectorAll('main [data-dd],header [data-dd]')].find(x => x.dataset.dd === k)?.focus({ preventScroll: true }); } return; }
   const top = keep ? el.querySelector('.pn')?.scrollTop || 0 : 0;
   let html; try { html = ddBody(DDS[DDS.length - 1]); } catch (e) { console.error(e); html = `<div class="empty">This detail could not be drawn.<br><span class="sub">${esc(e.message)}</span></div>`; }
+  if (keep && !el.hidden && html === ddHtml) return mount(ddCharts, ddROs, el); // the same words: only the charts are drawn again
+  ddHtml = html; const open = new Map(keep ? ddParts(el).map(([k, d]) => [k, d.open]) : []);
   el.innerHTML = `<div class="pn" role="dialog" aria-modal="true" aria-label="Detail"><div class="bar">${DDS.length > 1 ? '<button class="ib" data-ddback aria-label="Back">‹</button>' : '<span class="ib0"></span>'}<span class="grab"></span><button class="ib" data-ddclose aria-label="Close">✕</button></div>${html}</div>`;
-  el.hidden = false;
+  el.hidden = false; for (const [k, d] of ddParts(el)) if (open.has(k)) d.open = open.get(k);
   el.querySelector('.pn').scrollTop = top;
   mount(ddCharts, ddROs, el);
   if (!keep) el.querySelector('.ib')?.focus({ preventScroll: true });
@@ -2081,7 +2094,7 @@ function foodNow(x) {
   const ate = isNum(n.kcal_in) ? n.kcal_in : past ? null : 0, out = isNum(n.kcal_out) ? n.kcal_out : null, goal = P?.kcal ?? L?.kcal, k = isNum(goal) && ate != null ? Math.round(goal - ate) : null, g = T.balance_kcal;
   const burn = out != null ? [kc(out), 'kcal burned'] : now ? [kc(now.v), `kcal burned ${now.by}`] : !past && P?.burn != null ? [`~${kc(P.burn)}`, 'kcal to burn, est.'] : ['—', 'kcal burned'];
   const line = b != null ? `<b><i class="dt" style="background:${S.col}"></i>${S.label}</b>, ${kc(Math.abs(b))} kcal ${b < 0 ? 'under' : 'over'} what you burned.${isNum(g) && Math.abs(b - g) > 200 ? ` The plan was ${planSay(g)}.` : ''}${nutAssumed(n) ? ' Food is the coach’s average day, nothing was logged.' : ''}`
-    : past ? (ate == null ? 'No food was logged.' : 'No balance, because the burned calories are missing.')
+    : past ? (ate == null ? 'No food was logged.' : D.feed?.from && x.date >= D.feed.from ? 'What you burned that day comes in when the watch syncs.' : 'No balance, because the burned calories are missing.')
     : k == null ? '' : k > 50 ? `${kc(k)} kcal left of about ${kc(goal)}` : k >= -50 ? `✓ On target, about ${kc(goal)} kcal` : `${kc(-k)} kcal over the plan of ${kc(goal)}`;
   const mac = L && (!past || MAC.some(([k]) => isNum(n[k])));
   return `<div class="eb"><div><b>${ate == null ? '—' : kc(ate)}</b><small>kcal eaten${nutAssumed(n) ? ', est.' : ''}</small></div><div${out != null || now ? '' : ' class="est"'}><b>${burn[0]}</b><small>${burn[1]}</small></div></div>
@@ -2661,10 +2674,10 @@ async function feedLoad1(now) {
     const j = await askScript(FURL, { action: 'feed', since: FEED?.at || '', ...(now ? { now: true } : {}) }, ac.signal); if (!j.ok) return;
     const sig = f => JSON.stringify([f?.days, f?.acts, f?.problem, f?.broken]), next = Feed.join(FEED, j), news = sig(next) !== sig(FEED);
     FEED = next; try { localStorage.setItem(FK, JSON.stringify(FEED)); } catch {}
-    const raw = saved(); if (news && raw && (SRC === 'api' || SRC === 'cache')) { D = raw; norm(); render(); }
+    if (news && ['api', 'cache'].includes(SRC)) redraw(true);
   } catch {} finally { clearTimeout(to); }
 }
-const forget = () => { for (const k of [PWK, CK, CKT, FK]) localStorage.removeItem(k); FEED = null; };
+const forget = () => { for (const k of [PWK, CK, CKT, FK]) localStorage.removeItem(k); FEED = RAW = null; };
 let lastLoad = 0, loading = false, inflight = null;
 const sinceTxt = t => { const s = Math.round((Date.now() - t) / 1000); return s < 45 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleString('en-GB', { ...(ymd(new Date(t)) === today() ? {} : { weekday: 'short' }), hour: '2-digit', minute: '2-digit' }); };
 // Refresh button on the Today screen: pulls the latest from the Sheet and says when it last did.
@@ -2711,9 +2724,10 @@ const saved = () => { try { return JSON.parse(localStorage.getItem(CK)); } catch
 function show(data, quiet) {
   const old = localStorage.getItem(CK), G = Coach.guard(data, saved(), today()), raw = JSON.stringify(G.data), news = raw !== old || String(LOST) !== String(G.lost), same = SRC === 'api' && !news;
   // What is on the screen was worked out today from the very same copy: no need to do it again.
-  LOST = G.lost; if (news || normed !== today() || !['api', 'cache'].includes(SRC)) { D = G.data; norm(); } SRC = 'api'; NOTE = '';
+  const fresh = news || normed !== today() || !['api', 'cache'].includes(SRC), wait = typing() && ['api', 'cache'].includes(SRC);
+  LOST = G.lost; RAW = raw; if (fresh && !wait) { D = G.data; norm(); } SRC = 'api'; NOTE = '';
   try { localStorage.setItem(CK, raw); localStorage.setItem(CKT, new Date().toISOString()); } catch {}
-  loading = false; if (!same || !quiet || inflight?.loud) render();
+  loading = false; if (wait) { if (!same) redraw(fresh); } else if (!same || !quiet || inflight?.loud) render();
 }
 // One question to a script. An answer that is no data (sheet: true) means something in the Sheet is broken, not the connection.
 async function askScript(url, body, signal) {
@@ -2785,14 +2799,14 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701011812';
+const APP_V = '202701011957';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
     const r = await fetch('version.txt?t=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) return;
     const v = (await r.text()).trim();
-    if (!v || v === APP_V || sessionStorage.getItem('im_upd') === v) return;
+    if (!v || v === APP_V || sessionStorage.getItem('im_upd') === v || typing() || DDS.length) return;
     sessionStorage.setItem('im_upd', v);
     await Promise.all(['./', 'index.html'].map(u => fetch(u, { cache: 'reload' }).catch(() => {})));
     location.reload();

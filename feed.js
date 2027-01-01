@@ -81,6 +81,8 @@ const Feed = (() => {
     for (const a of acts) { const sp = sportOf(a.type); if (got.has(a) || !sp || a.date < from || a.sec < 300) continue; D.sessions.push(apply({ date: a.date, start: a.start, end: a.end, sport: sp, title: TITLE[sp], status: 'done', planned_min: null, planned_km: null, workout: null, review: null, unplanned: true }, a, true)); }
     D.sessions.sort((a, b) => (a.date + (a.start || '')).localeCompare(b.date + (b.start || '')));
 
+    // A day's calories are final once the watch has synced on a later day. Garmin tells when it synced only for the day that is running, so a later night or workout says it too.
+    const last = [...arr(F.days).map(g => g && (g.sync_local ? g.sync_local.slice(0, 10) : g.sleep_hours != null || g.hrv_overnight_ms != null ? g.date : null)), ...acts.map(a => a.date)].filter(Boolean).sort().pop() || '';
     const days = new Map(D.daily.map(x => [x.date, x]));
     for (const g of arr(F.days)) {
       if (!g || !g.date || g.date > t) continue; const all = g.date >= from, have = days.get(g.date); if (!have && !all) continue;
@@ -89,7 +91,13 @@ const Feed = (() => {
       for (const k of MORNING) if (g[k] != null && (all || x[k] == null) && !(k === 'rhr_bpm' && g.sleep_hours == null && g.date === t)) x[k] = g[k];
       if (isNum(g.kcal_total)) {
         const n = { ...(x.nutrition && typeof x.nutrition === 'object' ? x.nutrition : {}) };
-        if (g.closed) { if (all || !isNum(n.kcal_out)) Object.assign(n, { kcal_out: g.kcal_total }, isNum(g.kcal_active) ? { kcal_active: g.kcal_active } : {}, isNum(g.kcal_bmr) ? { kcal_bmr: g.kcal_bmr } : {}); }
+        if (g.closed || g.date < last) {
+          // Before Garmin was connected only what is missing is filled in, and a total that was written by hand in the middle of the day is put right.
+          if (all || !isNum(n.kcal_out) || Math.abs(g.kcal_total - n.kcal_out) > 20) {
+            Object.assign(n, { kcal_out: g.kcal_total }, isNum(g.kcal_active) ? { kcal_active: g.kcal_active } : {}, isNum(g.kcal_bmr) ? { kcal_bmr: g.kcal_bmr } : {});
+            if (!all && isNum(n.kcal_in)) { n.balance_kcal = Math.round(n.kcal_in - g.kcal_total); delete n.status; }
+          }
+        }
         else if (all && g.date === t) { n.kcal_out_now = g.kcal_total; n.kcal_out_now_at = (g.sync_local || '').slice(11, 16); for (const k of ['kcal_out', 'kcal_active', 'kcal_bmr', 'balance_kcal']) delete n[k]; } // the day is not over, so it has no total yet
         x.nutrition = n;
       }
