@@ -961,14 +961,14 @@ const Coach = (() => {
   }
   function dataCheck(D0, t, now = 0) {
     const D = own(D0), out = owed(D, t, now), seen = s => s.date >= MUST.from && s.date > shift(t, -8), add = (s, text) => out.push({ id: s ? sesId(s) : null, text: s ? `${s.title || s.sport} (${s.date}): ${text}` : text });
-    const ss = arr(D.sessions);
+    const ss = arr(D.sessions); out.push(...arr(D.force_bad));
     for (const s of ss) {
       if (s.status === 'planned' && s.date < t) add(s, 'the day has passed but it is still marked planned');
       if (isExtra(s)) continue; // an extra needs no steps and no review
       if (s.status === 'planned' && s.date >= t && s.date <= shift(t, 7)) {
         const st = arr(s.workout?.steps).filter(Boolean);
         if (!st.length) add(s, 'no workout steps yet');
-        const j = longJump(D, s); if (j) add(s, `${s.planned_min} min is ${j.over}% longer than any run in the 30 days before it (${j.min} min). The rule is up to ${WEEK.long}%`);
+        const j = s.forced?.set.plan ? null : longJump(D, s); if (j) add(s, `${s.planned_min} min is ${j.over}% longer than any run in the 30 days before it (${j.min} min). The rule is up to ${WEEK.long}%`);
         st.forEach((x, i) => { if (wrongPace(st, x)) add(s, `step ${i + 1} is a hard effort but has the easy pace ${x.pace}`); });
         const tm = st.map(x => (isNum(x.min) ? x.min : isNum(x.sec) ? x.sec / 60 : null)), reps = x => isNum(x.reps) && x.reps > 1 ? x.reps : 1;
         if (!isStrength(s) && st.length && tm.every(isNum) && isNum(s.planned_min)) { const tot = st.reduce((a, x, i) => a + tm[i] * reps(x) + (isNum(x.rest_sec) ? x.rest_sec / 60 * reps(x) : 0), 0); if (Math.abs(tot - s.planned_min) > Math.max(6, s.planned_min * .2)) add(s, `the steps add up to ${Math.round(tot)} min, the session says ${s.planned_min}`); }
@@ -1076,6 +1076,7 @@ const Coach = (() => {
     add('Time and distance', 'Pace and distance of a run', 'The app works them out from your zones. The coach only sets the heart rate or the pace.', '2026-12-31', test(ses.filter(s => s.sport === 'run' && s.status === 'planned' && kindOf(s) !== 'test' && !trail(s)), s => !!runByHr(D, s), s => `${name(s)}: a set has no heart rate or pace`));
     const n = arr(D.daily).filter(x => x.date <= t && isNum(x.nutrition?.targets?.kcal_in)).pop()?.nutrition.targets;
     if (n) add('Food', 'Daily target', `Eat what you are expected to burn that day.${isNum(n.protein_g) ? ` Protein ${n.protein_g} g` : ''}${isNum(n.fat_g) ? `, fat ${n.fat_g} g, carbs fill the rest` : ''}.`, null, isNum(n.kcal_out_expected) ? { n: Math.abs(n.kcal_in - n.kcal_out_expected) <= 50 ? 1 : 0, of: 1, bad: Math.abs(n.kcal_in - n.kcal_out_expected) <= 50 ? [] : [`Today’s target is ${n.kcal_in}, the expected burn ${n.kcal_out_expected}`] } : null);
+    add('Who decides', 'A number you force', 'When you ask for it, the coach writes force on that row, with the reason in why. It goes before Garmin and before the app, also for what was measured, and the app shows what it replaced.', '2027-01-01');
     add('Calendar', 'What blocks a session', 'Only events with a 30-minute reminder. The rest are for information.', '2026-12-05');
     add('Calendar', 'Colours', 'Yellow planned, green done, grey missed.', '2026-12-10');
     return out;
@@ -1112,7 +1113,7 @@ const Coach = (() => {
 
   return {
     isNum, arr, pd, ymd, addD, shift, dayText, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
-    QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
+    QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, balState, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
     WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, tidySession, lapName, MICROS, wrote, unwritten, own, hasMorning, readTopics, readShown, pickRead,

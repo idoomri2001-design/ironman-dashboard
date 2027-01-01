@@ -1,5 +1,6 @@
 // Garmin's own numbers (server/garmin-feed.gs), laid over what the coach wrote. Pure: it changes only the D it is given, and can run twice.
 // From the day the feed started, a measured number comes from Garmin and a judgement (effort, notes, review, plan) from the coach.
+// Above both stands a number you told the coach to force.
 // Before that day it only fills what is missing. Feed.read is the one way from the Sheet's raw data to what the screens, the widget and the tests use, with or without a feed.
 const Feed = (() => {
   const { isNum, arr, shift } = Coach;
@@ -106,6 +107,67 @@ const Feed = (() => {
     D.daily = [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
     return D;
   }
+  // ---------- a number you decided on ----------
+  // force on a row of the Sheet: { why: "the strap slipped", avg_hr: 151 }. It goes before Garmin and before what the app works out, until the coach takes it away.
+  // Without a reason, or with a number that can't be, it is not used and the coach is told. What it replaced is kept beside it, so a screen can show both.
+  const HR = [30, 230], KC = [0, 15000], PC = [0, 100];
+  const OF_SES = { min: [0, 1440], sec: [0, 86400], elapsed_sec: [0, 172800], km: [0, 400], avg_hr: HR, max_hr: HR, calories: KC, load: [0, 1000], rpe: [1, 10], avg_power: [0, 1500], np: [0, 1500], max_power: [0, 2500], avg_cadence: [0, 250], max_cadence: [0, 300], pool_m: [10, 100], total_strokes: [0, 20000], avg_strokes_per_length: [0, 200], avg_swolf: [0, 300], up_m: [0, 9000], ...Object.fromEntries(Coach.DYN.map(k => [k, [0, 1000]])) };
+  const OF_DAY = { sleep_hours: [0, 24], sleep_score: PC, rhr_bpm: [25, 150], hrv_overnight_ms: [5, 300], hrv_7d_ms: [5, 300], hrv_base_low: [5, 300], hrv_base_high: [5, 300], body_battery_charged: PC, steps: [0, 200000], readiness_score: PC };
+  const OF_FOOD = { kcal_in: KC, kcal_out: KC, kcal_active: KC, kcal_bmr: KC, protein_g: [0, 1000], carbs_g: [0, 3000], fat_g: [0, 1000] }, OF_TARGET = { target_kcal: 'kcal_in', target_protein_g: 'protein_g', target_carbs_g: 'carbs_g', target_fat_g: 'fat_g' };
+  const WORDS = { status: ['done', 'skipped'], readiness_flag: ['green', 'yellow', 'red'], hrv_status: ['Balanced', 'Unbalanced', 'Low', 'Poor'] }, CLOCK = ['start', 'end', 'bedtime', 'wake_time'], plain = v => v && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  const SES_KEYS = [...Object.keys(OF_SES), 'status', 'start', 'end', 'plan'], DAY_KEYS = [...Object.keys(OF_DAY), ...Object.keys(OF_FOOD), ...Object.keys(OF_TARGET), 'readiness_flag', 'hrv_status', 'bedtime', 'wake_time'];
+  const hasForce = D => [...arr(D.sessions), ...arr(D.daily)].some(x => x?.force != null);
+  // What of a row's force can be used: { why, set }. Also read when the coach kept the nesting of the row itself.
+  function forceOf(x, ses, bad = () => {}) {
+    const f = plain(x?.force); if (!f) { if (x?.force != null) bad('force is not an object'); return null; }
+    const why = typeof f.why === 'string' ? f.why.trim() : '', { actual, nutrition, why: _, ...top } = f, { targets, ...food } = plain(nutrition) || {}, all = { ...top, ...plain(actual), ...food }, set = {};
+    for (const [k, as] of Object.entries(OF_TARGET)) if (plain(targets)?.[as] != null && all[k] == null) all[k] = targets[as];
+    if (!why) { bad('force has no reason. Add why'); return null; }
+    for (const [k, v0] of Object.entries(all)) {
+      if (v0 == null) continue; const lim = ses ? OF_SES[k] : OF_DAY[k] || OF_FOOD[k] || (OF_TARGET[k] && OF_FOOD[OF_TARGET[k]]), v = lim && typeof v0 === 'string' ? Number(v0.replace(/,(?=\d{3}\b)/g, '')) : v0;
+      if (!(ses ? SES_KEYS : DAY_KEYS).includes(k)) bad(`force can't change ${k}`);
+      else if (lim ? isNum(v) && v >= lim[0] && v <= lim[1] : CLOCK.includes(k) ? /^([01]?\d|2[0-3]):[0-5]\d$/.test(v) : k === 'plan' ? v === true : WORDS[k].some(w => w.toLowerCase() === low(v))) set[k] = CLOCK.includes(k) ? v.padStart(5, '0') : WORDS[k] ? WORDS[k].find(w => w.toLowerCase() === low(v)) : v;
+      else bad(`force ${k} can't be ${JSON.stringify(v0).slice(0, 40)}`);
+    }
+    return Object.keys(set).length ? { why, set } : null;
+  }
+  // old: what stood there. Read a second time, the first answer stays.
+  const mark = (x, f, old) => { const was = { ...(x.forced?.was || {}) }; for (const [k, v] of Object.entries(old)) if (!(k in was)) was[k] = v ?? null; x.forced = { why: f.why, set: f.set, was }; };
+  // ahead: the day has not come yet, so only the plan can be kept as it was written.
+  function forceSes(s, ahead) {
+    const f = forceOf(s, true); if (!f) return s; if (ahead) { const r = { ...s }; if (f.set.plan) mark(r, { why: f.why, set: { plan: true } }, {}); return r; }
+    const { status, start, end, plan, ...num } = f.set, r = { ...s }, a = { ...(plain(s.actual) || {}) }, old = Object.fromEntries(Object.keys(num).map(k => [k, a[k]]));
+    if (status && status !== s.status) old.status = s.status; if (start && start !== s.start) old.start = s.start; if (end && end !== s.end) old.end = s.end;
+    if (start) r.start = start; if (end) r.end = end;
+    if (status === 'skipped') { r.status = 'skipped'; r.actual = null; delete r.feed; } else if (status === 'done' || Object.keys(num).length) {
+      r.status = 'done'; Object.assign(a, num); if ('min' in num) a.sec = Math.round(num.min * 60); else if ('sec' in num) a.min = Math.round(num.sec / 60 * 100) / 100;
+      if (['min', 'sec', 'km'].some(k => k in num)) { delete a.pace; delete a.avg_pace_per_100m; delete a.pace_s_per_100m; } r.actual = a; if (!r.title) r.title = TITLE[r.sport];
+    }
+    mark(r, f, old); return r;
+  }
+  // 1: the measured numbers, before the colours and sums are worked out from them. 2: what those would have put back. 3: the food target of the day.
+  function force(D, t, step) {
+    const bad = []; if (step === 1) D.sessions = D.sessions.map(s => { if (s.force == null) return s; forceOf(s, true, m => bad.push({ id: Coach.sesId(s), text: `${s.title || s.sport} (${s.date}): ${m}` })); const ahead = s.date > t; if (ahead && Object.keys(forceOf(s, true)?.set || {}).some(k => k !== 'plan')) bad.push({ id: Coach.sesId(s), text: `${s.title || s.sport} (${s.date}): force can change a result only once the day has come` }); return forceSes(s, ahead); });
+    D.daily = D.daily.map(x => {
+      if (x.force == null) return x; const f = forceOf(x, false, m => step === 1 && bad.push({ id: null, text: `${x.date}: ${m}` })); if (!f) return x; const r = { ...x }, S = f.set, ks = o => Object.keys(S).filter(k => k in o), n = { ...(plain(x.nutrition) || {}) }, old = {};
+      if (step === 1 && x.date <= t) for (const k of [...ks(OF_DAY), ...ks({ hrv_status: 1, bedtime: 1, wake_time: 1 })]) { old[k] = x[k]; r[k] = S[k]; }
+      if (step === 2 && x.date <= t) {
+        if (S.readiness_flag) { old.readiness_flag = x.readiness_flag; r.readiness_flag = S.readiness_flag; delete r.flag_said; }
+        const K = ks(OF_FOOD); for (const k of K) { old[k] = n[k]; n[k] = S[k]; }
+        if ('kcal_out' in S) { old.kcal_out ??= n.kcal_out_now; delete n.kcal_out_now; delete n.kcal_out_now_at; if (!('kcal_active' in S) && isNum(n.kcal_bmr)) n.kcal_active = Math.max(0, S.kcal_out - n.kcal_bmr); }
+        if (K.length) { if (n.slips) n.slips = n.slips.filter(q => !K.includes(q.k)); delete n.bal_said; if (isNum(n.kcal_in) && isNum(n.kcal_out)) { n.balance_kcal = Math.round(n.kcal_in - n.kcal_out); n.status = Coach.balState(n.balance_kcal); } r.nutrition = n; }
+      }
+      const T = ks(OF_TARGET); if (step === 3 && T.length) {
+        const g = { ...(plain(n.targets) || {}) }; for (const k of T) { old[k] = g[OF_TARGET[k]]; g[OF_TARGET[k]] = S[k]; }
+        if (!T.includes('target_carbs_g') && [g.kcal_in, g.protein_g, g.fat_g].every(isNum)) g.carbs_g = Math.max(0, Math.round((g.kcal_in - g.protein_g * 4 - g.fat_g * 9) / 4));
+        if (T.includes('target_kcal')) { g.kcal_basis = `Changed by hand: ${f.why}`; if (isNum(g.kcal_out_expected)) g.balance_kcal = Math.round(g.kcal_in - g.kcal_out_expected); delete g.was; }
+        r.nutrition = { ...n, targets: { ...g, by: 'hand' } };
+      }
+      if (Object.keys(old).length) mark(r, f, old); return r;
+    });
+    if (step === 1) D.force_bad = bad;
+  }
+
   // A new answer holds only what changed since the last one: put it over what the phone already has.
   function join(old, j) {
     const by = (A, B, k) => [...new Map([...arr(A), ...arr(B)].map(x => [String(x[k]), x])).values()].sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-400);
@@ -116,10 +178,13 @@ const Feed = (() => {
   function read(D, t, o = {}) {
     Coach.clean(D); Coach.tidy(D); D.without = o.without && typeof o.without === 'object' ? o.without : {};
     const heard = [String(D.updated || '').slice(0, 10), ...D.daily.filter(x => Coach.hasMorning(x) || isNum(x.nutrition?.kcal_in)).map(x => x.date), ...D.sessions.filter(s => s.status !== 'planned').map(s => s.date)].filter(d => d && d <= t).sort().pop() || null;
-    if (o.feed) { Plan.steps(D, t); merge(D, o.feed, t); Coach.tidy(D); } // a short row gets its steps before the watch's laps are tied to them
-    Plan.fill(D, t, { off: o.off, tie: o.feed && (s => Coach.tidySession(again(s, o.feed))) });
+    if (o.feed) { Plan.steps(D, t); merge(D, o.feed, t); } // a short row gets its steps before the watch's laps are tied to them
+    const own = hasForce(D); if (own) force(D, t, 1); else D.force_bad = [];
+    if (o.feed || own) Coach.tidy(D); if (own) force(D, t, 2);
+    Plan.fill(D, t, { off: o.off, tie: o.feed && (s => forceSes(Coach.tidySession(again(s, o.feed)))) });
+    if (own) force(D, t, 3);
     return heard;
   }
-  return { read, merge, again, join, pair, lapsOf, sportOf };
+  return { read, merge, again, forceOf, join, pair, lapsOf, sportOf };
 })();
 if (typeof module !== 'undefined') module.exports = Feed;

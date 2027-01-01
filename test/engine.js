@@ -128,5 +128,38 @@ t('while Garmin answers, the coach is asked only for what a watch cannot know', 
   assert.match(old.run[0], /laps.*running dynamics/); assert.match(old.rest, /no Garmin morning data yet/); // Garmin went silent: the coach fills the gap
 });
 
+// ---------- a number you decided on ----------
+const Y = shift(DAY, -1), rec = (x = {}) => ({ ...feed(act('1', Y, '18:00', 'running', 50, { avg_hr: 171, km: 9 })), last: `${DAY}T06:00:00.000Z`, days: [{ date: Y, sleep_hours: 7.5, sleep_score: 82, rhr_bpm: 47, hrv_overnight_ms: 70, hrv_status: 'Balanced', kcal_total: 2900, kcal_bmr: 2000 }, { date: DAY, sleep_hours: 7, kcal_total: 900, sync_local: `${DAY} 07:10` }], ...x });
+const forced = (ses, day, o = {}) => { const D = raw(); D.sessions = D.sessions.filter(s => s.date !== Y); D.sessions.push({ date: Y, start: '18:00', sport: 'run', type: 'easy_run', title: 'Easy run', planned_min: 50, status: 'planned', ...(ses ? { force: ses } : {}), ...o }); D.daily = D.daily.filter(x => x.date < Y); D.daily.push({ date: Y, nutrition: { kcal_in: 2600, estimated: true, meals: [] }, ...(day ? { force: day } : {}) }); load(D, DAY, { feed: rec() }); return { D, s: D.sessions.find(s => s.date === Y), x: D.daily.find(x => x.date === Y) }; };
+t('a forced number goes before Garmin, and what it replaced stays beside it', () => {
+  const a = forced().s.actual; assert.deepEqual([a.avg_hr, a.km, a.min], [171, 9, 50]);
+  const { D, s } = forced({ why: 'The strap slipped', avg_hr: 158, km: '9.4', min: 48 }); assert.deepEqual([s.status, s.actual.avg_hr, s.actual.km, s.actual.min, s.actual.sec], ['done', 158, 9.4, 48, 2880]);
+  assert.deepEqual(plain(s.forced), { why: 'The strap slipped', set: { avg_hr: 158, km: 9.4, min: 48 }, was: { avg_hr: 171, km: 9, min: 50 } }); assert.equal(s.actual.calories, 300); assert.deepEqual(plain(D.force_bad), []);
+  assert.deepEqual(plain(forced({ why: 'x', actual: { avg_hr: 158 } }).s.forced.set), { avg_hr: 158 }); // nested as in the row itself
+});
+t('a recording you say does not count is skipped, and can come back', () => { const { s } = forced({ why: 'Forgot to stop the watch', status: 'skipped' }); assert.equal(s.status, 'skipped'); assert.equal(s.actual, null); assert.equal(forced().s.status, 'done'); });
+t('a forced morning and burn: the colour, the balance and the targets follow them', () => {
+  const was = forced().x, a = forced(null, { why: 'The watch lay on the table', sleep_hours: 4.2, kcal_out: 3200 }).x; assert.equal(was.readiness_flag, 'green'); assert.equal(a.readiness_flag, 'red'); assert.deepEqual([a.nutrition.kcal_out, a.nutrition.balance_kcal, a.nutrition.kcal_active, a.nutrition.status], [3200, -600, 1200, 'deficit']); assert.equal(a.forced.was.kcal_out, 2900);
+  const g = forced(null, { why: 'I feel fine', rhr_bpm: 58, readiness_flag: 'green' }); assert.equal(g.x.readiness_flag, 'green'); assert.equal(g.x.rhr_bpm, 58); assert.ok(!texts(C.dataCheck(g.D, DAY, 600)).some(x => /by the rules/.test(x))); // milder than the rules, because you said so
+});
+t('a forced food target stays, and the carbs make up the rest', () => {
+  const go = f => { const D = raw(), x = D.daily.find(x => x.date === DAY) || D.daily[D.daily.push({ date: DAY }) - 1]; if (f) x.force = f; load(D, DAY, { feed: rec() }); return D.daily.find(x => x.date === DAY).nutrition.targets; };
+  const a = go(), b = go({ why: 'A family dinner', target_kcal: 3100 }); assert.notEqual(a.kcal_in, 3100); assert.equal(b.kcal_in, 3100); assert.equal(b.protein_g, a.protein_g); assert.ok(Math.abs(b.protein_g * 4 + b.carbs_g * 4 + b.fat_g * 9 - 3100) < 5);
+});
+t('a forced burn of today is not taken for a day that is still running', () => { const D = raw(); D.daily = D.daily.filter(x => x.date < DAY); D.daily.push({ date: DAY, nutrition: { kcal_in: 800 }, force: { why: 'x', kcal_out: 2700 } }); load(D, DAY, { feed: rec() }); const n = D.daily.find(x => x.date === DAY).nutrition; assert.equal(n.kcal_out, 2700); assert.ok(!('kcal_out_now' in n)); });
+t('no reason, an unknown field or a number that cannot be: Garmin stays and the coach is told', () => {
+  for (const [f, re] of [[{ avg_hr: 158 }, /no reason/], [{ why: 'x', avg_hr: 15 }, /avg_hr can't be 15/], [{ why: 'x', heart: 158 }, /can't change heart/], ['avg_hr 158', /not an object/], [{ why: 'x', avg_hr: 'high' }, /can't be "high"/]]) { const { D, s } = forced(f); assert.equal(s.actual.avg_hr, 171); assert.ok(!s.forced); assert.ok(texts(C.dataCheck(D, DAY, 600)).some(x => re.test(x)), re); }
+  const { s, D } = forced({ why: 'x', avg_hr: 158, max_hr: 999 }); assert.equal(s.actual.avg_hr, 158); assert.equal(D.force_bad.length, 1); // the good half is used
+});
+t('a planned session kept just as written: no zone is corrected and no rule is asked', () => {
+  const go = f => { const D = from(raw(SUN), SUN); D.sessions.push({ date: D7[1], start: '18:00', sport: 'run', type: 'easy_run', title: 'Easy run', planned_min: 50, status: 'planned', ...(f ? { force: f } : {}), workout: { goal: 'Easy', conditions: ['x'], steps: [{ kind: 'steady', min: 50, hr_bpm: [185, 190] }] } }); load(D, SUN); return { D, s: D.sessions.find(s => s.date === D7[1] && s.sport === 'run') }; };
+  assert.notEqual(go().s.workout.steps[0].hr_bpm[0], 185); assert.deepEqual(plain(go({ why: 'With a faster friend', plan: true }).s.workout.steps[0].hr_bpm), [185, 190]); assert.equal(go({ plan: true }).s.workout.steps[0].hr_bpm[0] === 185, false);
+  const early = go({ why: 'x', avg_hr: 150 }); assert.equal(early.s.status, 'planned'); assert.match(early.D.force_bad[0].text, /once the day has come/); // no result before its day
+});
+t('read twice, or without Garmin: the same answer', () => {
+  const { D } = forced({ why: 'x', avg_hr: 158 }, { why: 'x', kcal_out: 3200, readiness_flag: 'yellow' }), one = plain([D.sessions.find(s => s.date === Y), D.daily.find(x => x.date === Y)]); load(D, DAY, { feed: rec() }); assert.deepEqual(plain([D.sessions.find(s => s.date === Y), D.daily.find(x => x.date === Y)]), one);
+  const E = raw(), s = E.sessions.find(s => s.status === 'done' && s.sport === 'run'); s.force = { why: 'x', avg_hr: 141 }; const id = s.date; load(E); assert.equal(E.sessions.find(q => q.date === id && q.sport === 'run').actual.avg_hr, 141);
+});
+
 { const a = performance.now(); for (let i = 0; i < 20; i++) load(raw()); const ms = (performance.now() - a) / 20; t('reading everything stays quick', () => assert.ok(ms < 120, `${ms.toFixed(0)} ms`)); }
 console.log(`${good} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

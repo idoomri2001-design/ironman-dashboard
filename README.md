@@ -15,11 +15,25 @@ Sheet -> Apps Script -> Coach.guard   what an edit wiped comes back from the cop
                      -> Coach.clean   rows as they were meant: dates, hours, sports, states, double rows
                      -> Coach.tidy    numbers under other names or as text, food totals, the morning colour
 Garmin script ------> Feed.merge      measured numbers over copied ones, laps tied to the steps of the plan
+                     -> Feed force    a number you decided on goes before Garmin and the app (see below)
                      -> Plan.fill     what nobody wrote: steps, zones, a whole week, scores, food targets
                      -> screens (app.js), widget (widget/widget.js)
 ```
 
 `Feed.read` runs these steps in this order, on every load, for the app, the widget and the tests. Each step works on what it gets, can run twice, and never throws on a broken row.
+
+### A change you force
+
+Garmin goes before the coach on everything the watch measures. When a number is wrong all the same, the coach adds `force` to that row of `sessions` or `daily`, with the reason in `why`:
+
+```json
+{ "date": "2027-03-01", "sport": "run", "force": { "why": "The strap slipped", "avg_hr": 158, "km": 9.4 } }
+{ "date": "2027-03-01", "force": { "why": "The watch lay on the table", "sleep_hours": 7.5, "kcal_out": 2900 } }
+```
+
+- A session: `status` (`done`, or `skipped` for a recording that does not count), `start`, `end`, `min`, `km`, `avg_hr`, `calories`, `load`, `rpe`, the power, cadence and swim numbers. `"plan": true` keeps a planned session exactly as it was written.
+- A day: the morning's numbers, `readiness_flag`, `kcal_in`, `kcal_out`, the macros, and `target_kcal`, `target_protein_g`, `target_carbs_g`, `target_fat_g`.
+- Without `why`, or with a number that can't be, it is not used and the app asks the coach to put it right. Taking `force` away brings Garmin's number back. The app shows every forced number next to the one it replaced.
 
 ## Files
 

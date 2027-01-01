@@ -349,6 +349,7 @@ const Plan = (() => {
     const D = Coach.own(D0), w = week(D, n); if (!w) return []; const a = w.start, b = w.end || shift(a, 6), out = [], add = (s, text) => out.push({ id: s ? sesId(s) : null, s, text });
     const all = arr(D.sessions).filter(s => s.date >= shift(a, -1) && s.date <= shift(b, 1) && s.status !== 'skipped' && !isExtra(s)), P = weekSes(D, n).filter(s => s.status === 'planned' && s.date >= t && !isExtra(s)), name = s => s.title || NAME[typeOf(s)] || s.sport, on = d => all.filter(s => s.date === d).map(itemOf);
     for (const s of P) {
+      if (asWritten(s)) continue; // you asked for it just so
       const x = itemOf(s), near = d => on(d).filter(y => y.s !== s), day = near(s.date), prev = near(shift(s.date, -1)), next = near(shift(s.date, 1)), d = dow(s.date), m0 = toMin(s.start), say = y => `${name(y.s)} (${dDay(y.s.date)})`;
       if (s.sport === 'swim' && d === 6) add(s, `${name(s)} is on Saturday. No swims on Saturday`);
       else if (s.sport === 'swim' && m0 != null && POOL_OPEN[d] && (m0 < POOL_OPEN[d][0] || m0 + (s.planned_min || 30) > POOL_OPEN[d][1])) add(s, `${name(s)} at ${s.start}: the pool is open ${toClock(POOL_OPEN[d][0])}-${toClock(POOL_OPEN[d][1])} that day`);
@@ -379,8 +380,9 @@ const Plan = (() => {
   const sumSteps = (D, s, st) => { let m = 0; for (const x of st) { const n = isNum(x.reps) && x.reps > 1 ? x.reps : 1, p = [...String(x.pace || (['warmup', 'cooldown', 'recovery'].includes(x.kind) ? '' : s.workout?.targets?.pace || '')).matchAll(/(\d{1,2}):(\d\d)/g)].slice(0, 2).map(y => +y[1] * 60 + +y[2]), one = isNum(x.min) ? x.min : isNum(x.sec) ? x.sec / 60 : isNum(x.m) && p.length && s.sport === 'swim' ? x.m / 100 * avg(p) / 60 : null; if (one == null) return null; m += one * n + (Coach.secOf(x.rest_sec) ?? Coach.secOf(x.rest) ?? 0) / 60 * (n - 1); } return m || null; };
   const SLOT_OF = { long_run: 'long_run', easy_run: 'midweek_run', run_quality: 'midweek_run', brick_run: 'brick_run', easy_ride: 'midweek_ride', bike_quality: 'midweek_ride', long_ride: 'long_ride', swim: 'swim1' };
   const SHORT = '2027-01-01'; // rows may be short from this day on. In older ones a missing step was never planned
+  const asWritten = s => s?.force?.plan === true && typeof s.force.why === 'string' && !!s.force.why.trim();
   // A planned row may be as short as date, start, sport, type and minutes. The library adds the rest, in the zones of that day.
-  // The coach's own words always stay. Only two things are put right: a heart-rate range that is not ours any more, and a swim time that is not the sum of its sets.
+  // The coach's own words always stay. Only two things are put right: a heart-rate range that is not ours any more, and a swim time that is not the sum of its sets. With force: { plan: true } not even those.
   function complete(D, s, t) {
     if (!s || isExtra(s) || s.draft) return s; const type = typeOf(s), ahead = s.status === 'planned' && s.date >= t; if (!type) return s;
     // A short row keeps its steps when it is over, so the result has something to stand beside.
@@ -400,10 +402,11 @@ const Plan = (() => {
     // Ranges from before the threshold test, or above the caps we agreed.
     const soft = x => ['warmup', 'cooldown', 'recovery', 'drills'].includes(x.kind), rg = h => `${h[0] ?? ''}-${h[1]}`.replace(/^-/, 'up to ');
     const right = (want, bad, say) => { let old = null; const go = h => { if (!Array.isArray(h) || !isNum(h[1]) || !bad(h)) return h; old = rg(h); return want; }; if (!bare) W.steps = arr(W.steps).map(x => x && !soft(x) && Array.isArray(x.hr_bpm) ? { ...x, hr_bpm: go(x.hr_bpm) } : x); if (obj(W.targets) && Array.isArray(W.targets.hr_bpm)) W.targets = { ...W.targets, hr_bpm: go(W.targets.hr_bpm) }; if (old) { const re = new RegExp(`\\b${old.replace('up to ', '').replace('-', '\\s*[-–]\\s*')}\\b`, 'g'), sw = v => typeof v === 'string' ? v.replace(re, rg(want).replace('up to ', '')) : v; W.goal = sw(W.goal); W.steps = arr(W.steps).map(x => x ? { ...x, text: sw(x.text) } : x); r.description = sw(r.description); fixed.push(`heart rate ${old} is now ${rg(want)}: ${say}`); } };
-    if ((type === 'easy_run' || type === 'long_run') && N.easy) right(N.easy, h => h[1] < N.easy[0] || h[1] > N.easy[1] + 1, 'your easy range');
-    if (type === 'run_quality' && N.rep) right(N.rep, h => h[1] > N.rep[1] + 1 && h[1] < N.lthr + 15, 'the cap for hard reps');
-    if ((type === 'easy_ride' || type === 'long_ride') && N.cap) right([null, N.cap], h => h[1] > N.cap, 'the cap for easy rides');
-    if (type === 'swim' && !bare) { const m = sumSteps(D, { ...s, workout: W }, arr(W.steps).filter(Boolean)); if (m && isNum(s.planned_min) && Math.abs(m - s.planned_min) > 2) { fixed.push(`planned time ${s.planned_min} min is now ${Math.round(m)}: the sum of the sets`); r.planned_min = Math.round(m); } }
+    const asIs = asWritten(s);
+    if (!asIs && (type === 'easy_run' || type === 'long_run') && N.easy) right(N.easy, h => h[1] < N.easy[0] || h[1] > N.easy[1] + 1, 'your easy range');
+    if (!asIs && type === 'run_quality' && N.rep) right(N.rep, h => h[1] > N.rep[1] + 1 && h[1] < N.lthr + 15, 'the cap for hard reps');
+    if (!asIs && (type === 'easy_ride' || type === 'long_ride') && N.cap) right([null, N.cap], h => h[1] > N.cap, 'the cap for easy rides');
+    if (!asIs && type === 'swim' && !bare) { const m = sumSteps(D, { ...s, workout: W }, arr(W.steps).filter(Boolean)); if (m && isNum(s.planned_min) && Math.abs(m - s.planned_min) > 2) { fixed.push(`planned time ${s.planned_min} min is now ${Math.round(m)}: the sum of the sets`); r.planned_min = Math.round(m); } }
     if (!r.end && toMin(r.start) != null) r.end = toClock(toMin(r.start) + r.planned_min);
     r.workout = W; if (auto.length) r.auto = auto; if (fixed.length) r.fixed = fixed;
     return auto.length || fixed.length ? Object.assign(r, { own: s.own || s }) : r;

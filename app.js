@@ -1640,7 +1640,7 @@ function logCard() {
 }
 function scrLog() {
   return `<p style="margin:0"><a class="sub back" href="#plan">‹ Plan</a></p><h1>Coach and data</h1>
-  ${[waitCard, handledCard, logCard, dataCard].map(f => safe(f.name, f)).join('')}`;
+  ${[waitCard, handCard, handledCard, logCard, dataCard].map(f => safe(f.name, f)).join('')}`;
 }
 // ---------- validation & save ----------
 function validate(d) {
@@ -1847,7 +1847,7 @@ function ddMetric(k) {
 function ddDay(date) {
   const x = D.daily.find(d => d.date === date) || null, ss = [...D.sessions, ...later()].filter(s => s.date === date), n = x?.nutrition, t = today(), wn = weekOf(date), fl = FLAGS.includes(x?.readiness_flag) ? x.readiness_flag : 'none', am = Coach.hasMorning(x);
   const prev = ymd(addD(pd(date), -1)), next = ymd(addD(pd(date), 1)), more = next <= t || D.sessions.some(s => s.date >= next) || D.daily.some(x => x.date >= next), lbl = d => fd(d, { weekday: 'short', day: 'numeric', month: 'short' });
-  const nav = `<p class="prow"><button class="pill lk eq" data-ddgo="day:${prev}">‹ ${esc(lbl(prev))}</button>${more ? `<button class="pill lk eq" data-ddgo="day:${next}">${esc(lbl(next))} ›</button>` : ''}${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>`;
+  const nav = `<p class="prow"><button class="pill lk eq" data-ddgo="day:${prev}">‹ ${esc(lbl(prev))}</button>${more ? `<button class="pill lk eq" data-ddgo="day:${next}">${esc(lbl(next))} ›</button>` : ''}${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>${handBox(x)}`;
   let morning = '', rest = '';
   if (am) {
     const v = isNum(x.readiness_score) ? Math.round(x.readiness_score) : null, when = s => date === t ? s : s.replace('this morning is', 'the morning was').replace('the rules today', 'the rules that day'), say = fl === 'none' ? (x.readiness_reason || '') : when(readySay(x, fl));
@@ -1898,9 +1898,19 @@ function whyBlock(s) {
   const Y = Plan.why(D, s, today()); if (!Y?.text) return '';
   return h3('Why this session') + `<p class="whyp">${esc(Y.text)}</p>${Y.facts.length ? `<ul class="hw">${Y.facts.map(f => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}`;
 }
+// A number you told the coach to force: what it is now, what stood there, and why. Never hidden, so a wrong one is easy to spot.
+const HAND = { min: ['Time', ' min'], sec: ['Time', ' sec'], km: ['Distance', ' km'], avg_hr: ['Average heart rate', ' bpm'], max_hr: ['Highest heart rate', ' bpm'], calories: ['Calories', ' kcal'], load: ['Load', ''], rpe: ['Effort', ' of 10'], avg_power: ['Average power', ' W'], np: ['Normalized power', ' W'], max_power: ['Highest power', ' W'], avg_cadence: ['Cadence', ''], up_m: ['Climb', ' m'], pool_m: ['Pool length', ' m'], start: ['Start', ''], end: ['End', ''], status: ['Status', ''],
+  sleep_hours: ['Sleep', ' h'], sleep_score: ['Sleep score', ''], rhr_bpm: ['Resting heart rate', ' bpm'], hrv_overnight_ms: ['HRV', ' ms'], hrv_7d_ms: ['HRV, 7 days', ' ms'], hrv_status: ['HRV status', ''], body_battery_charged: ['Body Battery charged', ''], steps: ['Steps', ''], bedtime: ['Bedtime', ''], wake_time: ['Wake-up', ''], readiness_flag: ['Morning colour', ''], readiness_score: ['Morning score', ''],
+  kcal_in: ['Eaten', ' kcal'], kcal_out: ['Burned', ' kcal'], kcal_active: ['Active calories', ' kcal'], kcal_bmr: ['Resting calories', ' kcal'], protein_g: ['Protein', ' g'], carbs_g: ['Carbs', ' g'], fat_g: ['Fat', ' g'], target_kcal: ['Calorie target', ' kcal'], target_protein_g: ['Protein target', ' g'], target_carbs_g: ['Carbs target', ' g'], target_fat_g: ['Fat target', ' g'] };
+const handRows = x => !x?.forced ? [] : Object.entries(x.forced.set).map(([k, v]) => { const [l, u] = HAND[k] || [cap1(k.replace(/_/g, ' ')), ''], say = q => k === 'sleep_hours' && isNum(q) ? `${hm(q * 60)} h` : `${isNum(q) ? (Math.abs(q) < 1000 ? Math.round(q * 100) / 100 : kc(q)) : q}${u}`, w = x.forced.was[k]; return k === 'plan' ? 'The plan stays exactly as it was written' : k in x.forced.was || !isNum(v) ? `${l}: ${say(v)}${w != null && w !== v ? `, not ${say(w)}` : ''}` : ''; }).filter(Boolean);
+function handBox(x) { const L = handRows(x); return L.length ? `<div class="hnd"><b>Changed by hand</b>${L.map(q => `<p>${esc(q)}</p>`).join('')}<small>${esc(x.forced.why)}</small></div>` : ''; }
+function handCard() {
+  const t = today(), ic = ico(DRAFT, 'var(--tint)', 24), L = [...D.sessions.filter(s => s.forced).map(s => [s.date, handRows(s), `${titleOf(s)}, ${dayTxt(s.date)}. ${s.forced.why}`, 's:' + sesId(s)]), ...D.daily.filter(x => x.forced).map(x => [x.date, handRows(x), `${dayTxt(x.date)}. ${x.forced.why}`, 'day:' + x.date])].filter(x => x[1].length).sort((a, b) => b[0].localeCompare(a[0]));
+  return L.length ? `<h2>Changed by hand</h2><div class="lgrp">${fewRows(L.map(x => askRow(ic, x[1].join(' · '), x[2], x[3])), 5, 'lgm')}</div><p class="sub lgn">You asked for these, so they go before Garmin and the app. To undo one, ask the coach to take its force away.</p>` : '';
+}
 // What the app did with this row, so nothing changes behind your back.
 function appBlock(s) {
-  const when = d => fd(d, { weekday: 'short', day: 'numeric', month: 'short' }), L = [...arr(s.fixed).map(x => x.replace(/^./, c => c.toUpperCase())), arr(s.auto).length && !s.draft ? `Filled in what the coach left out: ${andList(arr(s.auto))}` : '', s.moved_from ? `Planned for ${when(s.moved_from)}, done on ${when(s.date)}` : '', s.adopted ? 'The coach wrote no plan for it. What was planned comes from the app’s own draft of that week' : '', s.unplanned ? 'Not in the plan. It came from your watch' : s.feed ? 'The numbers come straight from Garmin' : ''].filter(Boolean);
+  const when = d => fd(d, { weekday: 'short', day: 'numeric', month: 'short' }), L = [...arr(s.fixed).map(x => x.replace(/^./, c => c.toUpperCase())), arr(s.auto).length && !s.draft ? `Filled in what the coach left out: ${andList(arr(s.auto))}` : '', s.moved_from ? `Planned for ${when(s.moved_from)}, done on ${when(s.date)}` : '', s.adopted ? 'The coach wrote no plan for it. What was planned comes from the app’s own draft of that week' : '', s.unplanned ? 'Not in the plan. It came from your watch' : s.feed ? `The numbers come straight from Garmin${s.forced ? ', except what was changed by hand' : ''}` : ''].filter(Boolean);
   return L.length ? `<details class="dfull"${ddKeep('appb')}><summary>What the app did here</summary><ul class="hw">${L.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '';
 }
 function ddSes(id) {
@@ -1908,7 +1918,7 @@ function ddSes(id) {
   const sp = s.sport, done = s.status === 'done', plan = (s.status || 'planned') === 'planned', wn = Coach.weekOfSes(D, s), dy = D.daily.find(d => d.date === s.date), like = Coach.similar(D, s, 6), F = done ? actFigs(s) : [];
   const L = plan ? Coach.longestBefore(D, s) : null, long = L && ['long', 'easy'].includes(kindOf(s)) && s.planned_min > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '';
   const head = ddH(icoTitle(s), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long' }))}${yr(s.date)}${s.start ? `, ${esc(s.start)}${s.end && done && !isStrength(s) ? `–${esc(s.end)}` : ''}` : ''}`)
-    + `<p class="prow">${keyPill(s)}${s.draft ? '<span class="pill eq">Draft</span>' : s.unplanned ? '<span class="pill eq">Not planned</span>' : ''}${done ? '' : statusPill(s)}<span class="pill lk eq"${ddA('sp:' + sp)}>All ${esc(SPORT_ALL[sp] || 'sessions')} ›</span>${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>`;
+    + `<p class="prow">${keyPill(s)}${s.draft ? '<span class="pill eq">Draft</span>' : s.unplanned ? '<span class="pill eq">Not planned</span>' : ''}${done ? '' : statusPill(s)}<span class="pill lk eq"${ddA('sp:' + sp)}>All ${esc(SPORT_ALL[sp] || 'sessions')} ›</span>${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>${handBox(s)}`;
   const morning = dy ? [FLAGS.includes(dy.readiness_flag) ? `${cap1(dy.readiness_flag)}${isNum(dy.readiness_score) ? ` ${dy.readiness_score}` : ''}` : '', isNum(dy.sleep_hours) ? `slept ${hh(dy.sleep_hours)}` : '', isNum(dy.hrv_overnight_ms) ? `HRV ${dy.hrv_overnight_ms}` : '', isNum(dy.rhr_bpm) ? `resting ${dy.rhr_bpm}` : ''].filter(Boolean).join(' · ') : '';
   const day = morning ? `<div class="lgrp"><button class="lrow2" data-dd="day:${s.date}"><div><b>That morning</b><small>${esc(morning)}</small></div><em>›</em></button></div>` : '';
   if (!done) return head + (long && !s.draft ? `<p class="nxl">${esc(long)}</p>` : '') + (plan ? safe('adjust', () => adjustBox(s)) + actions(s) : s.note ? `<p class="nxl">${esc(s.note)}</p>` : '')
@@ -2807,7 +2817,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701012045';
+const APP_V = '202701012059';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
