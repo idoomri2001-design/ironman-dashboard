@@ -3,7 +3,7 @@
 // Before that day it only fills what is missing. Feed.read is the one way from the Sheet's raw data to what the screens, the widget and the tests use, with or without a feed.
 const Feed = (() => {
   const { isNum, arr, shift } = Coach;
-  const SPORT = [[/^(?:multi_sport|e_bike|triathlon|transition)/, null], [/swim/, 'swim'], [/run/, 'run'], [/cycl|bik|ride|bmx/, 'bike'], [/strength/, 'rings'], [/hik/, 'hike'], [/climb|boulder/, 'climb'], [/yoga|pilates|mobility|flexib|stretch/, 'mobility']];
+  const SPORT = [[/^(?:multi_sport|e_bike|triathlon|transition)/, null], [/swim/, 'swim'], [/run/, 'run'], [/cycl|bik|ride|bmx/, 'bike'], [/strength/, 'rings'], [/hik|mountaineer/, 'hike'], [/climb|boulder/, 'climb'], [/yoga|pilates|mobility|flexib|stretch/, 'mobility']];
   const sportOf = type => SPORT.find(([re]) => re.test(String(type || '')))?.[1] ?? null;
   const TITLE = { run: 'Run', bike: 'Ride', swim: 'Swim', rings: 'Strength', hike: 'Hike', climb: 'Climb', mobility: 'Mobility' };
   const TAKE = ['sec', 'elapsed_sec', 'km', 'avg_hr', 'max_hr', 'calories', 'load', 'avg_power', 'np', 'max_power', 'avg_cadence', 'max_cadence', 'pool_m', 'total_strokes', 'avg_strokes_per_length', 'avg_swolf', 'up_m', ...Coach.DYN];
@@ -22,10 +22,10 @@ const Feed = (() => {
     return got;
   }
 
-  // The watch's laps, each tied to its step of the plan and named after it. A coach's label or note on a lap stays.
+  // The watch's laps, each tied to its step of the plan and named after it, without the few metres before the stop button. A coach's label or note on a lap stays.
   const SIDE = { warmup: 'warmup', cooldown: 'cooldown', recovery: 'rest', rest: 'rest', drills: 'work' }, side = k => SIDE[k] || 'work';
   function lapsOf(a, s) {
-    const F = arr(a.laps).filter(l => l && l.sec >= 3); if (!F.length) return null;
+    const F = arr(a.laps).filter(l => l && l.sec >= 3 && !(isNum(l.km) && l.km < .03 && l.sec < 15)); if (!F.length) return null;
     const S = arr(s.workout?.steps).filter(Boolean), C = arr(s.actual?.laps), solid = F.filter(l => l.kind !== 'rest'), mine = C.length === F.length ? F : C.length === solid.length ? solid : null;
     let step = null;
     if (S.length === 1) step = F.map(() => 1);
@@ -41,7 +41,7 @@ const Feed = (() => {
     }
     const inStep = {}; (step || []).forEach(k => { if (k) inStep[k] = (inStep[k] || 0) + 1; }); const nth = {};
     return F.map((l, i) => {
-      const { wi, kind, ...o } = l, k = step?.[i] ?? null, st = k ? S[k - 1] : null, c = mine ? C[mine.indexOf(l)] : null, km = o.km ?? (isNum(o.m) ? o.m / 1000 : null);
+      const { wi, kind, ...o } = l; if (o.m === 0) delete o.m; const k = step?.[i] ?? null, st = k ? S[k - 1] : null, c = mine ? C[mine.indexOf(l)] : null, km = o.km ?? (isNum(o.m) ? o.m / 1000 : null);
       if (k) o.step = k; if (kind === 'rest' || (kind === 'recovery' && !st)) o.kind = kind === 'rest' ? 'rest' : 'recovery';
       const many = k ? inStep[k] > 1 : true, no = k ? nth[k] = (nth[k] || 0) + 1 : i + 1, part = s.sport === 'swim' ? '' : Coach.lapName({ km }, no, k ? inStep[k] : F.length, s.sport) || `part ${no}`;
       const name = st && (S.length > 1 || !many) ? st.label || '' : ''; o.label = o.kind === 'rest' && !name ? 'Rest' : [name, many ? part : ''].filter(Boolean).join(' · ') || undefined; if (!o.label) delete o.label;

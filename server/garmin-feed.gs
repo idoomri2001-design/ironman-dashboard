@@ -141,19 +141,26 @@ function fitInfo_(F, type) {
 // ---------- the Sheet ----------
 const sheet_ = () => SpreadsheetApp.openById(String(prop_('SHEET_ID') || '').trim());
 function tab_(name) { const ss = sheet_(); let t = ss.getSheetByName(name); if (!t) { t = ss.insertSheet(name); t.appendRow(['id', 'start', 'what', 'json', 'read_at']); t.setFrozenRows(1); t.getRange('A:E').setNumberFormat('@'); } return t; }
-function rows_(name) { const t = tab_(name), n = t.getLastRow() - 1, V = n > 0 ? t.getRange(2, 1, n, 5).getValues() : []; return V.map((r, i) => { let o = null; try { o = JSON.parse(r[3]); } catch (e) {} return { row: i + 2, id: String(r[0]), at: String(r[4]), json: String(r[3]), o }; }); }
+// The Sheet turns a date or a long number in a cell into its own kind of value, so the name of a row is read from its JSON and not from its first cell.
+function rows_(name) { const t = tab_(name), n = t.getLastRow() - 1, V = n > 0 ? t.getRange(2, 1, n, 5).getValues() : []; return V.map((r, i) => { let o = null; try { o = JSON.parse(r[3]); } catch (e) {} return { row: i + 2, id: String((o && (o.id || o.date)) || r[0]), at: String(r[4]), json: String(r[3]), o }; }); }
 function save_(name, R, id, start, what, o) { const json = JSON.stringify(o), old = R.find(r => r.id === id); if (old && old.json === json) return false; const line = [[id, start, what, json, new Date().toISOString()]], t = tab_(name); if (old) { t.getRange(old.row, 1, 1, 5).setValues(line); Object.assign(old, { json, o, at: line[0][4] }); } else { t.appendRow(line[0]); R.push({ row: t.getLastRow(), id, json, o, at: line[0][4] }); } return true; }
+
+// A day or a workout has one row. Others with the same name are taken out, from the bottom up.
+function once_(name) { const R = rows_(name), seen = new Set(), t = tab_(name), L = R.filter(r => seen.has(r.id) || !seen.add(r.id)); for (const r of L.reverse()) t.deleteRow(r.row); return L.length ? rows_(name) : R; }
 
 // Every 15 minutes: today, yesterday until its calories are final, new workouts, and a few older ones until the last weeks are complete.
 function pull() {
   const lock = LockService.getScriptLock(); if (!lock.tryLock(1000)) return 'busy'; const began = Date.now(), t = today_(), log = [];
   try {
     if (Date.now() < Number(prop_('QUIET_UNTIL') || 0)) return 'quiet';
-    const days = rows_(DAY_TAB), have = d => { const r = days.find(x => x.id === d); return r && r.o; }, want = [t];
+    const days = once_(DAY_TAB), have = d => { const r = days.find(x => x.id === d); return r && r.o; }, want = [t];
     for (let i = 1; i <= 3; i++) { const d = shift_(t, -i), o = have(d); if (!o || !o.closed) want.push(d); }
     for (let i = 4, n = 0; i <= BACK_DAYS && n < BACK_STEP; i++) { const d = shift_(t, -i); if (!have(d)) { want.push(d); n++; } }
-    for (const d of want) { const o = day_(d); if (Object.keys(o).length > 1 || d < t) save_(DAY_TAB, days, d, d, 'day', o); log.push(d); }
-    const acts = rows_(ACT_TAB), got = id => acts.find(x => x.id === String(id)), sign = a => [a.activityName, a.duration, a.distance, a.calories, a.averageHR, a.activityTrainingLoad].join('|');
+    for (const d of want) { const o = day_(d), was = have(d);
+      // Garmin goes on changing the resting heart rate all day. The one of the morning stays, so the morning's colour does not change in the evening.
+      if (was && was.sleep_hours && num_(was.rhr_bpm) && (d < t || Number(fmt_(new Date(), 'HH')) >= 12)) o.rhr_bpm = was.rhr_bpm;
+      if (Object.keys(o).length > 1 || d < t) save_(DAY_TAB, days, d, d, 'day', o); log.push(d); }
+    const acts = once_(ACT_TAB), got = id => acts.find(x => x.id === String(id)), sign = a => [a.activityName, a.duration, a.distance, a.calories, a.averageHR, a.activityTrainingLoad].join('|');
     let L = list_(0, RECENT); const off = Number(prop_('BACK_FROM') || RECENT), oldest = shift_(t, -BACK_DAYS);
     if (off >= 0) { const M = list_(off, BACK_STEP); L = L.concat(M); put_('BACK_FROM', !M.length || String(M[M.length - 1].startTimeLocal).slice(0, 10) < oldest ? -1 : off + M.length); }
     for (const a of L) {
