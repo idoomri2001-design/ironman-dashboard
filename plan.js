@@ -357,7 +357,7 @@ const Plan = (() => {
   function complete(D, s, t) {
     if (!s || isExtra(s) || s.draft) return s; const type = typeOf(s), ahead = s.status === 'planned' && s.date >= t; if (!type) return s;
     // A short row keeps its steps when it is over, so the result has something to stand beside.
-    if (!ahead) { if (!isNum(s.planned_min) || arr(s.workout?.steps).filter(Boolean).length || s.date < SHORT) return s; const l = make(D, type, { date: s.date, start: s.start, min: s.planned_min, n: weekOfSes(D, s), reps: s.reps, long: /\b(?:long|continuous)\b/i.test(s.title || '') }); return { ...s, title: s.title || l.title, workout: { ...l.workout, ...Object.fromEntries(Object.entries(obj(s.workout) || {}).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length))) }, ...(!isNum(s.planned_km) && isNum(l.planned_km) ? { planned_km: l.planned_km } : {}) }; }
+    if (!ahead) { if (!isNum(s.planned_min) || arr(s.workout?.steps).filter(Boolean).length || s.date < SHORT) return s; const l = make(D, type, { date: s.date, start: s.start, min: s.planned_min, n: weekOfSes(D, s), reps: s.reps, long: /\b(?:long|continuous)\b/i.test(s.title || '') }); return Coach.tidySession({ ...s, title: s.title || l.title, workout: { ...l.workout, ...Object.fromEntries(Object.entries(obj(s.workout) || {}).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length))) }, ...(!isNum(s.planned_km) && isNum(l.planned_km) ? { planned_km: l.planned_km } : {}) }); } // and its laps are tied to those steps
     const W0 = obj(s.workout) || {}, st0 = arr(W0.steps).filter(Boolean), n = weekOfSes(D, s), w = week(D, n), auto = [...arr(s.auto)], fixed = [...arr(s.fixed)], r = { ...s }, N = numbers(D, s.date);
     const told = isNum(s.planned_min) ? s.planned_min : st0.length ? sumSteps(D, s, st0) : null, slot = isNum(w?.slot_minutes?.[SLOT_OF[type]]) ? w.slot_minutes[SLOT_OF[type]] : isStrengthT(type) ? (w?.slot_minutes?.strength_each || 30) + (type === 'strength_legs' ? 10 : 0) : 40;
     const bare = !st0.length, M = type === 'swim' && bare && !s.reps && !w?.recovery_week ? best30(D, 'swim', w?.start || s.date, metres) : null, lib = make(D, type, { date: s.date, start: s.start, min: told || slot, n, reps: s.reps, ...(M ? { maxM: mostM(M) } : {}), long: /\b(?:long|continuous)\b/i.test(s.title || '') }), put = (k, v, say) => { r[k] = v; if (say) auto.push(say); };
@@ -392,7 +392,7 @@ const Plan = (() => {
     const rm = restOf(D, s.date) / 1440; return L.length >= 3 ? median(L.map(o => Math.max(0, o.actual.calories / sesMin(o) - rm))) : KCAL[s.sport] ?? 5;
   }
   function foodTarget(D, date) {
-    const near = arr(D.daily).filter(x => x.date < date && x.date >= shift(date, -21)).map(x => x.nutrition).filter(Boolean), rest = restOf(D, date), T = near.map(n => n.targets).filter(x => x && isNum(x.protein_g)).pop();
+    const rest = restOf(D, date), T = arr(D.daily).filter(x => x.date < date && isNum(x.nutrition?.targets?.protein_g)).reduce((a, x) => !a || x.date > a.date ? x : a, null)?.nutrition.targets; // what the coach last asked for holds
     const P = T?.protein_g ?? 150, F = isNum(T?.fat_g) ? T.fat_g : 80, parts = [];
     for (const s of arr(D.sessions).filter(x => x.date === date && x.status !== 'skipped')) { const m = isDone(s) ? sesMin(s) : s.planned_min; if (!isNum(m)) continue; parts.push({ s, kcal: Math.round(isDone(s) && isNum(s.actual.calories) ? Math.max(0, s.actual.calories - m * rest / 1440) : m * burnRate(D, s)) }); }
     const kcal = Math.round(rest + KCAL.base + sum(parts.map(x => x.kcal)));
@@ -418,8 +418,11 @@ const Plan = (() => {
   function fill(D, t, o = {}) {
     steps(D, t); try { standIn(D, t, o.off, o.tie); } catch (e) { D.drafts = {}; D.sessions = arr(D.sessions).filter(s => !s.draft); }
     for (const x of arr(D.daily)) if (x && x.date >= '2026-12-22' && !isNum(x.readiness_score)) { const v = scoreOf(D, x); if (v != null) { x.readiness_score = v; x.score_by = 'site'; } }
-    const from = t, to = shift(t, 7), by = Object.fromEntries(arr(D.daily).map(x => [x.date, x]));
-    for (let d = from; d <= to; d = shift(d, 1)) {
+    for (const s of arr(D.sessions)) if (s.date >= SHORT && s.date <= t) { const g = grade(D, s); if (g) s.grade = g; else delete s.grade; }
+    const back = shift(t, -60), from = back > SHORT ? back : SHORT, to = shift(t, 7), by = Object.fromEntries(arr(D.daily).map(x => [x.date, x]));
+    for (let d = from < t ? from : t; d <= to; d = shift(d, 1)) {
+      // A day that is over keeps the coach's target. Without one it gets what its sessions called for.
+      if (d < t) { const n = obj(by[d]?.nutrition), T = obj(n?.targets); if (n && !(T && (isNum(T.kcal_in) || isNum(T.protein_g)) && T.by !== 'site')) by[d].nutrition = { ...n, targets: foodTarget(D, d) }; continue; }
       const x = by[d], T = obj(x?.nutrition?.targets), own = T && isNum(T.kcal_in) && T.by !== 'site', tg = foodTarget(D, d), near = own && Math.abs(T.kcal_in - tg.kcal_in) <= FOOD.near, P = T?.protein_g, F = T?.fat_g;
       if (!x && !arr(D.sessions).some(s => s.date === d && s.status !== 'skipped') && d > t) continue;
       if (near && isNum(P) && isNum(F) && isNum(T.carbs_g) && Math.abs(P * 4 + F * 9 + T.carbs_g * 4 - T.kcal_in) <= T.kcal_in * .05) continue; // the coach's own target, close to ours and it adds up
@@ -451,6 +454,14 @@ const Plan = (() => {
     if (g && g.over > g.n / 2) { verdict = 'harder'; score = 7; } else if (g && g.under > g.n / 2) { verdict = 'easier'; score = 7; }
     if (share != null && share < least) { verdict = 'partial'; score = Math.min(score, Math.max(3, Math.round(share * 9))); } else if (facts.some(f => f.ok === false) && score === 9) score = 8;
     return { verdict, score, facts, by: 'site' };
+  }
+
+  // The verdict and the score of a done session: the coach's, and what the coach left out from the numbers. Null without a plan to hold it against.
+  const VERDICTS = ['on_target', 'harder', 'easier', 'partial', 'missed'];
+  function grade(D, s) {
+    if (!isDone(s) || isExtra(s)) return null; const r = obj(s.review), v = VERDICTS.includes(r?.verdict) ? r.verdict : null; if (v && isNum(r.score)) return { verdict: v, score: r.score, by: 'coach' };
+    const J = judge(D, s); if (!J?.facts.length) return v ? { verdict: v, score: null, by: 'coach' } : null;
+    return v ? { verdict: v, score: v === J.verdict ? J.score : null, by: 'coach' } : { verdict: J.verdict, score: J.score, by: 'site' };
   }
 
   // ---------- the season ----------
@@ -539,5 +550,5 @@ const Plan = (() => {
     return L.join('\n');
   }
 
-  return { SPORT, NAME, typeOf, numbers, parseSet, setOf, nextSet, swimSet, make, hardOf, testsOf, volume, arrange, draft, reflow, audit, complete, steps, standIn, fill, autoList, scoreOf, foodTarget, burnRate, judge, PHASE, phaseText, LINES, curve, milestones, phaseGoals, focusOf, why, shortRow, stepLine, draftText, reflowText };
+  return { SPORT, NAME, typeOf, numbers, parseSet, setOf, nextSet, swimSet, make, hardOf, testsOf, volume, arrange, draft, reflow, audit, complete, steps, standIn, fill, autoList, scoreOf, foodTarget, burnRate, judge, grade, PHASE, phaseText, LINES, curve, milestones, phaseGoals, focusOf, why, shortRow, stepLine, draftText, reflowText };
 })();

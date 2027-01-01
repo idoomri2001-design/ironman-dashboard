@@ -319,11 +319,17 @@ const Coach = (() => {
     const L = arr(D.sessions).filter(o => o !== s && o.sport === 'run' && isDone(o) && !(belt && indoorRun(o)) && isNum(o.actual?.[k]) && (o.date + (o.start || '')) < (s.date + (s.start || '')) && Math.abs((paceOf(o) ?? 1e9) - p) <= 20).slice(-6);
     return L.length >= 3 ? { v: avg(L.map(o => o.actual[k])), n: L.length } : null;
   }
-  function tidyLaps(laps, steps) {
+  // An automatic lap is named after its kilometre, and what was left at the end after its length.
+  const lapName = (l, no, of, sport) => { const km = isNum(l?.km) ? l.km : isNum(l?.m) ? l.m / 1000 : null; return sport === 'swim' || km == null ? '' : Math.abs(km - 1) < .06 ? `km ${no}` : km < 1 && no > 1 && no === of ? `last ${r1(km)} km` : ''; };
+  function tidyLaps(laps, steps, sport) {
     const L = laps.map(l => { const x = dynOf(nums(l)); return x && typeof x === 'object' && !isNum(x.sec) && isNum(x.min) ? { ...x, sec: Math.round(x.min * 60) } : x; });
     if (!steps.length || L.some(l => isNum(l?.step))) return L;
-    // No lap says which step it belongs to. One lap per step is clear; else only what the names make clear.
+    // No lap says which step it belongs to. A session of one step has them all, and one lap per step is clear, also without the rests between the reps. Else only what the names make clear.
+    if (steps.length === 1) return L.map((l, i) => l && ({ ...l, step: 1, ...(L.length > 1 && !l.label ? { label: lapName(l, i + 1, L.length, sport) || `Lap ${i + 1}` } : {}) }));
     if (L.length === steps.length) return L.map((l, i) => l && ({ ...l, step: i + 1 }));
+    const rest = x => ['recovery', 'rest'].includes(x?.kind), S = steps.map((x, i) => rest(x) ? 0 : i + 1).filter(Boolean), solid = L.filter(l => l && !rest(l)), metres = l => isNum(l.m) ? l.m : isNum(l.km) ? l.km * 1000 : null;
+    const fits = (l, x) => { const r = x?.m > 0 && metres(l) ? metres(l) / x.m : x?.min > 0 && l.sec > 0 ? l.sec / 60 / x.min : 1; return r > .6 && r < 1.7; }; // about as long as the step was meant to be
+    if (solid.length === S.length && solid.every((l, i) => fits(l, steps[S[i] - 1]))) { let n = 0; return L.map(l => l && !rest(l) ? { ...l, step: S[n++] } : l); }
     const at = f => { const I = steps.map((x, i) => f(x) ? i + 1 : 0).filter(Boolean); return I.length === 1 ? I[0] : null; };
     const W = at(x => x?.kind === 'warmup'), M = at(x => ['work', 'main'].includes(x?.kind)), C = at(x => x?.kind === 'cooldown');
     return L.map(l => { const n = String(l?.label || ''), k = /^warm/i.test(n) ? W : /^rep\b/i.test(n) ? M : /^cool/i.test(n) ? C : null; return k ? { ...l, step: k } : l; });
@@ -415,7 +421,7 @@ const Coach = (() => {
       if (a.avg_cadence == null && isNum(a.cadence)) a.avg_cadence = a.cadence;
       if (a.max_cadence == null && isNum(a.cadence_max)) a.max_cadence = a.cadence_max;
       if (r.sport === 'swim') swimOf(a);
-      if (Array.isArray(a.laps)) a.laps = tidyLaps(a.laps, arr(r.workout?.steps)).map(l => r.sport === 'run' && !indoorRun(r) ? lapDyn(l) : l);
+      if (Array.isArray(a.laps)) a.laps = tidyLaps(a.laps, arr(r.workout?.steps), r.sport).map(l => r.sport === 'run' && !indoorRun(r) ? lapDyn(l) : l);
     }
     if (r.review && typeof r.review === 'object') {
       const v = r.review = nums(r.review);
@@ -436,10 +442,17 @@ const Coach = (() => {
   const vit = o => { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = nums(o); for (const k of Object.keys(r)) if (/^vitamin_/.test(k)) { const n = k.replace('vitamin_', 'vit_').replace('vit_b12', 'b12'); if (r[n] == null) r[n] = r[k]; delete r[k]; } return r; };
   // A meal written only as its foods gets its totals from them.
   const tidyMeal = m => { const r = nums(m); if (r && Array.isArray(r.foods)) { r.foods = r.foods.map(f => f && typeof f === 'object' ? vit({ ...(f.micros && typeof f.micros === 'object' ? f.micros : {}), ...f }) : f); const L = r.foods.filter(f => f && typeof f === 'object'); for (const [, k] of FOOD_SUM) if (!isNum(r[k]) && L.length && L.every(f => isNum(f[k]))) r[k] = r1(L.reduce((a, f) => a + f[k], 0)); } return r; };
+  const MICROS = ['iron_mg', 'calcium_mg', 'magnesium_mg', 'potassium_mg', 'zinc_mg', 'vit_c_mg', 'vit_d_mcg', 'b12_mcg', 'folate_mcg', 'omega3_g', 'fiber_g', 'sodium_mg'];
+  // A day's vitamins are at least what its foods add up to. The coach's own number may hold more (a supplement, the sun) or be from earlier that day.
+  function vitDay(r) {
+    const F = arr(r.meals).flatMap(m => arr(m?.foods)).filter(f => f && typeof f === 'object'), own = r.micros && typeof r.micros === 'object' && !Array.isArray(r.micros) ? r.micros : {}, out = { ...own };
+    for (const k of MICROS) { const V = F.map(f => f[k]).filter(isNum), s = r1(V.reduce((a, v) => a + v, 0)); if (V.length && !(own[k] >= s)) out[k] = s; }
+    if (Object.keys(out).length) r.micros = out;
+  }
   function tidyFood(n, date) {
     const r = nums(n); for (const k of ['micros', 'micro_targets']) if (r[k]) r[k] = vit(r[k]);
     if (!arr(r.meals).length && arr(r.foods).length) r.meals = r.foods.filter(f => f && typeof f === 'object').map(f => ({ time: f.time, name: f.name || f.food, kcal: f.kcal, protein_g: f.protein_g, carbs_g: f.carbs_g, fat_g: f.fat_g, estimated: true, foods: [f] }));
-    if (Array.isArray(r.meals)) r.meals = r.meals.map(tidyMeal);
+    if (Array.isArray(r.meals)) { r.meals = r.meals.map(tidyMeal); vitDay(r); }
     if (date < RULES_FROM) return r;
     const slips = foodSlips(r); for (const x of slips) r[x.k] = x.sum;
     if (slips.length) r.slips = [...arr(n.slips), ...slips];
@@ -987,7 +1000,7 @@ const Coach = (() => {
     for (const x of arr(D.daily)) {
       if (!x || !(x.date > shift(t, -days)) || x.date > t) continue;
       if (x.flag_said) { const ru = ruleFlag(D, x); if (ru) add(x.date, `Morning colour: ${ru.flag}, not ${x.flag_said}`); }
-      const n = x.nutrition || {}; for (const s of arr(n.slips)) add(x.date, `${cap1(NM[s.k])}: ${Math.round(s.sum)}, the sum of the meals${s.said == null ? '' : `, not ${Math.round(s.said)}`}`);
+      const n = x.nutrition || {}; for (const s of arr(n.slips)) if (s.said != null) add(x.date, `${cap1(NM[s.k])}: ${Math.round(s.sum)}, the sum of the meals, not ${Math.round(s.said)}`); // a total nobody wrote is no slip
       if (isNum(n.bal_said)) add(x.date, `Balance: ${n.balance_kcal}, not ${n.bal_said}`);
     }
     return out;
@@ -1103,7 +1116,7 @@ const Coach = (() => {
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
-    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, tidySession, wrote, unwritten, own, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
+    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, tidySession, lapName, MICROS, wrote, unwritten, own, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
     insights, wrongPace, owed, dataCheck, selfFixed, secOf, segments, rulesList, tellText
   };
 })();
