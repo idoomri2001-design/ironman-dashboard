@@ -912,7 +912,7 @@ const Coach = (() => {
   // a session of today three hours after it started.
   const MUST = { from: '2026-12-23', dyn: '2026-12-26', morning: 600, after: 180,
     day: ['sleep_score', 'sleep_hours', 'bedtime', 'wake_time', 'rhr_bpm', 'hrv_overnight_ms', 'hrv_status'], // the colour and the score follow from these, so the app works them out
-    food: ['kcal_in', 'protein_g', 'carbs_g', 'fat_g', 'kcal_out', 'balance_kcal'], review: ['headline', 'summary', 'went_well', 'next_time'] }; // the verdict against the plan is arithmetic too (Plan.judge)
+    food: ['kcal_in', 'protein_g', 'carbs_g', 'fat_g', 'kcal_out'], review: ['headline', 'summary', 'went_well', 'next_time'] }; // the verdict against the plan is arithmetic too (Plan.judge)
   const lacks = (o, L) => L.filter(k => { const v = o?.[k]; return v == null || v === '' || (Array.isArray(v) && !v.length); });
   // The rows of a week that hold a plan of the coach: not a result that came without one, and not what the app drafted.
   const wrote = (D, n) => weekSes(D, n).filter(s => !isExtra(s) && !s.draft && !s.unplanned && !s.adopted && (!isDone(s) || isNum(s.planned_min) || arr(s.workout?.steps).length > 0));
