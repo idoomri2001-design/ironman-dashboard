@@ -420,7 +420,7 @@ function lapsBlock(s) {
     if (!rest) n++; const t = lapSec(l), km = lapKm(l), size = [t ? clock(t) : '', isNum(km) ? (sp === 'swim' ? `${Math.round(km * 1000)} m` : `${r1(km)} km`) : ''].filter(Boolean).join(' · ');
     if (rest) { const pr = last ? (isNum(last.rest_sec) ? clock(last.rest_sec) : last.rest || '') : ''; return `<li class="rst"><b>${esc(l.label || 'Rest')}</b><small>${[size, pr ? `plan ${esc(pr)}` : '', isNum(l.avg_hr) ? `HR ${l.avg_hr}` : ''].filter(Boolean).join(' · ')}</small></li>`; }
     if (st) last = st; const name = (wordy(l) ? '' : l.label) || (st ? st.label || WK_KIND[st.kind] || '' : Coach.lapName(l, n, L.length, sp) || `Lap ${n}`), ease = test && !side(st);
-    const cell = ([k]) => { const v = val(l, k), rg = p[k]?.[0], mark = ease && k === 'pw' && v > (rg?.[1] ?? Infinity) || k === 'hr' && sp === 'swim' || side(st) && !(k === 'hr' && v > (rg?.[1] ?? Infinity) + 1) ? '' : hit(v, rg, k === 'pc'), txt = same[k] == null ? p[k]?.[1] : ''; return `<span><b>${!isNum(v) ? '—' : k === 'pc' ? mss(v) : Math.round(v)}</b>${mark || txt ? `<small>${mark}${mark && txt ? ' ' : ''}<span class="nb">${esc(txt || '')}</span></small>` : ''}</span>`; };
+    const cell = ([k]) => { const v = val(l, k), rg = p[k]?.[0], mark = ease && k === 'pw' && v > (rg?.[1] ?? Infinity) || k === 'hr' && sp === 'swim' || side(st) && !(k === 'hr' && v > (rg?.[1] ?? Infinity) + 1) ? '' : hit(v, rg, k === 'pc'), txt = same[k] == null ? p[k]?.[1] : ''; return `<span><b>${!isNum(v) ? '—' : k === 'pc' ? mss(v) : Math.round(v)}</b>${mark || txt ? `<small>${mark}${mark && txt ? ' ' : ''}<span${/[a-z]/.test(txt) ? '' : ' class="nb"'}>${esc(txt || '')}</span></small>` : ''}</span>`; };
     if (st && isNum(l.step) && !side(st)) { const g = grp[l.step] ??= { st, n: 0, ok: 0, chk: 0, hr: [], v: [] }, ins = cols.filter(([k]) => !(k === 'hr' && sp === 'swim') && isNum(val(l, k)) && p[k]?.[0]).map(([k]) => /ok/.test(hit(val(l, k), p[k][0], k === 'pc'))); g.n++; if (isNum(l.avg_hr)) g.hr.push(l.avg_hr); const v = val(l, COL[0][0]); if (isNum(v)) g.v.push(v); if (ins.length) { g.chk++; if (ins.every(Boolean)) g.ok++; } }
     const pw = l.avg_power, more = [isNum(l.max_hr) ? `max HR ${l.max_hr}` : '', isNum(l.np) ? `NP ${l.np} W` : sp !== 'bike' && isNum(pw) ? `${Math.round(pw)} W` : '', isNum(l.cadence) ? `${Math.round(l.cadence)} ${sp === 'bike' ? 'rpm' : sp === 'swim' ? 'strokes/min' : 'spm'}` : '', isNum(l.strokes_per_length) ? `${r1(l.strokes_per_length)} strokes a length` : '', isNum(l.swolf) ? `SWOLF ${Math.round(l.swolf)}` : '',
       ...(sp === 'run' ? [['gct_ms', 'contact '], ['gct_balance_left_pct', 'left / right '], ['vertical_osc_cm', 'bounce '], ['stride_m', 'stride ']].filter(([k]) => isNum(l[k])).map(([k, w]) => w + DYN_F[k](l[k])) : [])].filter(Boolean).join(' · '), note = [wordy(l) ? l.label : '', own(l)].filter(Boolean).join('. ');
@@ -2781,7 +2781,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701011557';
+const APP_V = '202701011611';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
