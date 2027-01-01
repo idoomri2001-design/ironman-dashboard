@@ -29,7 +29,7 @@ const TSPORTS = SPORTS.filter(s => s !== 'rings' && !Coach.EXTRA.includes(s)); /
 const timeMin = s => doneMin(s) + extraMin(s); // time done of one sport, extras too. For sums over sports use doneMin
 const sc = s => SPORTS.includes(s) ? `var(--${s})` : 'var(--mute)';
 const today = () => ymd(new Date());
-const fd = (s, o = { weekday: 'short', day: 'numeric', month: 'short' }) => { const d = pd(s); return d ? d.toLocaleDateString('en-GB', o) : '—'; };
+const fd = (s, o = { weekday: 'short', day: 'numeric', month: 'short' }) => Coach.dayText(s, o) || '—';
 const ND = '<span class="nd">No data</span>';
 // All durations show as H:MM (4:45), never as decimal hours.
 // Exact duration in seconds: actual.sec if synced, else the sum of all laps (rests included) when it matches actual.min.
@@ -91,8 +91,9 @@ function assemble() {
   norm();
 }
 // What every other part of the app relies on: clean rows, the coach's entries read and put right, Garmin's own numbers over them, then what nobody wrote is worked out.
+let normed = ''; // the day it was last done
 function norm() {
-  const t = today(); metaLen = JSON.stringify({ ...D, sessions: 0, daily: 0 }).length;
+  const t = normed = today(); metaLen = JSON.stringify({ ...D, sessions: 0, daily: 0 }).length;
   Coach.clean(D); Coach.tidy(D);
   // The last day the coach wrote anything about, before Garmin's own numbers come in.
   heard = [String(D.updated || '').slice(0, 10), ...D.daily.filter(x => Coach.hasMorning(x) || isNum(x.nutrition?.kcal_in)).map(x => x.date), ...D.sessions.filter(s => s.status !== 'planned').map(s => s.date)].filter(d => d && d <= t).sort().pop() || null;
@@ -694,12 +695,12 @@ function readySay(m, fl) {
   return !W.length ? 'Sleep, heart rate and HRV are all normal.' : fl === 'green' ? `${W.length > 1 ? 'Small signs' : 'One small sign'}: ${andList(W)}. The rest is normal.` : `${cap1(andList(W))}.`;
 }
 function readyCard(m, dy, ld, fl) {
-  if (!dy) return `<section class="card rdy"><div class="rdt"><div class="rgw">${ringSvg(null, false, 'No readiness yet today')}<b>–</b></div><div><h3>No morning data yet</h3><p>${ld ? `Last Garmin morning: ${esc(fd(ld.date))}.` : 'Waiting for the first Garmin morning.'}</p></div></div>
+  if (!dy) return `<section class="card rdy"><div class="rdt"><div class="rgw">${ringSvg(null, false, 'No readiness yet today')}<b>–</b></div><div><h3 aria-level="2">No morning data yet</h3><p>${ld ? `Last Garmin morning: ${esc(fd(ld.date))}.` : 'Waiting for the first Garmin morning.'}</p></div></div>
     <button class="btn ghost"${ddA('tell:morning').replace(/ role="button" tabindex="0"/, '')}>${toldAt('morning') ? `✓ Sent ${esc(toldAt('morning'))}` : 'Morning check-in'}</button>${mornings()}</section>`;
   const head = { green: 'Ready to train', yellow: 'Train with care', red: 'Recover today', none: 'Not assessed yet' }[fl], v = isNum(m.readiness_score) ? Math.round(m.readiness_score) : null, say = readySay(m, fl);
   const by = m.score_by === 'site' ? 'Worked out by the app from your numbers.' : '', bb = isNum(m.body_battery_charged) ? `Body Battery charged +${m.body_battery_charged} overnight.` : '', own = m.readiness_reason && m.readiness_reason !== say ? m.readiness_reason : '';
   const more = [own ? `<p><b>The coach wrote</b> ${esc(own)}</p>` : '', m.note ? `<p><b>Note</b> ${esc(m.note)}</p>` : '', bb || by ? `<p>${[bb, by].filter(Boolean).join(' ')}</p>` : ''].join('');
-  return `<section class="card rdy f-${fl}" style="--fc:${fl === 'none' ? 'var(--faint)' : `var(--${fl})`}"><div class="rdt"><div class="rgw"${ddA('m:readiness_score')}>${ringSvg(v, fl !== 'none', `Readiness ${v ?? ''} ${fl === 'none' ? 'not set' : fl}`)}<b>${v ?? FLAG_SYM[fl] ?? '–'}</b>${v != null && FLAG_SYM[fl] ? `<i aria-hidden="true">${FLAG_SYM[fl]}</i>` : ''}</div><div><h3>${esc(head)}</h3><p>${esc(say)}</p></div></div>
+  return `<section class="card rdy f-${fl}" style="--fc:${fl === 'none' ? 'var(--faint)' : `var(--${fl})`}"><div class="rdt"><div class="rgw"${ddA('m:readiness_score')}>${ringSvg(v, fl !== 'none', `Readiness ${v ?? ''} ${fl === 'none' ? 'not set' : fl}`)}<b>${v ?? FLAG_SYM[fl] ?? '–'}</b>${v != null && FLAG_SYM[fl] ? `<i aria-hidden="true">${FLAG_SYM[fl]}</i>` : ''}</div><div><h3 aria-level="2">${esc(head)}</h3><p>${esc(say)}</p></div></div>
     ${vitals(m)}${mornings()}${more ? `<details class="rmr"${ddKeep('ready')}><summary>More about this morning</summary><div>${more}</div></details>` : ''}</section>`;
 }
 function scrToday() {
@@ -766,8 +767,8 @@ function extraRows(ss, lk) {
   return Coach.EXTRA.filter(k => ss.some(s => s.sport === k)).map(k => {
     const L = ss.filter(s => s.sport === k), dn = L.filter(s => s.status === 'done'), pl = L.filter(s => (s.status || 'planned') === 'planned').length;
     const lds = dn.map(s => sesLoad(s, R)).filter(Boolean), ld = lds.reduce((a, x) => a + x.v, 0), cal = dn.reduce((a, s) => a + (smVal(s, 'calories') || 0), 0);
-    const sub = ['extra', ld ? `load ${lds.some(x => x.est) ? '~' : ''}${Math.round(ld)}` : '', cal ? `${kc(cal)} kcal` : '', dn.length && pl ? `${pl} planned` : ''].filter(Boolean).join(' · ');
-    return `<div class="spb ex"${lk ? ddA('sp:' + k) : ''}>${spIc(k)}<span>${esc(SPORT_NAME[k])}</span><u>${esc(sub)}</u><em>${dn.length ? `<b>${hm(dn.reduce((a, s) => a + extraMin(s), 0))}</b>` : pl ? 'planned' : 'skipped'}</em></div>`; }).join('');
+    const sub = ['extra', ld ? `load ${lds.some(x => x.est) ? '~' : ''}${Math.round(ld)}` : '', cal ? `${kc(cal)} kcal` : '', dn.length && pl ? `${pl} planned` : ''].filter(Boolean).map(x => `<span class="nb">${esc(x)}</span>`).join(' · ');
+    return `<div class="spb ex"${lk ? ddA('sp:' + k) : ''}>${spIc(k)}<span>${esc(SPORT_NAME[k])}</span><u>${sub}</u><em>${dn.length ? `<b>${hm(dn.reduce((a, s) => a + extraMin(s), 0))}</b>` : pl ? 'planned' : 'skipped'}</em></div>`; }).join('');
 }
 // What the week comes to, its shape over the days, and each sport against its plan.
 function weekSum(n, T, L, days, dr) {
@@ -775,7 +776,7 @@ function weekSum(n, T, L, days, dr) {
   const due = main.filter(s => s.date < t || (s.date === t && s.status !== 'planned')), done = due.filter(s => s.status === 'done'), score = avg(done.map(s => s.review?.score)), sl = avg(D.daily.filter(x => x.date >= a && x.date <= b && x.date <= t).map(x => x.sleep_hours));
   const head = ahead || dr ? `<b>${esc(hrs(total || T.target) ?? '—')}</b><span>${total ? 'planned' : 'in the season plan'}</span>${total && T.target && Math.abs(total - T.target) > 4 ? `<em>season plan ${esc(hrs(T.target))}</em>` : ''}`
     : `<b>${esc(hrs(T.done) ?? '0:00')}</b><span>${T.ref ? `of ${esc(hrs(T.ref))}` : 'done'}</span>${T.pct != null ? `<em>${T.pct}%</em>` : ''}`;
-  return `<section class="card wsm"${ddA('wk:' + n)}><div class="wsh0">${head}</div>${main.length || L.length ? weekShape(days, L) : ''}${L.length ? `<div class="spbs">${sportBars(L, true, ahead || !!dr, K && K.sports.length && !T.w?.recovery_week)}</div>` : ''}
+  return `<section class="card wsm" data-dd="wk:${n}"><div class="wsh0"${ddA('wk:' + n)}>${head}</div>${main.length || L.length ? weekShape(days, L) : ''}${L.length ? `<div class="spbs">${sportBars(L, true, ahead || !!dr, K && K.sports.length && !T.w?.recovery_week)}</div>` : ''}
     ${!ahead && !dr && done.length ? figBox([{ v: `${done.length} of ${main.length}`, l: 'sessions' }, ...(score != null ? [{ v: String(r1(score)), l: 'average score' }] : []), ...(sl != null ? [{ v: hh(sl), l: 'sleep a night' }] : [])]) : ''}</section>`;
 }
 // The numbers of a session that fit under its name in a list.
@@ -2036,8 +2037,8 @@ function nutCur(ds) {
 }
 // Calories are planned for one date, so a day that borrows older targets takes only the grams.
 const noKcal = t => { const { kcal_in, kcal_out_expected, kcal_basis, ...o } = t || {}; return o; };
-const kc = v => isNum(v) ? Math.round(v).toLocaleString('en-US') : null;
-const sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(Math.round(v)).toLocaleString('en-US');
+const NF = new Intl.NumberFormat('en-US'), kc = v => isNum(v) ? NF.format(Math.round(v)) : null;
+const sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '') + NF.format(Math.abs(Math.round(v)));
 const nutDays = () => D.daily.filter(x => x.nutrition && typeof x.nutrition === 'object');
 // Days without a food log: nutAssumed = the coach filled in an average intake (e.g. 2,600 kcal), shown as usual but
 // marked as an estimate. nutUnlogged = there is no intake number at all, shown as "Not logged".
@@ -2242,7 +2243,7 @@ function scrFood() {
 function insightsCard() {
   const L = Coach.insights(D, today()), warn = L.filter(x => x.lvl === 'warn').slice(0, 3), good = L.filter(x => x.lvl === 'good').slice(0, warn.length < 3 ? 2 : 1); if (!L.length) return '';
   const row = x => `<details class="ins ${x.lvl}"${ddKeep('ins-' + x.id)}><summary><i aria-hidden="true">${x.lvl === 'good' ? '✓' : '!'}</i><b>${esc(x.title)}</b></summary><div><p>${esc(x.text)}</p>${x.act ? `<p class="do">${esc(x.act)}</p>` : ''}${x.go ? `<a class="lnkb sm" href="#${x.go}">Open Nutrition ›</a>` : x.dd ? `<button class="lnkb sm" data-dd="${esc(x.dd)}">${x.dd.startsWith('s:') ? 'Open the session' : 'See the numbers'} ›</button>` : ''}</div></details>`;
-  return `<section class="card insl"><h3>What stands out</h3>${[...warn, ...good].map(row).join('')}</section>`;
+  return `<section class="card insl"><h3 aria-level="2">What stands out</h3>${[...warn, ...good].map(row).join('')}</section>`;
 }
 // ---------- fitness at one heart rate ----------
 const STD = { run: { t: 'Run pace at 150 bpm', u: '/km', f: v => mss(v), up: 'faster', dn: 'slower' }, bike: { t: 'Bike power at 130 bpm', u: 'W', f: v => `${Math.round(v)}`, up: 'more power', dn: 'less power' } };
@@ -2472,7 +2473,7 @@ function ddTell(k) {
   else if (k.startsWith('off:')) { const n = +k.slice(4); head = ddH('Days you can’t train', 'Tap them. The app finds the best place for what was there'); body = offRow(n) + moveList(n); }
   else return '<div class="empty">Nothing to show.</div>';
   const ok = tellReady(k), told = toldAt(tellKey(k));
-  return head + `<div class="tell">${body}<div class="tq"><span>Your message</span><pre class="tmsg" id="tmsg">${esc(tellMsg(k))}</pre></div>
+  return head + `<div class="tell">${body}<div class="tq"><span>Your message</span><pre class="tmsg" id="tmsg" tabindex="0">${esc(tellMsg(k))}</pre></div>
     <div class="acts">${waBtn(k, 'Copy and open WhatsApp', false, ok)}<button class="btn ghost" data-tcopy="${esc(k)}"${ok ? '' : ' disabled'}>Copy only</button></div>
     <p class="sub" id="ttold" role="status">${told ? `Copied at ${esc(told)}. Paste it in the coach’s chat.` : 'Then paste it in the coach’s chat.'}</p></div>`;
 }
@@ -2656,7 +2657,7 @@ const sinceTxt = t => { const s = Math.round((Date.now() - t) / 1000); return s 
 // Refresh button on the Today screen: pulls the latest from the Sheet and says when it last did.
 function refreshBtn() {
   const c = localStorage.getItem(CKT), at = lastLoad || (c ? Date.parse(c) : 0);
-  return `<button class="rfb${loading ? ' on' : ''}" id="todayRefresh" aria-label="Refresh data"${loading ? ' disabled' : ''}><span class="ic">↻</span><span class="tx">${loading ? 'Refreshing…' : at ? 'Updated ' + esc(sinceTxt(at)) : 'Refresh'}</span></button>`;
+  return `<button class="rfb${loading ? ' on' : ''}" id="todayRefresh" aria-label="${loading ? 'Refreshing' : at ? `Updated ${esc(sinceTxt(at))}. Refresh` : 'Refresh'}"${loading ? ' disabled' : ''}><span class="ic">↻</span><span class="tx">${loading ? 'Refreshing…' : at ? 'Updated ' + esc(sinceTxt(at)) : 'Refresh'}</span></button>`;
 }
 // One refresh for button and pull alike. If one is already running (for example the automatic one when the app opens),
 // wait for that one instead of ignoring the request. Says how it went.
@@ -2694,8 +2695,9 @@ function apiLoad(quiet) {
 const saved = () => { try { return JSON.parse(localStorage.getItem(CK)); } catch { return null; } };
 // Data that arrived: kept on the phone, and drawn when something in it changed.
 function show(data, quiet) {
-  const old = localStorage.getItem(CK), G = Coach.guard(data, saved(), today()), raw = JSON.stringify(G.data), same = SRC === 'api' && raw === old && String(LOST) === String(G.lost);
-  LOST = G.lost; D = G.data; norm(); SRC = 'api'; NOTE = '';
+  const old = localStorage.getItem(CK), G = Coach.guard(data, saved(), today()), raw = JSON.stringify(G.data), news = raw !== old || String(LOST) !== String(G.lost), same = SRC === 'api' && !news;
+  // What is on the screen was worked out today from the very same copy: no need to do it again.
+  LOST = G.lost; if (news || normed !== today() || !['api', 'cache'].includes(SRC)) { D = G.data; norm(); } SRC = 'api'; NOTE = '';
   try { localStorage.setItem(CK, raw); localStorage.setItem(CKT, new Date().toISOString()); } catch {}
   loading = false; if (!same || !quiet || inflight?.loud) render();
 }
@@ -2747,7 +2749,7 @@ if (API) {
   });
   // Pull down from the top of any screen to refresh (not while a detail sheet is open).
   const PULL = 60; let py = null, pd0 = 0, busy = false;
-  const ptr = document.createElement('div'); ptr.id = 'ptr'; ptr.innerHTML = '<span class="ic">↻</span><span class="tx"></span>'; document.body.appendChild(ptr);
+  const ptr = document.createElement('div'); ptr.id = 'ptr'; ptr.setAttribute('aria-hidden', 'true'); ptr.innerHTML = '<span class="ic">↻</span><span class="tx"></span>'; document.body.appendChild(ptr);
   const ptrShow = (d, txt, spin, ok) => { ptr.style.transform = `translate(-50%,${Math.min(d, PULL + 20) - 50}px)`; ptr.style.opacity = Math.min(1, d / PULL); ptr.querySelector('.ic').style.transform = spin ? '' : `rotate(${d * 4}deg)`; ptr.classList.toggle('on', !!spin); ptr.classList.toggle('ok', !!ok); ptr.querySelector('.tx').textContent = txt; };
   const ptrHide = () => { ptr.style.transition = 'transform .25s, opacity .25s'; ptr.style.transform = 'translate(-50%,-60px)'; ptr.style.opacity = 0; ptr.classList.remove('on', 'ok'); setTimeout(() => ptr.style.transition = '', 260); };
   const atTop = () => (window.scrollY || document.documentElement.scrollTop || 0) <= 2;

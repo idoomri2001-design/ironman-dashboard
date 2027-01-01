@@ -1,0 +1,57 @@
+// The site in a real browser, on the made-up season of sample.js. Needs Playwright:  NODE_PATH=$(npm root -g) node test/site.js
+// A small server plays the Sheet's script and the Garmin script. Nothing leaves this computer.
+const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
+const ROOT = path.join(__dirname, '..'), DAY = '2027-03-02', PW = 'open sesame', TYPE = { '.js': 'text/javascript', '.html': 'text/html', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain' };
+const ctx = { window: {}, Intl }; vm.createContext(ctx); vm.runInContext(['sample.js', 'coach.js', 'plan.js'].map(f => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n') + ';this.Coach = Coach;', ctx);
+const sample = (day = DAY) => JSON.parse(JSON.stringify(ctx.window.makeSample(day))), SUN = '2027-02-28', silent = () => { const D = sample(); D.sessions = D.sessions.filter(s => s.date < SUN); return D; };
+
+// how: 'ok', 'down' (no connection), 'error' (the Sheet has a broken cell), 'empty'
+function site(o = {}) {
+  const net = { how: 'ok', data: sample(), feed: null, ...o };
+  const srv = http.createServer(async (q, r) => {
+    const f = q.url.split('?')[0] === '/' ? '/index.html' : q.url.split('?')[0]; let body = ''; for await (const c of q) body += c;
+    if (f === '/api' || f === '/feed') {
+      if (net.how === 'down') return q.socket.destroy(); const j = JSON.parse(body); r.setHeader('content-type', 'application/json');
+      return r.end(JSON.stringify(j.password !== PW ? { ok: false, error: 'unauthorized' } : f === '/feed' ? { ok: true, days: [], broken: [], ...net.feed } : net.how === 'error' ? { ok: false, error: 'server_error' } : { ok: true, data: net.how === 'empty' ? null : net.data, updates: [] }));
+    }
+    try {
+      let b = fs.readFileSync(path.join(ROOT, f)); const at = `http://localhost:${srv.address().port}`;
+      if (f === '/config.js') b = `window.IRONMAN_API='${at}/api';window.IRONMAN_FEED='${net.feed ? at + '/feed' : ''}';window.IRONMAN_SW=false;`;
+      if (f === '/app.js') b = b.toString().replace('// ---------- load ----------', 'window.T = { get D() { return D; }, get SRC() { return SRC; }, sesId, ddOpen, ddClose };\n// ---------- load ----------'); // a way in for the checks below
+      r.setHeader('content-type', TYPE[path.extname(f)] || 'text/plain'); r.end(b);
+    } catch { r.statusCode = 404; r.end(); }
+  });
+  return new Promise(ok => srv.listen(0, () => ok({ net, url: `http://localhost:${srv.address().port}/` })));
+}
+
+(async () => {
+  const b = await chromium.launch(), jobs = []; let good = 0, bad = 0;
+  const open = async (s, { w = 390, at = `${DAY}T13:30:00+02:00`, signed = true, ls = {}, src = 'api' } = {}) => {
+    const x = await b.newContext({ viewport: { width: w, height: 844 }, timezoneId: 'Asia/Jerusalem', locale: 'en-GB', hasTouch: w < 800, isMobile: w < 800, reducedMotion: 'reduce', serviceWorkers: 'block' }), p = await x.newPage(); p.errs = []; p.on('pageerror', e => p.errs.push(e.message)); p.setDefaultTimeout(8000);
+    await p.route(/open-meteo/, r => r.abort()); await p.clock.setFixedTime(new Date(at)); await p.addInitScript(o => { if (!sessionStorage.seeded) { sessionStorage.seeded = 1; for (const k in o) localStorage.setItem(k, typeof o[k] === 'string' ? o[k] : JSON.stringify(o[k])); } }, { ...(signed ? { im_pw: PW } : {}), ...ls });
+    p.txt = () => p.evaluate(() => document.querySelector('#app').innerText); p.sheet = () => p.evaluate(() => { const d = document.querySelector('#dd'); return d.hidden ? null : d.innerText; }); p.go = async r => { await p.evaluate(r => { location.hash = r; }, r); await p.waitForTimeout(60); }; p.open = async k => { await p.evaluate(k => T.ddOpen(k), k); await p.waitForTimeout(40); }; p.tap = async q => { await p.locator(q).first().click(); await p.waitForTimeout(150); };
+    await p.goto(s.url); if (src) await p.waitForFunction(src => window.T?.SRC === src, src); return p;
+  };
+  const t = (what, f) => jobs.push((async () => { try { await f(); good++; } catch (e) { bad++; console.log(`FAIL ${what}\n     ${String(e.stack).split('\n').slice(0, 6).join('\n     ')}`); } })()), clean = p => assert.deepEqual(p.errs, []);
+
+  // Text wider than the screen, and texts of one row that lie on each other.
+  const look = root => { const el = document.querySelector(root), out = [], box = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }; for (const e of el.querySelectorAll('b,small,span,em,p,td,th,h2,h3,button,a,li')) if (e.offsetParent && !e.closest('svg,.fig,.scr,details:not([open])>:not(summary)') && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && box(e).right > innerWidth + .5) out.push('too wide: ' + e.textContent.trim().slice(0, 40)); for (const g of el.querySelectorAll('.figs,.vit,.mini,.wkr,.sts,.lrow2,.st,tr,.spb,.ft3,.mrow')) { const K = [...g.children].filter(e => e.offsetParent && e.textContent.trim()).map(e => [e, box(e)]); K.forEach(([a, x], i) => K.slice(i + 1).forEach(([c, y]) => { if (x.width && y.width && Math.min(x.right, y.right) - Math.max(x.left, y.left) > 1 && Math.min(x.bottom, y.bottom) - Math.max(x.top, y.top) > 3) out.push(`on each other: "${a.textContent.trim().slice(0, 24)}" and "${c.textContent.trim().slice(0, 24)}"`); })); } return [...new Set(out)].slice(0, 5); };
+  const SCREENS = ['today', 'week', 'trends', 'food', 'plan', 'tests', 'history', 'rules', 'log', 'reads'], SHEETS = ['fit', 'pred', 'vol', 'effort', 'sleep', 'basis', 'race', 'sp:run', 'sp:swim', 'sp:bike', 'sp:rings', 'm:hrv_overnight_ms', 'm:readiness_score', 'z:run', 'z:bike', 'z:swim', 'test:FTP', 'wk:9', 'wk:10', 'ph:build', 'steady:run', 'eff:swim', `day:${DAY}`, 'day:2027-02-26', 'tell:eat', 'tell:morning', 'tell:fix', 'tell:week:11', 'tell:race'];
+  for (const [name, data] of [['a full season', sample], ['a week nobody wrote', silent]]) for (const w of [320, 390, 1100]) t(`${name}, every screen and sheet at ${w} px`, async () => {
+    const p = await open(await site({ data: data() }), { w }), wrong = [], see = async (k, root) => { for (const x of await p.evaluate(look, root)) wrong.push(`${k}: ${x}`); };
+    for (const r of SCREENS) { await p.go(r); if ((await p.txt()).length < 80) wrong.push(`${r} is empty`); if (/couldn.t be shown|undefined|NaN|\[object/.test(await p.txt())) wrong.push(`${r}: ${/.{20}(?:couldn.t be shown|undefined|NaN|\[object).{20}/s.exec(await p.txt())?.[0]}`); await see(r, '#app'); if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) wrong.push(`${r} scrolls sideways`); }
+    for (const k of [...SHEETS, ...await p.evaluate(() => T.D.sessions.slice(-40).map(s => 's:' + T.sesId(s)))]) { await p.open(k); const x = await p.sheet(); if (!x || /undefined|NaN|\[object/.test(x)) wrong.push(`${k}: ${x ? 'odd text' : 'does not open'}`); await see(k, '#dd'); await p.evaluate(() => T.ddClose()); await p.waitForTimeout(5); }
+    assert.deepEqual(wrong, []); clean(p);
+  });
+  t('signing in: a wrong password says so, the right one opens Today', async () => { const p = await open(await site(), { signed: false, src: null }); await p.fill('#pw', 'nope'); await p.click('#login .btn'); await p.waitForFunction(() => /Wrong password/.test(document.body.innerText)); await p.fill('#pw', PW); await p.click('#login .btn'); await p.waitForFunction(() => window.T?.SRC === 'api'); assert.match(await p.txt(), /Ready to train/); clean(p); });
+  t('no connection: the copy on the phone, with a word about it', async () => { const p = await open(await site({ how: 'down' }), { src: 'cache', ls: { im_cache: sample(), im_cache_at: `${DAY}T09:00:00+02:00` } }); await p.waitForFunction(() => /Showing the copy saved/.test(document.body.innerText)); assert.match(await p.txt(), /Swim/); clean(p); });
+  t('a broken cell in the Sheet: the copy stays and the coach is told', async () => { const p = await open(await site({ how: 'error' }), { src: 'cache', ls: { im_cache: sample(), im_cache_at: `${DAY}T09:00:00+02:00` } }); await p.waitForFunction(() => /can.t be read right now/.test(document.body.innerText)); await p.go('log'); assert.match(await p.txt(), /can.t read the Sheet/); clean(p); });
+  t('an empty Sheet shows the sample, marked as such', async () => { const p = await open(await site({ how: 'empty' }), { src: 'sample' }); assert.match(await p.txt(), /sample data/i); clean(p); });
+  t('a week nobody wrote: a draft on Today, one tap moves it, and it stays moved', async () => {
+    const p = await open(await site({ data: silent() })); assert.match(await p.txt(), /The app’s draft/); assert.doesNotMatch(await p.txt(), /Rest day/); const list = () => p.evaluate(a => T.D.sessions.filter(s => s.draft && s.date <= a).map(s => s.date + s.type).join(), '2027-03-06');
+    const was = await list(); await p.go('week'); await p.tap('#app [data-off="2027-03-04"]'); const now = await list(); assert.notEqual(now, was); assert.ok(!now.includes('2027-03-04')); await p.reload(); await p.waitForFunction(() => window.T?.SRC === 'api'); assert.equal(await list(), now); await p.go('week'); await p.tap('#app [data-dd="tell:week:10"]'); assert.match(await p.sheet(), /"type":"long_run"/); clean(p);
+  });
+  t('a message to the coach is written with a few taps', async () => { const p = await open(await site()), id = await p.evaluate(d => 's:' + T.sesId(T.D.sessions.find(s => s.date === d)), DAY); await p.tap(`#app [data-dd="tell:${id}"]`); await p.tap('#dd [data-tf="done"][data-tv="All of it"]'); await p.tap('#dd [data-tf="rpe"][data-tv="6"]'); assert.match(await p.evaluate(() => document.querySelector('#tmsg').textContent), /^I finished .*Effort 6\/10\./); clean(p); });
+  t('Garmin’s own numbers come in by themselves', async () => { const p = await open(await site({ feed: { from: DAY, at: 'x', last: `${DAY}T11:20:00.000Z`, acts: [{ id: '7', type: 'lap_swimming', date: DAY, start: '12:10', sec: 2640, km: 2, avg_hr: 131, calories: 380, load: 40 }] } })); await p.waitForFunction(d => T.D.sessions.some(s => s.date === d && s.sport === 'swim' && s.status === 'done'), DAY); assert.match(await p.txt(), /1 of 2 done/); clean(p); });
+  await Promise.all(jobs); console.log(`${good} passed, ${bad} failed`); await b.close(); process.exit(bad ? 1 : 0);
+})();

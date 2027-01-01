@@ -9,7 +9,10 @@ const Coach = (() => {
   const pd = s => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s || ''); return m ? new Date(+m[1], m[2] - 1, +m[3]) : null; };
   const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-  const shift = (s, n) => ymd(addD(pd(s), n));
+  // The day n days from s. Asked for thousands of times with the same few days, so every answer is kept.
+  const SHIFTS = new Map(), shift = (s, n) => { const k = `${s}|${n}`; let v = SHIFTS.get(k); if (!v) SHIFTS.set(k, v = ymd(addD(pd(s), n))); return v; };
+  // A date in words. A formatter is slow to make, so each kind is made once.
+  const FORMATS = {}, dayText = (s, o) => { const d = pd(s), k = JSON.stringify(o); return d ? (FORMATS[k] ||= new Intl.DateTimeFormat('en-GB', o)).format(d) : ''; };
   const avg = a => { const v = a.filter(isNum); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
   const median = a => { const v = a.filter(isNum).sort((x, y) => x - y), n = v.length; return n ? (n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2) : null; };
   const cap1 = x => x ? x[0].toUpperCase() + x.slice(1) : x;
@@ -285,7 +288,14 @@ const Coach = (() => {
   // The coach writes the Sheet by hand, so a field can come under another name or a number as text. Read what was meant instead of hiding it,
   // and work out here what is plain arithmetic: the morning colour, a day's food totals and its balance. Works on copies and can run twice.
   const TXT = /(^|_)(id|label|name|pace|note|time|date|start|end|title|kind|status|at)$/;
-  const nums = o => { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = { ...o }; for (const [k, v] of Object.entries(r)) if (typeof v === 'string' && !TXT.test(k) && /^-?\d+(\.\d+)?$/.test(v.trim())) r[k] = +v; return r; };
+  // "1,800" and "7,1" are numbers too, and so is "45 min" in a field that counts minutes.
+  const numOf = (k, v) => {
+    let x = v.trim(); if (!/^-?\d/.test(x)) return null; const u = /^(.*\d)\s*([a-z%]+)$/i.exec(x);
+    if (u) { const unit = u[2].toLowerCase(); if (!k.split('_').includes(unit) && !(unit === 'bpm' && /hr/.test(k)) && !(unit === 'w' && /power/.test(k))) return null; x = u[1]; }
+    if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(x)) x = x.replace(/,/g, ''); else if (/^-?\d+,\d{1,2}$/.test(x)) x = x.replace(',', '.');
+    return /^-?\d+(\.\d+)?$/.test(x) ? +x : null;
+  };
+  const nums = o => { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = { ...o }; for (const [k, v] of Object.entries(r)) if (typeof v === 'string' && !TXT.test(k)) { const n = numOf(k, v); if (n != null) r[k] = n; } return r; };
   const VERDICTS = ['on_target', 'harder', 'easier', 'partial', 'missed'], asList = v => typeof v === 'string' ? (v.trim() ? [v.trim()] : []) : v;
   // Running dynamics from the chest strap: ground contact time, its balance (left side), vertical oscillation and ratio, stride length.
   const DYN = ['gct_ms', 'gct_balance_left_pct', 'vertical_osc_cm', 'vertical_ratio_pct', 'stride_m'];
@@ -424,7 +434,8 @@ const Coach = (() => {
   const balState = b => b <= -150 ? 'deficit' : b >= 150 ? 'surplus' : 'balanced';
   // "vitamin_d_mcg" is vit_d_mcg. A food may also keep its vitamins one level down, in its own micros.
   const vit = o => { if (!o || typeof o !== 'object' || Array.isArray(o)) return o; const r = nums(o); for (const k of Object.keys(r)) if (/^vitamin_/.test(k)) { const n = k.replace('vitamin_', 'vit_').replace('vit_b12', 'b12'); if (r[n] == null) r[n] = r[k]; delete r[k]; } return r; };
-  const tidyMeal = m => { const r = nums(m); if (r && Array.isArray(r.foods)) r.foods = r.foods.map(f => f && typeof f === 'object' ? vit({ ...(f.micros && typeof f.micros === 'object' ? f.micros : {}), ...f }) : f); return r; };
+  // A meal written only as its foods gets its totals from them.
+  const tidyMeal = m => { const r = nums(m); if (r && Array.isArray(r.foods)) { r.foods = r.foods.map(f => f && typeof f === 'object' ? vit({ ...(f.micros && typeof f.micros === 'object' ? f.micros : {}), ...f }) : f); const L = r.foods.filter(f => f && typeof f === 'object'); for (const [, k] of FOOD_SUM) if (!isNum(r[k]) && L.length && L.every(f => isNum(f[k]))) r[k] = r1(L.reduce((a, f) => a + f[k], 0)); } return r; };
   function tidyFood(n, date) {
     const r = nums(n); for (const k of ['micros', 'micro_targets']) if (r[k]) r[k] = vit(r[k]);
     if (!arr(r.meals).length && arr(r.foods).length) r.meals = r.foods.filter(f => f && typeof f === 'object').map(f => ({ time: f.time, name: f.name || f.food, kcal: f.kcal, protein_g: f.protein_g, carbs_g: f.carbs_g, fat_g: f.fat_g, estimated: true, foods: [f] }));
@@ -831,7 +842,7 @@ const Coach = (() => {
   // ---------- what stands out ----------
   // Short, ranked findings for the Progress screen. Each one says what the numbers show and one thing to do about it.
   // w ranks them; 'good' ones are kept apart so there is always something to build on.
-  const dShort = s => { const d = pd(s); return d ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''; };
+  const dShort = s => dayText(s, { day: 'numeric', month: 'short' });
   const times = n => n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
   const list = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
   function insights(D, t) {
@@ -1060,7 +1071,7 @@ const Coach = (() => {
 
   // ---------- messages to the coach ----------
   // Plain English lines built from a few taps, so the coach gets everything it needs in one short message.
-  const dLong = s => { const d = pd(s); return d ? d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : ''; };
+  const dLong = s => dayText(s, { weekday: 'short', day: 'numeric', month: 'short' });
   function tellText(kind, f, s) {
     const P = [], end = [], note = String(f.note || '').trim();
     const pain = arr(f.pain).length ? `Pain: ${arr(f.pain).join(', ').toLowerCase()}${f.painLevel ? ` (${f.painLevel.toLowerCase()})` : ''}.` : f.noPain ? 'No pain.' : '';
@@ -1088,7 +1099,7 @@ const Coach = (() => {
   }
 
   return {
-    isNum, arr, pd, ymd, addD, shift, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
+    isNum, arr, pd, ymd, addD, shift, dayText, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,

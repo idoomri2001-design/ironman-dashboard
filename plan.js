@@ -8,7 +8,7 @@ const Plan = (() => {
   const sum = a => a.reduce((x, y) => x + y, 0), r5 = v => Math.round(v / 5) * 5, f5 = v => Math.floor(v / 5 + 1e-9) * 5, list = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
   const two = v => Array.isArray(v) && isNum(v[0]) && isNum(v[1]) ? v : null, obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : null;
   const week = (D, n) => arr(D.weeks).find(w => w.week === n) || null, dow = d => pd(d).getDay(); // 0 = Sunday, the first day of a plan week
-  const dShort = s => pd(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), dDay = s => pd(s).toLocaleDateString('en-GB', { weekday: 'long' });
+  const dShort = s => Coach.dayText(s, { day: 'numeric', month: 'short' }), dDay = s => Coach.dayText(s, { weekday: 'long' });
 
   // ---------- kinds of sessions ----------
   const SPORT = { easy_run: 'run', long_run: 'run', run_quality: 'run', brick_run: 'run', lthr_test: 'run', easy_ride: 'bike', long_ride: 'bike', bike_quality: 'bike', ftp_test: 'bike', swim: 'swim', css_test: 'swim', strength: 'rings', strength_legs: 'rings' };
