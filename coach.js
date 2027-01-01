@@ -903,12 +903,24 @@ const Coach = (() => {
     day: ['sleep_score', 'sleep_hours', 'bedtime', 'wake_time', 'rhr_bpm', 'hrv_overnight_ms', 'hrv_status'], // the colour and the score follow from these, so the app works them out
     food: ['kcal_in', 'protein_g', 'carbs_g', 'fat_g', 'kcal_out', 'balance_kcal'], review: ['headline', 'summary', 'went_well', 'next_time'] }; // the verdict against the plan is arithmetic too (Plan.judge)
   const lacks = (o, L) => L.filter(k => { const v = o?.[k]; return v == null || v === '' || (Array.isArray(v) && !v.length); });
+  // The rows of a week that hold a plan of the coach: not a result that came without one, and not what the app drafted.
+  const wrote = (D, n) => weekSes(D, n).filter(s => !isExtra(s) && !s.draft && !s.unplanned && !s.adopted && (!isDone(s) || isNum(s.planned_min) || arr(s.workout?.steps).length > 0));
+  // A whole week has about eight. With fewer than four the app's draft fills in the rest, unless something was called off: then few is what the coach meant.
+  const unwritten = (D, n) => { const L = wrote(D, n); return L.length < 4 && !L.some(s => s.status === 'skipped' || s.status === 'moved'); };
+  // The data as the coach wrote it, without the app's own draft.
+  const own = D => ({ ...D, sessions: arr(D.sessions).filter(s => !s.draft) });
   function owed(D, t, now = 0) {
     const out = [], add = (s, text) => out.push({ id: s ? sesId(s) : null, text: s ? `${s.title || s.sport} (${s.date}): ${text}` : text }), from = shift(t, -7) > MUST.from ? shift(t, -7) : MUST.from;
+    // From the day after a week ends: the week is closed in the log, and the new one has sessions.
+    const cur = arr(D.weeks).find(w => w.start <= t && t <= w.end), prev = cur && arr(D.weeks).find(w => w.week === cur.week - 1);
+    if (cur && (t > cur.start || now >= MUST.morning)) {
+      const k = wrote(D, cur.week).length; if (!k) add(null, `Week ${cur.week} has started but has no sessions`); else if (unwritten(D, cur.week)) add(null, `Week ${cur.week} is only partly written: ${k} ${k > 1 ? 'sessions' : 'session'}`);
+      if (prev && prev.end >= MUST.from && !arr(D.coach_log).some(x => new RegExp(`^\\s*Week ${prev.week} closed\\b`, 'i').test(x?.change || ''))) add(null, `Week ${prev.week} is over but not closed in coach_log`);
+    }
     for (let d = from; d <= t; d = shift(d, 1)) {
       const x = arr(D.daily).find(y => y.date === d);
       if (d < t || now >= MUST.morning) { const m = hasMorning(x) ? lacks(x, MUST.day) : null; if (!m) add(null, `${d}: no Garmin morning data yet`); else if (m.length) add(null, `${d}: the morning is missing ${m.join(', ')}`); }
-      if (d < shift(t, -1) || (d < t && now >= MUST.morning)) { const n = x?.nutrition, guess = n?.estimated === true && isNum(n.kcal_in) && !arr(n.meals).length, m = lacks(n, MUST.food).filter(k => !(guess && /_g$/.test(k))); /* a day nobody logged has an average intake and no macros */ if (m.length) add(null, `${d}: the food day is not closed, missing ${m.join(', ')}`); }
+      if (d < shift(t, -1) || (d < t && now >= MUST.morning)) { const n = x?.nutrition, guess = n?.estimated === true && isNum(n.kcal_in) && !arr(n.meals).length, m = lacks(n, MUST.food).filter(k => !(guess && /_g$/.test(k))); /* a day nobody logged has an average intake and no macros */ if (m.length) add(null, `${d}: the food day is not closed${m.length < MUST.food.length ? `, missing ${m.join(', ')}` : ''}`); }
     }
     for (const s of arr(D.sessions)) {
       if (s.status === 'planned' && s.date === t && toMin(s.start) != null && now > toMin(s.start) + (isNum(s.planned_min) ? s.planned_min : 0) + MUST.after) add(s, 'should be over by now, but it is still marked planned');
@@ -923,16 +935,10 @@ const Coach = (() => {
       if (s.status !== 'planned' || isExtra(s) || isStrength(s) || s.date < t || s.date > shift(t, 7)) continue;
       const m = [...lacks(s, ['start', 'planned_min']), ...lacks(s.workout, ['goal', 'conditions'])]; if (m.length) add(s, `the plan is missing ${m.join(', ')}`); // Plan.fill has already filled in what it can
     }
-    // From the day after a week ends: the week is closed in the log, and the new one has sessions.
-    const cur = arr(D.weeks).find(w => w.start <= t && t <= w.end), prev = cur && arr(D.weeks).find(w => w.week === cur.week - 1);
-    if (cur && (t > cur.start || now >= MUST.morning)) {
-      if (prev && prev.end >= MUST.from && !arr(D.coach_log).some(x => new RegExp(`^\\s*Week ${prev.week} closed\\b`, 'i').test(x?.change || ''))) add(null, `Week ${prev.week} is over but not closed in coach_log`);
-      if (!weekSes(D, cur.week).length) add(null, `Week ${cur.week} has started but has no sessions`);
-    }
     return out;
   }
-  function dataCheck(D, t, now = 0) {
-    const out = owed(D, t, now), seen = s => s.date >= MUST.from && s.date > shift(t, -8), add = (s, text) => out.push({ id: s ? sesId(s) : null, text: s ? `${s.title || s.sport} (${s.date}): ${text}` : text });
+  function dataCheck(D0, t, now = 0) {
+    const D = own(D0), out = owed(D, t, now), seen = s => s.date >= MUST.from && s.date > shift(t, -8), add = (s, text) => out.push({ id: s ? sesId(s) : null, text: s ? `${s.title || s.sport} (${s.date}): ${text}` : text });
     const ss = arr(D.sessions);
     for (const s of ss) {
       if (s.status === 'planned' && s.date < t) add(s, 'the day has passed but it is still marked planned');
@@ -1065,6 +1071,7 @@ const Coach = (() => {
       const what = `${s.title || s.sport} (${dLong(s.date)}${s.start ? ' ' + s.start : ''})`;
       if (f.done === 'Skipped') { P.push(`I skipped ${what}${f.why ? `. Reason: ${String(f.why).toLowerCase()}` : ''}.`); if (pain) P.push(pain); end.push('Please update the Sheet and adjust the rest of the week if needed.'); }
       else { P.push(`I finished ${what}${f.done === 'Part of it' ? ', but only part of it' : ''}.`); if (isNum(f.rpe)) P.push(`Effort ${f.rpe}/10.`); if (f.feel) P.push(`Felt ${f.feel.toLowerCase()}.`); if (pain) P.push(pain); end.push('Please read it from Garmin, write the review and update the Sheet.'); }
+      if (s.draft) end.push(`The Sheet has no row for it yet. It comes from the app's draft of the week${isNum(s.planned_min) ? ` (planned ${s.planned_min} min)` : ''}, so please add one.`);
     } else if (kind === 'race') { P.push(`My race: ${f.race || '…'}${f.date ? `, on ${f.date}` : ''}.`); end.push('Please set plan.race (name and date) in the Sheet and tell me what it changes in the plan.'); }
     else if (kind === 'food') { P.push(f.date ? `Food log for ${dLong(f.date)} (${f.date}):` : `Food log${f.time ? `, ${f.time}` : ''}:`); arr(f.items).forEach(x => P.push(`- ${x}`));
       end.push(f.date ? 'Please add it to that day\'s nutrition, not to today, with the values of each food, and update that day\'s balance.' : 'Please add it to today\'s nutrition, with the values of each food.'); }
@@ -1085,7 +1092,7 @@ const Coach = (() => {
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
-    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
+    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, tidySession, wrote, unwritten, own, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
     insights, wrongPace, owed, dataCheck, selfFixed, secOf, segments, rulesList, tellText
   };
 })();

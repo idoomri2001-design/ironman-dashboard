@@ -67,6 +67,8 @@ const Feed = (() => {
     return r;
   }
 
+  // A session that got its plan only after it was recorded (the app's own draft): its laps are tied to the steps once more.
+  const again = (s, F) => { const a = arr(F?.acts).find(a => a && a.id != null && String(a.id) === String(s.actual?.garmin_id)); return a ? apply({ ...s, actual: { ...s.actual, laps: null } }, { ...a, id: String(a.id) }, true) : s; };
   function merge(D, F, t) {
     if (!F) return D;
     D.feed = { at: F.at || null, last: F.last || null, problem: F.problem || null, broken: arr(F.broken), from: F.from || null }; // how the connection is doing, also when nothing came yet
@@ -101,6 +103,6 @@ const Feed = (() => {
     const by = (A, B, k) => [...new Map([...arr(A), ...arr(B)].map(x => [String(x[k]), x])).values()].sort((a, b) => String(a.date).localeCompare(String(b.date))).slice(-400);
     return { from: j.from || old?.from || null, at: j.at, last: j.last, problem: j.problem || null, broken: arr(j.broken), days: by(old?.days, j.days, 'date'), acts: by(old?.acts, j.acts, 'id') };
   }
-  return { merge, join, pair, lapsOf, sportOf };
+  return { merge, again, join, pair, lapsOf, sportOf };
 })();
 if (typeof module !== 'undefined') module.exports = Feed;

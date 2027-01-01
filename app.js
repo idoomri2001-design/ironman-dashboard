@@ -80,6 +80,7 @@ let D = null, SRC = 'loading', NOTE = '', DB = null, META = null, SES = {}, DAY 
 const API = window.IRONMAN_API || ''; // set in config.js on the standalone site; empty inside Claude
 let LOST = [], LOADERR = ''; // what the last load missed: entries that were there before (see Coach.guard), and the Sheet's own answer when it could not be read
 let metaLen = 0; // characters in the cell that holds the plan. A cell takes 50,000
+let heard = null; // the last day the coach wrote anything about
 let FEED = null; // Garmin's own numbers, when IRONMAN_FEED is set in config.js (see feed.js)
 let weekSel = null, range = '12w';
 const ROs = [];
@@ -89,13 +90,20 @@ function assemble() {
   D = { ...META, sessions: flat(SES), daily: flat(DAY) };
   norm();
 }
-// What every other part of the app relies on: clean rows, Garmin's own numbers, the coach's entries read and put right, then what nobody wrote is worked out.
+// What every other part of the app relies on: clean rows, the coach's entries read and put right, Garmin's own numbers over them, then what nobody wrote is worked out.
 function norm() {
-  metaLen = JSON.stringify({ ...D, sessions: 0, daily: 0 }).length;
-  Coach.clean(D);
-  if (FEED) Feed.merge(D, FEED, today());
-  Coach.tidy(D);
-  Plan.fill(D, today());
+  const t = today(); metaLen = JSON.stringify({ ...D, sessions: 0, daily: 0 }).length;
+  Coach.clean(D); Coach.tidy(D);
+  // The last day the coach wrote anything about, before Garmin's own numbers come in.
+  heard = [String(D.updated || '').slice(0, 10), ...D.daily.filter(x => Coach.hasMorning(x) || isNum(x.nutrition?.kcal_in)).map(x => x.date), ...D.sessions.filter(s => s.status !== 'planned').map(s => s.date)].filter(d => d && d <= t).sort().pop() || null;
+  // A short row gets its steps before the watch's laps are tied to them.
+  if (FEED) { Plan.steps(D, t); Feed.merge(D, FEED, t); Coach.tidy(D); }
+  Plan.fill(D, t, { off: offMarks(), tie: FEED && (s => Coach.tidySession(Feed.again(s, FEED))) });
+}
+// Work it all out again from what the coach wrote, after something on this phone changed.
+function again() {
+  const raw = SRC === 'api' || SRC === 'cache' ? saved() : null;
+  if (raw) { D = raw; norm(); } else if (SRC === 'db') assemble(); else if (SRC === 'sample') { D = makeSample(); norm(); }
 }
 function useSample(msg) { D = makeSample(); norm(); SRC = 'sample'; NOTE = msg; render(); }
 
@@ -541,7 +549,7 @@ function adjustBox(s) {
   return `<div class="adj" style="--fc:var(--${a.flag})"><b>${esc(a.head)}</b><p>${esc(a.why)}${a.twice ? ' Second red morning in a row: rest is the better choice.' : ''}</p><small>${a.own ? 'From the coach’s conditions.' : 'From the plan’s rules.'} The coach has the last word.</small>${moves ? `<button class="lnkb" data-own="${id}" data-on="1">I’m doing it as planned</button>` : ''}</div>`;
 }
 function actions(s) {
-  if (s.date !== today() || s.review || s.draft || !['planned', 'done'].includes(s.status || 'planned')) return '';
+  if (s.date !== today() || s.review || !['planned', 'done'].includes(s.status || 'planned')) return '';
   const id = sesId(s), told = toldAt(id);
   return `<div class="acts"><button class="btn ghost" data-dd="${esc('tell:s:' + id)}">${told ? `✓ Coach told ${esc(told)}` : 'Tell the coach'}</button></div>`;
 }
@@ -551,8 +559,10 @@ function todayTraining(sess, m) {
   // The coach's change for the day, unless the line of a skipped session already says it.
   const chg = m.plan_change && !(off.length && /skip|cancel|moved/i.test(m.plan_change)) ? `<p class="chg"><b>The coach changed today.</b> ${esc(m.plan_change)}</p>` : '';
   const row = s => `<div class="skr"${ddA('s:' + sesId(s))}>${spIc(s.sport, 1)}<b>${esc(titleOf(s))}</b><span>${esc([cap1(s.status), s.note].filter(Boolean).join(' · '))}</span></div>`;
-  if (!live.length) return `<h2>Training</h2><section class="card rest">${ico(LEAF, 'var(--green)', 30)}<div><b>Rest day</b><p>${esc(restTip())}</p>${chg}</div>${off.map(row).join('')}</section>`;
-  return `<h2>Training${live.length > 1 ? ` <span class="h2s">${n} of ${live.length} done</span>` : ''}</h2>${chg}${live.map(s => s.status === 'done' ? doneCard(s) : heroCard(s)).join('')}${off.length ? `<section class="card sks">${off.map(row).join('')}</section>` : ''}`;
+  // Until the coach writes this week, the app's own week is the plan, and it says so.
+  const dr = D.drafts?.[curWeekNo()], byApp = dr && (!live.length || live.some(s => s.draft)) ? `<p class="chg"><b>${dr.have.length ? 'Filled in by the app.' : 'The app’s draft.'}</b> The coach has ${dr.have.length ? 'written only part of this week' : 'not written this week yet'}.</p>` : '';
+  if (!live.length) return `<h2>Training</h2><section class="card rest">${ico(LEAF, 'var(--green)', 30)}<div><b>Rest day</b><p>${esc(restTip())}</p>${byApp}${chg}</div>${off.map(row).join('')}</section>`;
+  return `<h2>Training${live.length > 1 ? ` <span class="h2s">${n} of ${live.length} done</span>` : ''}</h2>${byApp}${chg}${live.map(s => s.status === 'done' ? doneCard(s) : heroCard(s)).join('')}${off.length ? `<section class="card sks">${off.map(row).join('')}</section>` : ''}`;
 }
 const LEAF = '<path d="M5 20C4 11 9 4.5 20 4c.5 11-6 16-13 14.5M5 20c1.5-5 4.5-8 9-10"/>';
 // ---------- today's read ----------
@@ -605,9 +615,9 @@ function restTip() {
 function nextCard() {
   const t = today(), n = curWeekNo(), A = D.sessions.filter(x => x.date > t && x.status === 'planned' && x.date <= ymd(addD(pd(t), 7))).slice(0, 3), nx = D.weeks.find(w => w.week === n + 1);
   const note = s => { const L = Coach.longestBefore(D, s), only = Coach.condFor(s.workout?.conditions, 'yellow').find(c => c.only); return [L && ['long', 'easy'].includes(kindOf(s)) && s.planned_min > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '', only ? `${only.text}.` : ''].filter(Boolean).join(' '); };
-  const row = (s, i) => { const d = pd(s.date), q = i ? '' : note(s); return `<div class="nxr"${ddA('s:' + sesId(s))}><time>${esc(fd(s.date, { weekday: 'short' }))}<b>${d.getDate()}</b></time>${spIc(s.sport, 1)}<div><b>${esc(titleOf(s))}${star(s)}</b><small>${esc(aimOf(s))}</small></div><em>${[s.start, lenTxt(s) || (s.planned_min ? `${s.planned_min} min` : '')].filter(Boolean).map((x, k) => k ? `<small>${esc(x)}</small>` : esc(x)).join('')}</em>${q ? `<small class="nxq">${esc(q)}</small>` : ''}</div>`; };
+  const row = (s, i) => { const d = pd(s.date), q = i ? '' : note(s); return `<div class="nxr"${ddA('s:' + sesId(s))}><time>${esc(fd(s.date, { weekday: 'short' }))}<b>${d.getDate()}</b></time>${spIc(s.sport, 1)}<div><b>${esc(titleOf(s))}${star(s)}${s.draft ? '<span class="dtg">Draft</span>' : ''}</b><small>${esc(aimOf(s))}</small></div><em>${[s.start, lenTxt(s) || (s.planned_min ? `${s.planned_min} min` : '')].filter(Boolean).map((x, k) => k ? `<small>${esc(x)}</small>` : esc(x)).join('')}</em>${q ? `<small class="nxq">${esc(q)}</small>` : ''}</div>`; };
   // Near the end of a week, the coach may not have written the next one yet. The app's draft is there to look at.
-  const gap = nx && nx.start <= ymd(addD(pd(t), 3)) && !Coach.weekSes(D, n + 1).some(s => !isExtra(s)) ? `<button class="nxr dr" data-goweek="${n + 1}"><time>${esc(fd(nx.start, { weekday: 'short' }))}<b>${pd(nx.start).getDate()}</b></time>${ico(DRAFT, 'var(--tint)', 24)}<div><b>Week ${n + 1} is not written yet</b><small>The app’s draft is ready</small></div><em>›</em></button>` : '';
+  const gap = nx && nx.start <= ymd(addD(pd(t), 3)) && D.drafts?.[n + 1] && !D.drafts[n + 1].have.length ? `<button class="nxr dr" data-goweek="${n + 1}"><time>Week<b>${n + 1}</b></time>${ico(DRAFT, 'var(--tint)', 24)}<div><b>The coach has not written it yet</b><small>See the whole week in the app’s draft</small></div><em>›</em></button>` : '';
   return A.length || gap ? `<h2>Next</h2><section class="card nxc">${A.map(row).join('')}${gap}</section>` : '';
 }
 const DRAFT = '<path d="M14.5 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M9 13l.5-2.5L18 2l2 2-8.5 8.5z"/>';
@@ -639,8 +649,8 @@ function todayList() {
 }
 function formRow() {
   const m = formModel(); if (!m.days.length || !m.state) return '';
-  const S = FSTATE[m.state], warn = isNum(m.ramp) && m.ramp > FORM.rampWarn;
-  return `<div class="lrow2"${ddA('fit')} aria-label="${esc(formAria(m))}">${ico(S.ico, S.c, 24)}<div><b>Form: ${S.w.toLowerCase()}</b><small>${warn ? 'Load is rising fast. Plan an easy day.' : formTip(m)}</small></div><em>›</em></div>`;
+  const S = FSTATE[m.state], warn = isNum(m.ramp) && m.ramp > FORM.rampWarn, t = today(), gap = D.sessions.filter(s => s.status === 'planned' && !isExtra(s) && s.date < t && s.date >= ymd(addD(pd(t), -5))).length;
+  return `<div class="lrow2"${ddA('fit')} aria-label="${esc(formAria(m))}">${ico(S.ico, S.c, 24)}<div><b>Form: ${S.w.toLowerCase()}</b><small>${gap ? `${plural(gap, 'session')} not logged yet, so this may be off` : warn ? 'Load is rising fast. Plan an easy day.' : formTip(m)}</small></div><em>›</em></div>`;
 }
 // The nearest tests that are not done yet, when their week starts within two weeks (or has already passed).
 const TEST_NAME = { CSS: 'Swim threshold pace', FTP: 'Bike threshold power', LTHR: 'Run threshold heart rate' };
@@ -666,7 +676,8 @@ function waiting() {
 }
 function waitRow() {
   const n = SRC === 'sample' ? 0 : waiting().length; if (!n) return '';
-  return `<a class="lrow2" href="#log">${ico(CLOCK, 'var(--yellow)', 24)}<div><b>${plural(n, 'thing')} ${n === 1 ? 'waits' : 'wait'} for the coach</b><small>Nothing for you to do</small></div><em>›</em></a>`;
+  const quiet = heard && heard < ymd(addD(pd(today()), -1)); // nothing at all about yesterday or today
+  return `<a class="lrow2" href="#log">${ico(CLOCK, 'var(--yellow)', 24)}<div><b>${quiet ? `No word from the coach since ${esc(heard > ymd(addD(pd(today()), -7)) ? fd(heard, { weekday: 'long' }) : dayTxt(heard))}` : `${plural(n, 'thing')} ${n === 1 ? 'waits' : 'wait'} for the coach`}</b><small>${quiet ? 'The plan goes on. Tap to ask what is missing' : 'Nothing for you to do'}</small></div><em>›</em></a>`;
 }
 const CLOCK = '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>';
 
@@ -703,21 +714,24 @@ function scrToday() {
   ${todayList()}</div></div>`;
 }
 // ---------- the week ----------
-// Days you can't train: kept on this phone until they have passed. The draft and the moves work around them.
-const offDays = () => arr(keep.get('im_off')).filter(d => d >= today());
+// Days you can't train: kept on this phone, each with the day you said so. The draft and the moves work around them.
+const offMarks = () => { const m = keep.get('im_off'), from = ymd(addD(pd(today()), -28)); return Object.fromEntries(Object.entries(m && typeof m === 'object' && !Array.isArray(m) ? m : {}).filter(([d]) => d >= from)); };
+const offDays = () => Object.keys(offMarks()).filter(d => d >= today()).sort();
 const offIn = n => { const [a, b] = weekRange(n); return offDays().filter(d => d >= a && d <= b); };
-function offSet(d) { const L = offDays(); keep.set('im_off', (L.includes(d) ? L.filter(x => x !== d) : [...L, d]).sort()); }
+function offSet(d) { const m = offMarks(); if (m[d]) delete m[d]; else m[d] = today(); keep.set('im_off', m); again(); }
 // Seven taps, one for each day of the week. A day that has passed is locked.
 function offRow(n) {
   const [a] = weekRange(n), t = today(), O = offIn(n);
   return `<div class="ofr" role="group" aria-label="Days you can’t train">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = ymd(addD(pd(a), i)), on = O.includes(d); return `<button data-off="${d}" aria-pressed="${on}"${d < t ? ' disabled' : ''} aria-label="${esc(fd(d))}"><small>${esc(fd(d, { weekday: 'short' }))}</small><b>${pd(d).getDate()}</b></button>`; }).join('')}</div>`;
 }
-// The app's draft for a coming week the coach has not written. What the coach did write stays, the draft fills the rest.
+// The app's draft for a week the coach has not written. What the coach did write stays, the draft fills the rest.
+// This week's and the next one's are already among the sessions (Plan.standIn). The weeks after them are drawn up only when you look at them.
 let DR = null;
 function draftOf(n) {
-  const [a, b] = weekRange(n), t = today(); if (!a || b < t || Coach.weekSes(D, n).filter(s => !isExtra(s)).length >= (a <= t ? 1 : 4)) return null;
-  const off = offIn(n), late = new Date().getHours() >= 19, key = [n, t, late, ...off].join('|');
-  if (DR?.key !== key || DR.d !== D) DR = { key, d: D, dr: Plan.draft(D, n, t, { off, late }) };
+  if (D.drafts?.[n]) return D.drafts[n];
+  const [a] = weekRange(n), t = today(); if (!a || a <= ymd(addD(pd(t), 7)) || !Coach.unwritten(D, n)) return null;
+  const off = offIn(n), key = [n, t, ...off].join('|');
+  if (DR?.key !== key || DR.d !== D) DR = { key, d: D, dr: Plan.draft(D, n, t, { off }) };
   return DR.dr && (DR.dr.sessions.length || DR.dr.dropped.length) ? DR.dr : null;
 }
 // What the draft changes against the season plan, with the reason once for all the sessions it holds for.
@@ -771,7 +785,7 @@ const aimOf = (s, k = 2) => (s.status === 'done' ? (F => [...F].sort((a, b) => K
 const scoreTxt = s => { const v = s.status === 'done' && !isExtra(s) && VERDICT[s.review?.verdict]; return v ? `<span style="color:${v[1]}" aria-label="${esc(v[0])}">${VSYM[s.review.verdict]}${isNum(s.review.score) ? ` ${esc(s.review.score)}/10` : ''}</span>` : ''; };
 // One session in a list: what it is, its numbers, and the time against the plan.
 function wkRow(s, n, tag) {
-  const st = s.status || 'planned', off = st === 'skipped' || st === 'moved', k = Coach.weekOfSes(D, s), dn = st === 'done', len = isStrength(s) ? (isNum(s.actual?.min) && dn ? `${Math.round(s.actual.min)} min` : s.planned_min ? `${s.planned_min} min` : '') : lenTxt(s), q = dn ? quotaTxt(s) : '', late = st === 'planned' && !s.draft && (s.date < today() || (s.date === today() && s.start && Coach.toMin(s.start) + (s.planned_min || 60) < nowMin() - 120));
+  const st = s.status || 'planned', off = st === 'skipped' || st === 'moved', k = Coach.weekOfSes(D, s), dn = st === 'done', len = isStrength(s) ? (isNum(s.actual?.min) && dn ? `${Math.round(s.actual.min)} min` : s.planned_min ? `${s.planned_min} min` : '') : lenTxt(s), q = dn ? quotaTxt(s) : '', late = st === 'planned' && (s.date < today() || (s.date === today() && s.start && Coach.toMin(s.start) + (s.planned_min || 60) < nowMin() - 120));
   const sub = [scoreTxt(s), ...[off ? [cap1(st), s.note].filter(Boolean).join(' · ') : aimOf(s), k !== n && k != null && !s.draft ? `counts for week ${k}` : '', late ? 'nothing logged yet' : ''].map(esc)].filter(Boolean).join(' · ');
   return `<div class="wkr${off ? ' x' : ''}"${ddA('s:' + sesId(s))}>${spIc(s.sport, 1)}<div><b><u>${esc(titleOf(s))}</u>${star(s)}${tag ? '<span class="dtg">Draft</span>' : ''}</b>${sub ? `<small>${sub}</small>` : ''}</div><em>${st === 'planned' && s.start ? `${esc(s.start)}<small>${esc(len)}</small>` : `${esc(len)}${q ? `<small>of ${esc(q)}</small>` : ''}`}</em></div>`;
 }
@@ -805,8 +819,10 @@ function weekCheckCard(n) {
   const part = L => [`${cap(join(L.map(x => WORD[x])))} ${L.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, good, `${again(L)} The other sports follow the plan.`];
   const rep = K.repeat.map(x => x.sp), why = K.call?.why ? ` Reason: ${K.call.why}.` : '', light = `Next week is lighter by plan${hrsN}.`;
   // Once the coach has closed the week, that decision is the headline. The checks stay below it.
+  const un = K.ss.filter(s => s.status === 'planned' && !isExtra(s) && s.date < today()); // over, and nobody said how it went
   const V = K.call ? K.call.go === 'part' ? (P => [`Coach’s decision: ${WORD[K.call.sports[0]] ? join(K.call.sports.map(x => WORD[x])) : ''} ${K.call.sports.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, good, `${nx?.recovery ? light : P[2]}${why}`])(part(K.call.sports))
       : [K.call.go === 'hold' ? 'Coach’s decision: hold the volume' : K.call.go === 'plan' ? 'Coach’s decision: follow the plan' : 'Coach’s decision: move on', K.call.go === 'hold' ? calm : good, `${nx?.recovery ? light : K.call.go === 'hold' ? 'Repeat this week’s hours before adding more.' : `Next week as planned${hrsN}.`}${why}`]
+    : un.length && K.bad.length ? [`${plural(un.length, 'session')} not logged yet`, calm, `Until the coach writes ${un.length > 1 ? 'them they count' : 'it, it counts'} as missed.`]
     : !K.over ? (K.verdict === 'hold' ? ['Adding volume will wait', calm, 'The checks below already say so. Finish the week calmly.'] : rep.length ? [`${cap(join(rep.map(x => WORD[x])))} will repeat`, good, 'The other sports are still on track to go up.'] : ['On track', good, 'Every check is fine so far.'])
     : nx?.recovery ? [K.verdict === 'hold' ? 'Recovery week comes at the right time' : 'Good week. Recovery week is next', K.verdict === 'hold' ? calm : good, `${light} ${K.verdict === 'hold' ? 'After it, repeat this volume before adding more.' : rep.length ? `After it: ${again(rep).replace(/^T/, 't')}` : 'After it the volume can grow.'}`]
       : K.verdict === 'hold' ? ['Hold the volume', calm, 'Repeat this week’s hours before adding more.'] : K.verdict === 'part' ? part(rep) : K.verdict === 'step' ? ['Ready for the next step', good, `Strong week. Next week can go up as planned${hrsN}.`] : ['Follow the plan', good, `Next week as planned${hrsN}.`];
@@ -829,13 +845,13 @@ function extrasBox(T, n, over) {
 }
 function scrWeek() {
   const cur = curWeekNo(), maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : cur, n = weekSel ?? cur, t = today();
-  const [a, b] = weekRange(n), T = Coach.weekTotals(D, n), w = T.w, ph = phaseById(w?.phase), days = a ? [0, 1, 2, 3, 4, 5, 6].map(i => ymd(addD(pd(a), i))) : [], dr = a ? draftOf(n) : null, L = dr ? [...T.ss, ...dr.sessions].sort((x, y) => (x.date + (x.start || '')).localeCompare(y.date + (y.start || ''))) : T.ss;
-  const focus = Plan.focusOf(D, n), over = b < t || (b === t && !T.ss.some(s => s.status === 'planned')), X = L.some(isExtra) ? extrasBox(T, n, over) : '';
+  const [a, b] = weekRange(n), T = Coach.weekTotals(D, n), w = T.w, ph = phaseById(w?.phase), days = a ? [0, 1, 2, 3, 4, 5, 6].map(i => ymd(addD(pd(a), i))) : [], dr = a ? draftOf(n) : null, L = dr && !D.drafts?.[n] ? [...T.ss, ...dr.sessions].sort((x, y) => (x.date + (x.start || '')).localeCompare(y.date + (y.start || ''))) : T.ss;
+  const focus = Plan.focusOf(D, n, L), over = b < t || (b === t && !T.ss.some(s => s.status === 'planned')), X = L.some(isExtra) ? extrasBox(T, n, over) : '';
   return `<div class="wnav"><button data-wk="${n - 1}" ${n <= 1 ? 'disabled' : ''} aria-label="Previous week">‹</button>
     <div class="mid"><b>Week ${n}</b><span class="sub">${a ? esc(fd(a, { day: 'numeric', month: 'short' })) + ' – ' + esc(fd(b, { day: 'numeric', month: 'short' })) : ''}${ph ? ' · ' + esc(ph.name) : ''}${w?.recovery_week ? ' · <span class="rec">Recovery</span>' : ''}</span></div>
     <button data-wk="${n + 1}" ${n >= maxW ? 'disabled' : ''} aria-label="Next week">›</button></div>
   ${focus ? `<p class="wfo">${esc(focus)}</p>` : ''}${n !== cur ? `<button class="lnkb sm wbk" data-wk="${cur}">Back to this week</button>` : ''}
-  <div class="wgr"><div class="wga">${dr ? safe('draft', () => draftCard(n, dr)) : ''}${safe('sum', () => weekSum(n, T, L, days, dr))}</div>
+  <div class="wgr"><div class="wga">${dr ? safe('draft', () => draftCard(n, dr)) : ''}${safe('sum', () => weekSum(n, T, L, days, a > t ? dr : null))}</div>
   <div class="wgb">${safe('rules', () => rulesCard(n))}${safe('days', () => weekDays(n, T, L, days, dr))}</div>
   <div class="wgc">${safe('week check', () => weekCheckCard(n))}${X ? `<section class="card" style="margin-top:12px">${X}</section>` : ''}</div></div>`;
 }
@@ -1577,7 +1593,7 @@ function dataCard() {
   // The last write to the Sheet: a merge does not change D.updated, so take the newest of it and the write log.
   const upd = [D.updated, ...UPD.map(u => u.received_at)].map(x => x ? new Date(x) : null).filter(x => x && !isNaN(x)).sort((x, y) => y - x)[0] || null, recent = UPD.filter(u => Date.now() - Date.parse(u.received_at) < 14 * 864e5), c = localStorage.getItem(CKT), at = lastLoad || (c ? Date.parse(c) : 0);
   const row = (k, v, s, cl) => `<div class="kv"><span>${k}</span><b${cl ? ` class="${cl}"` : ''}>${esc(v)}</b>${s ? `<small>${esc(s)}</small>` : ''}</div>`;
-  const say = { db: 'Coach data store', sample: 'Sample data, nothing from the coach yet', cache: 'Saved copy, no connection' }[SRC];
+  const say = { db: 'Coach data store', sample: 'Sample data, nothing from the coach yet', cache: LOADERR ? 'Saved copy, the Sheet can’t be read' : 'Saved copy, no connection' }[SRC];
   return `<h2>Where the numbers come from</h2><section class="card kvs">
     ${F ? row('Garmin', h < 6 ? `Read ${sinceTxt(Date.parse(F.last))}` : 'Not answering', h < 6 ? 'Straight from Garmin, every 15 minutes' : F.problem || '', h < 6 ? '' : 'down') : row('Garmin', 'Through the coach')}
     ${row('The coach’s Sheet', when(upd), 'Last change the coach signed')}
@@ -1668,7 +1684,8 @@ const mFmt = (k, v) => !isNum(v) ? null : MET[k]?.f ? MET[k].f(v) : `${r1(v)}${M
 const SMET = { min: 'Time', km: 'Distance', pace: 'Pace', avg_hr: 'Avg HR', avg_power: 'Avg power', load: 'Load', calories: 'Calories', avg_swolf: 'SWOLF', avg_strokes_per_length: 'Strokes / 50m', gct_ms: 'Ground contact', gct_balance_left_pct: 'Left / right', vertical_osc_cm: 'Bounce', vertical_ratio_pct: 'Vertical ratio', stride_m: 'Stride length' };
 // Swim-only metrics, shown on done swims when Garmin synced them.
 const SWIM_KEYS = ['avg_swolf', 'avg_cadence', 'avg_strokes_per_length'];
-const findSes = id => D.sessions.find(s => sesId(s) === id) || DR?.dr?.sessions.find(s => sesId(s) === id) || null; // the app's draft of a week can be opened too
+const later = () => DR?.d === D ? arr(DR.dr?.sessions) : []; // the draft of a week further ahead, while you look at it
+const findSes = id => D.sessions.find(s => sesId(s) === id) || later().find(s => sesId(s) === id) || null;
 const paceLbl = sp => sp === 'bike' ? 'Speed' : 'Pace';
 const smVal = (s, k) => k === 'min' && isStrength(s) ? null : k === 'pace' ? paceOf(s) : (isNum(s.actual?.[k]) ? s.actual[k] : null);
 const DYN_KEYS = ['avg_cadence', ...Coach.DYN];
@@ -1799,7 +1816,7 @@ function ddMetric(k) {
 
 // One day, whole: the morning, the sessions, the food, and everything else that was measured.
 function ddDay(date) {
-  const x = D.daily.find(d => d.date === date) || null, ss = [...D.sessions, ...(DR?.dr?.sessions || [])].filter(s => s.date === date), n = x?.nutrition, t = today(), wn = weekOf(date), fl = FLAGS.includes(x?.readiness_flag) ? x.readiness_flag : 'none', am = Coach.hasMorning(x);
+  const x = D.daily.find(d => d.date === date) || null, ss = [...D.sessions, ...later()].filter(s => s.date === date), n = x?.nutrition, t = today(), wn = weekOf(date), fl = FLAGS.includes(x?.readiness_flag) ? x.readiness_flag : 'none', am = Coach.hasMorning(x);
   const prev = ymd(addD(pd(date), -1)), next = ymd(addD(pd(date), 1)), more = next <= t || D.sessions.some(s => s.date >= next) || D.daily.some(x => x.date >= next), lbl = d => fd(d, { weekday: 'short', day: 'numeric', month: 'short' });
   const nav = `<p class="prow"><button class="pill lk eq" data-ddgo="day:${prev}">‹ ${esc(lbl(prev))}</button>${more ? `<button class="pill lk eq" data-ddgo="day:${next}">${esc(lbl(next))} ›</button>` : ''}${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>`;
   let morning = '', rest = '';
@@ -1854,7 +1871,7 @@ function whyBlock(s) {
 }
 // What the app did with this row, so nothing changes behind your back.
 function appBlock(s) {
-  const when = d => fd(d, { weekday: 'short', day: 'numeric', month: 'short' }), L = [...arr(s.fixed).map(x => x.replace(/^./, c => c.toUpperCase())), arr(s.auto).length && !s.draft ? `Filled in what the coach left out: ${andList(arr(s.auto))}` : '', s.moved_from ? `Planned for ${when(s.moved_from)}, done on ${when(s.date)}` : '', s.unplanned ? 'Not in the plan. It came from your watch' : s.feed ? 'The numbers come straight from Garmin' : ''].filter(Boolean);
+  const when = d => fd(d, { weekday: 'short', day: 'numeric', month: 'short' }), L = [...arr(s.fixed).map(x => x.replace(/^./, c => c.toUpperCase())), arr(s.auto).length && !s.draft ? `Filled in what the coach left out: ${andList(arr(s.auto))}` : '', s.moved_from ? `Planned for ${when(s.moved_from)}, done on ${when(s.date)}` : '', s.adopted ? 'The coach wrote no plan for it. What was planned comes from the app’s own draft of that week' : '', s.unplanned ? 'Not in the plan. It came from your watch' : s.feed ? 'The numbers come straight from Garmin' : ''].filter(Boolean);
   return L.length ? `<details class="dfull"${ddKeep('appb')}><summary>What the app did here</summary><ul class="hw">${L.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '';
 }
 function ddSes(id) {
@@ -2190,7 +2207,7 @@ function microWeek(ds, endDate) {
 // A day ahead: what to eat, how much of it is for the training, and the fuel of its biggest session. Nothing is logged or missing yet.
 function foodAhead(x) {
   const T = nutTargets(x), P = Coach.foodPlan(x.nutrition), R = basisRows(x.nutrition?.targets), tr = arr(R).filter(r => r.k === 'train').reduce((a, r) => a + r.v, 0);
-  const ss = [...D.sessions, ...arr(DR?.dr?.sessions)].filter(s => s.date === x.date && s.status !== 'skipped'), key = [...ss].filter(s => Coach.fuel(s)).sort((a, b) => (b.planned_min || 0) - (a.planned_min || 0))[0], F = key && Coach.fuel(key);
+  const ss = [...D.sessions, ...later()].filter(s => s.date === x.date && s.status !== 'skipped'), key = [...ss].filter(s => Coach.fuel(s)).sort((a, b) => (b.planned_min || 0) - (a.planned_min || 0))[0], F = key && Coach.fuel(key);
   const M = MAC.filter(([k]) => isNum(T[k])).map(([k, l]) => ({ v: `${Math.round(T[k])} g`, l: l.toLowerCase() }));
   return `<section class="card lf">${P ? `<div class="eb"><div><b>~${kc(P.kcal)}</b><small>kcal to eat</small></div>${tr ? `<div class="est"><b>${kc(tr)}</b><small>of it for training</small></div>` : ''}</div>` : '<p class="ebs">No calorie plan for this day yet.</p>'}${M.length ? figBox(M, 3) : ''}${whyKcal(x)}</section>
   ${ss.length ? `<h2>Sessions</h2><div class="lgrp">${ss.map(s => `<button class="lrow2" data-dd="s:${esc(sesId(s))}">${spIc(s.sport, 1)}<div><b>${esc(titleOf(s))}</b><small>${esc([s.start, quotaTxt(s)].filter(Boolean).join(', '))}</small></div><em>›</em></button>`).join('')}</div>` : ''}
@@ -2418,7 +2435,7 @@ function tellMsg(k) {
   if (k.startsWith('s:')) return Coach.tellText('session', f, findSes(k.slice(2)));
   const nk = /^(food|eat|burn)(?::(.+))?$/.exec(k);
   if (nk) return Coach.tellText(nk[1], { ...f, date: nk[2], time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
-  if (k.startsWith('week:')) { const dr = draftOf(+k.slice(5)); return dr ? Plan.draftText(dr) : ''; }
+  if (k.startsWith('week:')) { const dr = draftOf(+k.slice(5)); return dr ? Plan.draftText(dr, today()) : ''; }
   if (k.startsWith('off:')) { const n = +k.slice(4), O = offIn(n); return O.length ? Plan.reflowText(Plan.reflow(D, n, today(), O)) : 'Tap the days that are not free.'; }
   if (k === 'fix') return Coach.tellText('fix', { items: waiting().map(x => x.text) });
   if (k === 'rules') return Coach.tellText('rules', { items: Coach.rulesList(D, today()).flatMap(g => g.items.map(x => `${x.k}: ${x.v}`)) });
