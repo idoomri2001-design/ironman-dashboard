@@ -86,6 +86,11 @@ const Plan = (() => {
     return best || swimSet(css, min, maxM, long, { n: long ? 2 : 3, each: long ? 400 : 200, metres: true, rest: long ? 30 : 20 });
   }
   const perHun = (css, [a, b]) => `${mss(css + a)}-${mss(css + b)} /100m`, carbs = min => min < 75 ? '' : min <= 105 ? ', carbs around minute 40' : ', carbs every 30 min';
+  // The pool, the aids and the strokes to aim for, as they stand in the last swim the coach wrote.
+  function poolNote(D, date) {
+    for (const s of arr(D.sessions).filter(s => s?.sport === 'swim' && !s.draft && s.date < date).reverse()) { const n = arr(s.workout?.notes).find(x => typeof x === 'string' && x.length < 90 && /\bstrokes?\b/i.test(x)); if (n) return n; }
+    return 'No aids, no drills. Long, calm strokes.';
+  }
   // A full session of a kind, in the same words the coach uses. o: date, start, min, n (week number), reps, maxM (longest swim allowed).
   function make(D, type, o) {
     const N = numbers(D, o.date), sport = SPORT[type], S = []; let min = Math.round(o.min), goal = '', targets = {}, cond = [], notes = [], title = `${NAME[type]} ${min}`, km = null, why = '', reps = null;
@@ -118,7 +123,7 @@ const Plan = (() => {
       step('warmup', 'Warm-up', { m: 200, pace: easyP, text: '200 m easy warm-up' });
       for (let i = 1; i <= q.n; i++) { step('work', `Rep ${i}`, { m: q.each, pace: workP, text: `Rep ${i}: ${q.each} m at CSS+${POOL.work[0]} to CSS+${POOL.work[1]}` }); if (i < q.n) step('recovery', `Rest ${i}`, { min: r1(q.rest / 60) === q.rest / 60 ? q.rest / 60 : Math.round(q.rest / 60 * 100) / 100, m: 0, text: `${q.rest} sec rest` }); }
       step('cooldown', 'Cool-down', { m: 200, pace: easyP, text: '200 m easy cool-down' });
-      cond = ['Yellow morning: keep it calm, CSS+8', 'Red morning: up to 40 min easy or rest']; notes = ['50 m pool, no aids, no drills. At most 23 strokes a length.'];
+      cond = ['Yellow morning: keep it calm, CSS+8', 'Red morning: up to 40 min easy or rest']; notes = [poolNote(D, o.date)];
     } else if (type === 'strength' || type === 'strength_legs') {
       const legs = type === 'strength_legs', up = legs ? Math.max(20, min - 10) : min; title = NAME[type]; goal = `Upper-body strength ${up} min${legs ? ', then legs 10 min' : ''}.`; targets = { hr: 'low' };
       step('work', 'Strength upper', { min: up, text: `${up} min upper-body strength, free choice` }); if (legs) step('work', 'Legs', { min: min - up, text: `${min - up} min legs: squat, split squat, glute bridge, calf raise, technique first` });

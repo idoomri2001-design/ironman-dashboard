@@ -353,7 +353,7 @@ function wkView(s, card, adj) {
     ${w.steps.length && !one ? stepRows(s, w, !card, cut) : ''}${cue && !(card && cue.length < 6) ? `<p class="cue">${esc(lone + cue)}.${one && !card && w.steps[0].note && w.steps[0].note.length <= NOTE_MAX ? ` ${esc(w.steps[0].note)}` : ''}</p>` : ''}
     ${plan && cond.length ? `<div class="cnd">${card ? '' : '<b>Conditions</b>'}${cond.map(c => `<p>${esc(c)}</p>`).join('')}</div>` : ''}
     ${!card && w.garmin ? `<div class="gm">On your watch: <b>${esc(w.garmin)}</b></div>` : ''}
-    ${!card && (uniq.length || s.description) ? `<details class="dfull"><summary>Coach’s notes</summary>${uniq.length ? `<ul class="wn">${uniq.map(([k, n]) => `<li>${k ? `<b>${esc(k)}:</b> ` : ''}${esc(n)}</li>`).join('')}</ul>` : ''}${s.description ? `<div class="desc ddesc">${esc(s.description)}</div>` : ''}</details>` : ''}
+    ${!card && (uniq.length || s.description) ? `<details class="dfull"><summary>Notes</summary>${uniq.length ? `<ul class="wn">${uniq.map(([k, n]) => `<li>${k ? `<b>${esc(k)}:</b> ` : ''}${esc(n)}</li>`).join('')}</ul>` : ''}${s.description ? `<div class="desc ddesc">${esc(s.description)}</div>` : ''}</details>` : ''}
   </div>`;
 }
 // ---------- coach review of a done session (session.review) ----------
@@ -618,7 +618,7 @@ function nextCard() {
   const note = s => { const L = Coach.longestBefore(D, s), only = Coach.condFor(s.workout?.conditions, 'yellow').find(c => c.only); return [L && ['long', 'easy'].includes(kindOf(s)) && s.planned_min > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '', only ? `${only.text}.` : ''].filter(Boolean).join(' '); };
   const row = (s, i) => { const d = pd(s.date), q = i ? '' : note(s); return `<div class="nxr"${ddA('s:' + sesId(s))}><time>${esc(fd(s.date, { weekday: 'short' }))}<b>${d.getDate()}</b></time>${spIc(s.sport, 1)}<div><b>${esc(titleOf(s))}${star(s)}${s.draft ? '<span class="dtg">Draft</span>' : ''}</b><small>${esc(aimOf(s))}</small></div><em>${[s.start, lenTxt(s) || (s.planned_min ? `${s.planned_min} min` : '')].filter(Boolean).map((x, k) => k ? `<small>${esc(x)}</small>` : esc(x)).join('')}</em>${q ? `<small class="nxq">${esc(q)}</small>` : ''}</div>`; };
   // Near the end of a week, the coach may not have written the next one yet. The app's draft is there to look at.
-  const gap = nx && nx.start <= ymd(addD(pd(t), 3)) && D.drafts?.[n + 1] && !D.drafts[n + 1].have.length ? `<button class="nxr dr" data-goweek="${n + 1}"><time>Week<b>${n + 1}</b></time>${ico(DRAFT, 'var(--tint)', 24)}<div><b>The coach has not written it yet</b><small>See the whole week in the app’s draft</small></div><em>›</em></button>` : '';
+  const gap = nx && nx.start <= ymd(addD(pd(t), 3)) && D.drafts?.[n + 1] && !D.drafts[n + 1].have.length ? `<button class="nxr dr" data-goweek="${n + 1}"><time>Week<b>${n + 1}</b></time>${ico(DRAFT, 'var(--tint)', 24)}<div><b>Not written yet</b><small>The app’s draft is ready</small></div><em>›</em></button>` : '';
   return A.length || gap ? `<h2>Next</h2><section class="card nxc">${A.map(row).join('')}${gap}</section>` : '';
 }
 const DRAFT = '<path d="M14.5 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M9 13l.5-2.5L18 2l2 2-8.5 8.5z"/>';
@@ -1888,7 +1888,7 @@ function ddSes(id) {
     + (plan ? safe('why', () => whyBlock(s)) + safe('fuel', () => fuelBlock(s)) + wxBlock(s) : '') + safe('like', () => likeTable(s, like)) + appBlock(s);
   return head + safe('review', () => reviewView(s)) + actions(s) + (F.length ? h3('Activity') + figBox(F, 3) : '<div class="nd">No activity data synced.</div>')
     + safe('laps', () => lapsBlock(s)) + safe('drift', () => driftBlock(s)) + safe('like', () => likeTable(s, like)) + safe('form', () => dynBlock(s)) + wxBlock(s) + day
-    + (s.workout ? `<details class="dfull"><summary>What was planned</summary><div class="ddwo">${wkView(s)}</div></details>` : s.description ? `<details class="dfull"${s.review ? '' : ' open'}><summary>Coach’s notes</summary><div class="desc ddesc">${esc(s.description)}</div></details>` : '') + appBlock(s)
+    + (s.workout ? `<details class="dfull"><summary>What was planned</summary><div class="ddwo">${wkView(s)}</div></details>` : s.description ? `<details class="dfull"${s.review ? '' : ' open'}><summary>Notes</summary><div class="desc ddesc">${esc(s.description)}</div></details>` : '') + appBlock(s)
     + (garminId(s) ? `<p class="gcl"><a class="btn ghost lnk" target="_blank" rel="noopener" href="https://connect.garmin.com/modern/activity/${garminId(s)}">Open in Garmin Connect</a></p>` : '');
 }
 function ddSesMetric(arg) {
