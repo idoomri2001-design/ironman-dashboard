@@ -920,34 +920,37 @@ function niceTicks(lo, hi, n = 4) {
   const span = hi - lo || 1, step0 = span / n, mag = 10 ** Math.floor(Math.log10(step0)), st = [1, 2, 2.5, 5, 10].map(x => x * mag).find(x => x >= step0);
   const out = []; for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) out.push(+v.toFixed(6)); return out;
 }
-function lineSvg(W, H, xs, series, opt = {}) {
-  const L = 34, R = 8, T = 8, B = 22, iw = W - L - R, ih = H - T - B;
+// Lines, dots and bars over time. opt.xl: a label for each bar (week numbers), shown as often as they fit.
+function lineSvg(W, H, xs, series, opt = {}) { // opt.head: room above the plot for the name of a line that runs along its top
+  const L = 34, R = 8, T = opt.head || 10, B = 22, iw = W - L - R, ih = H - T - B;
   const all = series.flatMap(s => (s.vals || []).concat(s.flat != null ? [s.flat] : [])).filter(isNum);
   if (!all.length || xs.length < 1) return `<text x="${W / 2}" y="${H / 2}" fill="var(--faint)" text-anchor="middle" font-size="13">No data in this range</text>`;
   let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi - lo) * .12 || 2; lo -= pad; hi += pad; if (opt.zero) lo = 0;
   const hasBars = series.some(s => s.bars); // bars need half a slot of room at each end
   const X = i => L + (xs.length === 1 ? iw / 2 : hasBars ? (i + .5) / xs.length * iw : i / (xs.length - 1) * iw), Y = v => opt.inv ? T + (v - lo) / (hi - lo) * ih : T + ih - (v - lo) / (hi - lo) * ih;
-  let g = niceTicks(lo, hi).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--faint)" font-size="11" text-anchor="end">${esc(opt.fmt ? opt.fmt(v) : v)}</text>`).join('');
-  const nl = W < 520 ? 3 : 5;
-  for (let k = 0; k < nl; k++) { const i = Math.round(k / (nl - 1) * (xs.length - 1)); g += `<text x="${X(i)}" y="${H - 4}" fill="var(--faint)" font-size="11" text-anchor="${k === 0 ? 'start' : k === nl - 1 ? 'end' : 'middle'}">${esc(fd(xs[i], { day: 'numeric', month: 'short' }))}</text>`; }
+  let g = niceTicks(lo, hi).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--hair)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--faint)" font-size="11" text-anchor="end">${esc(opt.fmt ? opt.fmt(v) : v)}</text>`).join('');
+  if (opt.zero) g += `<line x1="${L}" x2="${W - R}" y1="${T + ih}" y2="${T + ih}" stroke="var(--line)"/>`;
+  if (opt.xl) { const ev = Math.ceil(xs.length * 30 / iw); xs.forEach((_, i) => { if ((xs.length - 1 - i) % ev === 0) g += `<text x="${X(i)}" y="${H - 4}" fill="var(--faint)" font-size="11" text-anchor="middle">${esc(opt.xl[i])}</text>`; }); }
+  else { const nl = W < 520 ? 3 : 5; for (let k = 0; k < nl; k++) { const i = Math.round(k / (nl - 1) * (xs.length - 1)); g += `<text x="${X(i)}" y="${H - 4}" fill="var(--faint)" font-size="11" text-anchor="${k === 0 ? 'start' : k === nl - 1 ? 'end' : 'middle'}">${esc(fd(xs[i], { day: 'numeric', month: 'short' }))}</text>`; } }
+  const ends = series.some(s => s.end); // the line's last value sits at the right, so a reference line's name goes to the left
   for (const s of series) {
     if (!s.vals && !isNum(s.flat)) continue; // e.g. a baseline the coach has not set
     if (s.flat != null && isNum(s.flat)) {
       const fy = Y(s.flat);
       if (s.band) g += `<rect x="${L}" y="${fy}" width="${iw}" height="${Math.max(0, T + ih - fy)}" fill="${s.band}" opacity=".13"/>`;
       g += `<line x1="${L}" x2="${W - R}" y1="${fy}" y2="${fy}" stroke="${s.color}" stroke-dasharray="4 4" stroke-width="1.5" opacity=".8"/>`;
-      if (s.fl) g += `<text x="${W - R}" y="${fy - 5}" fill="${s.color}" font-size="11" font-weight="600" text-anchor="end" stroke="var(--solid)" stroke-width="4" paint-order="stroke">${esc(s.fl)}</text>`;
+      if (s.fl) g += `<text x="${ends ? L + 2 : W - R}" y="${fy - 5}" fill="var(--ink2)" font-size="11.5" font-weight="600" text-anchor="${ends ? 'start' : 'end'}" stroke="var(--solid)" stroke-width="4" paint-order="stroke">${esc(s.fl)}</text>`;
       continue;
     }
-    if (s.bars) { const bw = Math.max(1, iw / xs.length * .7); s.vals.forEach((v, i) => { if (!isNum(v)) return; g += `<rect x="${X(i) - bw / 2}" y="${Y(v)}" width="${bw}" height="${Math.max(0, T + ih - Y(v))}" rx="1.5" fill="${s.bc ? s.bc(v, i) : s.color}" opacity=".8"/>`;
-      if (s.lab && xs.length <= 14) g += `<text x="${X(i)}" y="${Y(v) - 4}" fill="var(--ink)" font-size="11" font-weight="600" text-anchor="middle">${esc((s.f || (v => r1(v)))(v))}</text>`; }); continue; }
+    if (s.bars) { const bw = Math.max(1, Math.min(22, iw / xs.length * .72)); s.vals.forEach((v, i) => { if (!isNum(v)) return; g += `<path d="${barPath(X(i) - bw / 2, Math.min(Y(v), T + ih - 2), bw, T + ih)}" fill="${s.bc ? s.bc(v, i) : s.color}"/>`;
+      if (s.lab && xs.length <= 14) g += `<text x="${X(i)}" y="${Y(v) - 5}" fill="var(--ink2)" font-size="11.5" font-weight="600" text-anchor="middle" stroke="var(--solid)" stroke-width="4" paint-order="stroke">${esc((s.f || (v => r1(v)))(v))}</text>`; }); continue; }
     if (s.line !== false) {
       let d = '', on = false; s.vals.forEach((v, i) => { if (isNum(v)) { d += `${on ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`; on = true; } else if (s.join === false) on = false; });
       g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w || 2}" stroke-linejoin="round" stroke-linecap="round" opacity="${s.op || 1}"/>`;
     }
-    if (s.dots && xs.length <= 400) s.vals.forEach((v, i) => { if (isNum(v)) g += `<circle cx="${X(i)}" cy="${Y(v)}" r="${s.r || 2.4}" fill="${s.dc ? s.dc(v, i) : s.color}" opacity="${s.dop || 1}"/>`; });
+    if (s.dots && s.vals.filter(isNum).length <= 400) s.vals.forEach((v, i) => { if (isNum(v)) g += `<circle cx="${X(i)}" cy="${Y(v)}" r="${s.r || 2.4}" fill="${s.dc ? s.dc(v, i) : s.color}" opacity="${s.dop || 1}"/>`; });
     if (s.end) { let k = s.vals.length - 1; while (k >= 0 && !isNum(s.vals[k])) k--;
-      if (k >= 0) { const x = X(k), y = Y(s.vals[k]); g += `<circle cx="${x}" cy="${y}" r="4" fill="${s.color}" stroke="var(--solid)" stroke-width="2"/>${s.end === 'dot' ? '' : `<text x="${x > W - 50 ? x - 2 : x}" y="${y - 9}" fill="${s.color}" stroke="var(--solid)" stroke-width="4" paint-order="stroke" font-size="12" font-weight="700" text-anchor="${x > W - 50 ? 'end' : x < L + 30 ? 'start' : 'middle'}">${esc(s.ef ? s.ef(s.vals[k], k) : (opt.fmt || s.f || (v => `${r1(v)}`))(s.vals[k]))}</text>`}`; } }
+      if (k >= 0) { const x = X(k), y = Y(s.vals[k]); g += `<circle cx="${x}" cy="${y}" r="4" fill="${s.color}" stroke="var(--solid)" stroke-width="2"/>${s.end === 'dot' ? '' : `<text x="${x > W - 50 ? x - 2 : x}" y="${y - 9 < 14 ? y + 18 : y - 9}" fill="var(--ink)" stroke="var(--solid)" stroke-width="4" paint-order="stroke" font-size="12" font-weight="700" text-anchor="${x > W - 50 ? 'end' : x < L + 30 ? 'start' : 'middle'}">${esc(s.ef ? s.ef(s.vals[k], k) : (opt.fmt || s.f || (v => `${r1(v)}`))(s.vals[k]))}</text>`}`; } }
   }
   // Where each point is, so a tap on the chart can show its values.
   const vf = s => s.f || (opt.fmt ? opt.fmt : v => `${r1(v)}`);
@@ -957,23 +960,25 @@ function lineSvg(W, H, xs, series, opt = {}) {
     v: series.map(s => { const v = s.flat != null ? s.flat : s.vals?.[i]; return isNum(v) ? { c: s.color, l: s.l || '', v: vf(s)(v, i), y: s.flat != null ? null : Y(v) } : null; }).filter(Boolean) })) };
   return g;
 }
+// Bars made of parts (hours by sport, mornings by colour), 2 px apart, the top one rounded. marker: a tick per bar. opt.flat: { v, l } one dashed line over all of them.
 function stackSvg(W, H, labels, stacks, marker, opt = {}) {
-  const L = 34, R = 8, T = 8, B = 22, iw = W - L - R, ih = H - T - B, fmt = opt.fmt || hh;
+  const L = 34, R = 8, T = 10, B = 22, iw = W - L - R, ih = H - T - B, fmt = opt.fmt || hh;
   const tot = labels.map((_, i) => stacks.reduce((a, s) => a + (s.vals[i] || 0), 0));
-  const hi = Math.max(1, ...tot, ...marker.filter(isNum)) * 1.08;
+  const hi = Math.max(opt.min || 1, ...tot, ...marker.filter(isNum), opt.flat?.v || 0) * 1.08;
   if (!labels.length) return `<text x="${W / 2}" y="${H / 2}" fill="var(--faint)" text-anchor="middle" font-size="13">No data in this range</text>`;
-  const bw = iw / labels.length, Y = v => T + ih - v / hi * ih;
-  let g = niceTicks(0, hi).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--faint)" font-size="11" text-anchor="end">${fmt(v)}</text>`).join('');
+  const sw = iw / labels.length, bw = Math.max(1, Math.min(22, sw * .72)), y0 = T + ih, Y = v => y0 - v / hi * ih, gap = bw > 5 ? 2 : 0;
+  let g = niceTicks(0, hi, opt.ticks || 4).filter(v => v && (!opt.whole || v % 1 === 0)).map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--hair)"/><text x="${L - 6}" y="${Y(v) + 4}" fill="var(--faint)" font-size="11" text-anchor="end">${fmt(v)}</text>`).join('') + `<line x1="${L}" x2="${W - R}" y1="${y0}" y2="${y0}" stroke="var(--line)"/>`;
+  const ev = Math.ceil(labels.length * (Math.max(3, ...labels.map(l => String(l).length)) * 6 + 10) / iw);
   labels.forEach((lb, i) => {
-    let y0 = T + ih; const x = L + i * bw + bw * .15, w = Math.max(1, bw * .7);
-    for (const s of stacks) { const v = s.vals[i] || 0; if (!v) continue; const h = v / hi * ih; y0 -= h; g += `<rect x="${x}" y="${y0}" width="${w}" height="${h}" fill="${s.color}"/>`; }
-    if (isNum(marker[i])) g += `<line x1="${x - 2}" x2="${x + w + 2}" y1="${Y(marker[i])}" y2="${Y(marker[i])}" stroke="var(--ink)" stroke-width="2"/>`;
-    const every = Math.ceil(labels.length / (W < 520 ? 4 : 8));
-    if (i % every === 0) g += `<text x="${x + w / 2}" y="${H - 4}" fill="var(--faint)" font-size="11" text-anchor="middle">${esc(lb)}</text>`;
+    const x = L + i * sw + (sw - bw) / 2, on = stacks.filter(s => s.vals[i]); let y = y0;
+    on.forEach((s, j) => { const h = s.vals[i] / hi * ih, top = y - h; g += j === on.length - 1 ? `<path d="${barPath(x, top, bw, y)}" fill="${s.color}"/>` : `<rect x="${x}" y="${top + gap}" width="${bw}" height="${Math.max(1, h - gap)}" fill="${s.color}"/>`; y = top; });
+    if (isNum(marker[i])) g += `<line x1="${x - 2}" x2="${x + bw + 2}" y1="${Y(marker[i])}" y2="${Y(marker[i])}" stroke="var(--ink)" stroke-width="2"/>`;
+    if ((labels.length - 1 - i) % ev === 0) g += `<text x="${x + bw / 2}" y="${H - 4}" fill="var(--faint)" font-size="11" text-anchor="middle">${esc(lb)}</text>`;
   });
-  HIT = { T, B: T + ih, x: labels.map((_, i) => L + i * bw + bw / 2), rows: labels.map((lb, i) => ({
+  if (opt.flat) g += `<line x1="${L}" x2="${W - R}" y1="${Y(opt.flat.v)}" y2="${Y(opt.flat.v)}" stroke="var(--ink2)" stroke-dasharray="4 4" stroke-width="1.5" opacity=".8"/><text x="${W - R}" y="${Y(opt.flat.v) - 5}" fill="var(--ink2)" font-size="11.5" font-weight="600" text-anchor="end" stroke="var(--solid)" stroke-width="4" paint-order="stroke">${esc(opt.flat.l)}</text>`;
+  HIT = { T, B: y0, x: labels.map((_, i) => L + i * sw + sw / 2), rows: labels.map((lb, i) => ({
     t: opt.titles?.[i] ?? lb, dd: opt.dd?.[i] ?? null,
-    v: [...(stacks.length > 1 ? [{ c: 'var(--ink)', l: 'Total', v: fmt(tot[i]), y: Y(tot[i]) }] : []),
+    v: [...(stacks.length > 1 && !opt.parts ? [{ c: 'var(--ink)', l: 'Total', v: fmt(tot[i]), y: Y(tot[i]) }] : []),
       ...stacks.filter(s => s.vals[i]).map(s => ({ c: s.color, l: s.l || 'Time', v: fmt(s.vals[i]), y: stacks.length > 1 ? null : Y(s.vals[i]) })),
       ...(isNum(marker[i]) ? [{ c: 'var(--faint)', l: 'Target', v: hh(marker[i]), y: null }] : [])] })) };
   return g;
@@ -994,13 +999,6 @@ function tipAt(el, ev) {
 const tipHide = el => { el.querySelector('.ov')?.remove(); el._ti = null; };
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.fig')) document.querySelectorAll('.fig .ov').forEach(o => tipHide(o.parentNode)); });
 const charts = [];
-function chartBox(id, title, latest, legend, dd) {
-  return `<section class="card ch"${dd ? ddA(dd) : ''}><div class="hd"><b>${title}</b><span class="lv">${latest ?? ND}</span></div><div class="fig" id="${id}"><svg></svg></div>${legend ? `<div class="lg">${legend}</div>` : ''}</section>`;
-}
-// Several small charts under one title (one per sport), easier to read than crossing lines.
-function multiBox(title, latest, parts, legend, dd) {
-  return `<section class="card ch"${dd ? ddA(dd) : ''}><div class="hd"><b>${title}</b>${latest ? `<span class="lv">${latest}</span>` : ''}</div>${parts.map(p => `<div class="ml">${p.label}${p.val ? `<b class="mv">${p.val}</b>` : ''}</div><div class="fig sm" id="${p.id}"><svg></svg></div>`).join('')}${legend ? `<div class="lg">${legend}</div>` : ''}</section>`;
-}
 // Average of the last k values that exist, at each point that has a value (smooths week-to-week noise).
 const rollAvg = (vals, k = 4) => { const buf = []; return vals.map(v => { if (!isNum(v)) return null; buf.push(v); if (buf.length > k) buf.shift(); return avg(buf); }); };
 const lgd = (c, t) => `<span><i style="width:9px;height:9px;border-radius:50%;background:${c}"></i>${t}</span>`;
@@ -1090,15 +1088,6 @@ function projectForm(m, R) {
 }
 const raceLine = p => !p ? '' : p.state === 'fresh' ? 'On track to be fresh on race day.' : p.state === 'steady' ? 'Race day looks steady. Taper a little more?' : 'Plan more taper before race day.';
 // The verdict block, shared by Today and Progress.
-function formVerdict(m, big) {
-  if (!m.state) return `<div class="fmh"><b>Form</b></div><p class="fmt">Needs two weeks of training to read.</p>`;
-  const S = FSTATE[m.state], warn = isNum(m.ramp) && m.ramp > FORM.rampWarn;
-  const showRace = m.proj && m.proj.days2 <= FORM.raceLineDays;
-  return `<div class="fmh">${ico(S.ico, S.c, big ? 28 : 24)}<b style="color:${S.c}">${S.w}</b><span class="fmk">Form</span></div>
-    <p class="fmt">${formTip(m)}</p>
-    ${warn ? `<p class="fmw">${ico(WARN_ICO, 'var(--st-tired)', 18)}<span>Load rising fast. Plan an easy day.</span></p>` : ''}
-    ${showRace ? `<p class="fmr">${ico(FSTATE[m.proj.state].ico, FSTATE[m.proj.state].c, 18)}<span>${raceLine(m.proj)}</span></p>` : ''}`;
-}
 const formAria = m => !m.state ? 'Form: not enough training yet to read.' : `Form: ${FSTATE[m.state].w}. ${formTip(m)}${isNum(m.ramp) && m.ramp > FORM.rampWarn ? ' Load rising fast.' : ''} Tap for details.`;
 let FCID = 0;
 // Smooth line through points (Catmull-Rom as cubic Béziers).
@@ -1133,7 +1122,7 @@ function formSvg(W, H, xs, fit, fat, form, fut) {
   const lab = [['Fitness', fit, 'var(--st-build)'], ['Fatigue', fat, 'var(--st-tired)'], ['Form', form, 'var(--ink)']].map(([t, v, c]) => { let k = v.length - 1; while (k >= 0 && !isNum(v[k])) k--; return k < 0 ? null : { t: `${t} ${t === 'Form' ? sgn1(v[k]) : Math.round(v[k])}`, y: Y(v[k]), c }; }).filter(Boolean).sort((a, b) => a.y - b.y);
   for (let i = 1; i < lab.length; i++) if (lab[i].y - lab[i - 1].y < 16) lab[i].y = lab[i - 1].y + 16;
   const over = lab.length ? lab[lab.length - 1].y - (T + ih) : 0; if (over > 0) lab.forEach(l => l.y -= over);
-  g += lab.map(l => `<text x="${L + iw + 8}" y="${l.y + 5}" fill="${l.c}" font-size="14" font-weight="600">${esc(l.t)}</text>`).join('');
+  g += lab.map(l => `<circle cx="${L + iw + 10}" cy="${l.y}" r="4" fill="${l.c}"/><text x="${L + iw + 18}" y="${l.y + 4.5}" fill="var(--ink2)" font-size="13" font-weight="600">${esc(l.t)}</text>`).join('');
   for (const i of [0, Math.round((n - 1) / 2), n - 1]) g += `<text x="${X(i)}" y="${H - 4}" fill="var(--mute)" font-size="13" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${esc(fd(xs[i], { day: 'numeric', month: 'short' }))}</text>`;
   HIT = { T, B: T + ih, x: xs.map((_, i) => X(i)), rows: xs.map((d, i) => ({ t: fd(d, { weekday: 'short', day: 'numeric', month: 'short' }) + (i >= cut ? ' · planned' : ''), dd: 'fit',
     v: [isNum(fit[i]) && { c: 'var(--st-build)', l: 'Fitness', v: Math.round(fit[i]), y: Y(fit[i]) }, isNum(fat[i]) && { c: 'var(--st-tired)', l: 'Fatigue', v: Math.round(fat[i]), y: Y(fat[i]) }, isNum(form[i]) && { c: 'var(--ink)', l: 'Form', v: sgn1(form[i]), y: null }].filter(Boolean) })) };
@@ -1149,8 +1138,10 @@ function formTrendsCard(from, t) {
   const a = from > m.first ? from : m.first, i0 = Math.max(0, m.days.indexOf(a));
   const xs = m.days.slice(i0), sl = v => v.slice(i0);
   charts.push(['cForm', (W, H) => formSvg(W, H, xs, sl(m.fit0), sl(m.fat0), sl(m.form))]);
-  return `<section class="card fm"${ddA('fit')} aria-label="${esc(formAria(m))}">${formVerdict(m, true)}
-    <div class="fig fmc" id="cForm"><svg role="img" aria-label="${esc(formChartAria(m, a))}"></svg></div></section>`;
+  const S = m.state && FSTATE[m.state], df = m.days.length > 28 ? Math.round(m.fit0[m.fit0.length - 1] - m.fit0[m.fit0.length - 29]) : 0, race = m.proj && m.proj.days2 <= FORM.raceLineDays;
+  return `<section class="card trd"${ddA('fit')} aria-label="${esc(formAria(m))}"><h3>Form<i aria-hidden="true">›</i></h3>${S ? `<p class="trv"><span>${ico(S.ico, S.c, 26)}<b style="color:${S.c}">${S.w}</b></span>${m.days.length > 28 ? `<em class="${df > 0 ? 'up' : 'eq'}">${df ? `fitness ${sgn1(df)} in 4 weeks` : 'fitness steady'}</em>` : ''}</p>` : ''}
+    <p class="trs">${S ? esc(formTip(m)) : 'Needs two weeks of training to read.'}${isNum(m.ramp) && m.ramp > FORM.rampWarn ? ' Load is rising fast, so plan an easy day.' : ''}${race ? ` ${raceLine(m.proj)}` : ''}</p>
+    <div class="fig" id="cForm"><svg role="img" aria-label="${esc(formChartAria(m, a))}"></svg></div></section>`;
 }
 function ddForm() {
   const m = formModel(); if (!m.days.length) return ddH('Form') + '<div class="empty">No training load yet.</div>';
@@ -1209,15 +1200,13 @@ function predictAt(d) {
 }
 const MISSING_TXT = { ftp: 'Do an FTP test to unlock this.', rides: 'Needs a few rides with power.', swim: 'Needs a couple of recent swims.', run: 'Needs a few runs of 30+ minutes.' };
 const roundTo = (m, k) => Math.round(m / k) * k;
+// The predicted day as one bar: swim, change, ride, change, run.
+const legsBar = p => { const M = RACE_MODEL, m = k => (p.legs[k].lo + p.legs[k].hi) / 2; return `<div class="lgb" aria-hidden="true">${[['swim', m('swim')], ['', M.t1], ['bike', m('bike')], ['', M.t2], ['run', m('run')]].map(([k, v]) => `<i style="flex:${v.toFixed(1)};background:${k ? sc(k) : 'rgba(255,255,255,.3)'}"></i>`).join('')}</div>${figBox(['swim', 'bike', 'run'].map(k => ({ v: hm(roundTo(m(k), 5)), l: { swim: 'swim', bike: 'ride', run: 'run' }[k] })), 3)}`; };
 function predCard() {
-  const t = today(), p = predictAt(t);
-  if (!p.ok) return `<section class="card pr"${ddA('pred')} aria-label="Race-time prediction: not enough data yet. ${esc(MISSING_TXT[p.missing[0]])} Tap for details."><div class="prk">Predicted Ironman time</div><p class="fmt">Not enough data to predict yet.</p><p class="sub" style="margin:2px 0 0">${MISSING_TXT[p.missing[0]]}</p></section>`;
-  const q = predictAt(ymd(addD(pd(t), -28)));
-  const dm = q.ok ? Math.round(p.mid - q.mid) : null;
-  const chg = dm == null ? '' : Math.abs(dm) < 3 ? 'About the same as last month.' : `${Math.abs(dm)} min ${dm < 0 ? 'faster' : 'slower'} than last month.`;
-  const big = hm(roundTo(p.mid, RACE_MODEL.roundTo));
-  return `<section class="card pr"${ddA('pred')} aria-label="${esc(`Predicted Ironman time about ${big.replace(':', ' hours ')} minutes. ${chg ? chg + ' ' : ''}${p.legs.bike.ftp.est ? 'Rough until your FTP test. ' : ''}Tap for details.`)}">
-    <div class="prk">Predicted Ironman time</div><div class="prt">~${big}</div>${chg ? `<p class="sub" style="margin:0">${chg}</p>` : ''}${p.legs.bike.ftp.est ? '<p class="sub" style="margin:0">Rough until your FTP test: bike uses the coach\'s estimate.</p>' : ''}</section>`;
+  const t = today(), p = predictAt(t), head = `<section class="card trd"${ddA('pred')}><h3>Predicted Ironman time<i aria-hidden="true">›</i></h3>`;
+  if (!p.ok) return `${head}<p class="trs"><b>Not enough data to predict yet.</b> ${MISSING_TXT[p.missing[0]]}</p></section>`;
+  const q = predictAt(ymd(addD(pd(t), -28))), dm = q.ok ? Math.round(p.mid - q.mid) : null, rg = x => hm(roundTo(x, RACE_MODEL.roundTo));
+  return `${head}<p class="trv"><span><b class="xl">~${rg(p.mid)}</b></span>${dm == null ? '' : `<em class="${Math.abs(dm) < 3 ? 'eq' : dm < 0 ? 'up' : 'wn'}">${Math.abs(dm) < 3 ? 'same as last month' : `${Math.abs(dm)} min ${dm < 0 ? 'faster' : 'slower'} than last month`}</em>`}</p><p class="trs">Between ${rg(p.lo)} and ${rg(p.hi)} if you raced now, from your sessions of the last ${RACE_MODEL.weeksBack} weeks.${p.legs.bike.ftp.est ? ' Rough until your FTP test.' : ''}</p>${legsBar(p)}</section>`;
 }
 function ddPred() {
   const t = today(), p = predictAt(t), M = RACE_MODEL, rd = raceDate();
@@ -1358,12 +1347,6 @@ function sleepVerdict(m) {
   return !m.clear ? 'No clear effect of short nights on your easy heart rate so far.'
     : `After nights under ${SLEEP.short} hours, your easy heart rate is ${Math.abs(d)} bpm ${d > 0 ? 'higher' : 'lower'}.`;
 }
-function sleepCard() {
-  const m = sleepModel(), v = sleepVerdict(m);
-  const need = `Needs ${SLEEP.minEach} easy sessions after short nights and ${SLEEP.minEach} after good ones. So far: ${m.lo.length} and ${m.hi.length}.`;
-  return `<section class="card pr"${ddA('sleep')} aria-label="${esc(`Sleep and easy heart rate. ${v || 'Not enough data yet.'} Tap for details.`)}">
-    <div class="prk">Sleep and easy heart rate</div>${v ? `<p class="fmt">${esc(v)}</p>` : `<p class="fmt">Not enough data yet.</p><p class="sub" style="margin:2px 0 0">${esc(need)}</p>`}</section>`;
-}
 function ddSleep() {
   const m = sleepModel(), v = sleepVerdict(m), sg = x => x == null ? null : (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(Math.round(x));
   let h = ddH('Sleep and easy heart rate', `Easy runs and rides, last ${SLEEP.days} days`) + `<p class="fmt" style="margin:4px 0 8px">${esc(v || 'Not enough data yet.')}</p>`;
@@ -1375,155 +1358,132 @@ function ddSleep() {
   return h;
 }
 
-// ---------- performance (the Trends tab) ----------
-// Analyses Garmin does not give: efficiency trends, distance vs race distance, plan adherence, easy-HR discipline.
-// Everything comes from the session data the coach already sends. Recovery charts sit in a fold at the bottom.
+// ---------- progress ----------
+// What Garmin does not say: fitness at one effort, distance against the race, the plan against what was done, and recovery by the rules of this plan.
 const RACE_KM = { swim: 3.8, bike: 180, run: 42.2 };
-// Progress keeps the headline cards open and folds each chart group under its own key numbers.
 const foldOpen = new Set(), ddKeep = id => ` id="f_${id}"${foldOpen.has('f_' + id) ? ' open' : ''}`; // what you opened stays open when new data arrives
-const fold = (id, title, sub, body) => `<details class="fold"${ddKeep(id)}><summary>${title} <span class="sub">${sub}</span></summary>${body}</details>`;
-const doneIn = (w, sp) => sesIn(w.start, w.end).filter(s => s.status === 'done' && s.actual && (!sp || s.sport === sp));
 const okAct = (a, minMin) => isNum(a.min) && a.min >= minMin && isNum(a.avg_hr) && a.avg_hr >= 80;
-const note = t => `<p class="sub chn">${t}</p>`;
-function raceCard() {
-  const t = today(), from = ymd(addD(pd(t), -27));
-  const rows = ['swim', 'bike', 'run'].map(sp => {
-    const done = D.sessions.filter(s => s.sport === sp && s.status === 'done' && isNum(s.actual?.km) && s.date <= t);
-    const best = done.reduce((m, s) => !m || s.actual.km > m.actual.km ? s : m, null);
-    const rec = done.filter(s => s.date >= from).reduce((m, s) => !m || s.actual.km > m.actual.km ? s : m, null);
-    const p = rec ? Math.min(100, rec.actual.km / RACE_KM[sp] * 100) : 0;
-    return `<div class="srow lk"${ddA('sp:' + sp)}><span class="chip" style="--c0:${sc(sp)}">${spIc(sp)}${esc(SPORT_NAME[sp])}</span>
-      <div class="track"><i class="pl" style="width:100%;background:${sc(sp)}"></i><i style="width:${p}%;background:${sc(sp)}"></i></div>
-      <span class="n"><b>${rec ? r1(rec.actual.km) : '—'}</b> / ${RACE_KM[sp]} km</span></div>
-      <div class="sub rcx">${rec ? `${Math.round(rec.actual.km / RACE_KM[sp] * 100)}% of race distance · ${esc(fd(rec.date, { day: 'numeric', month: 'short' }))}` : 'None in the last 4 weeks'}${best ? ` · longest ever ${r1(best.actual.km)} km (${esc(fd(best.date, { day: 'numeric', month: 'short', year: '2-digit' }))})` : ''}</div>`;
-  }).join('');
-  return `<div class="card rcard"><div class="k" style="margin-bottom:4px">Longest session in the last 4 weeks vs Ironman distance</div>${rows}</div>`;
+// Four questions, one at a time. Each card leads with the figure of now, then a sentence that reads its chart.
+let progTab = 'fit', fitSp = null;
+const PROG = { fit: ['Fitness', 'Getting fitter?', prgFit], race: ['Ironman', 'How far is the race?', prgRace], work: ['Training', 'Doing the plan?', prgWork], rest: ['Recovery', 'Keeping up?', prgRest] };
+const weekAvg = (sp, from, to) => { const t = pd(today()); return D.sessions.filter(s => s.sport === sp && s.date > ymd(addD(t, -from)) && s.date <= ymd(addD(t, -to))).reduce((a, s) => a + doneMin(s), 0) / ((from - to) / 7); }; // minutes a week, from..to days back
+
+// Fitter at the same effort, one number a sport: pace in the pool, power and pace at one heart rate. The last 4 weeks against the 8 before.
+function fitOf(sp, t) {
+  const sw = sp === 'swim', P = sw ? Coach.effPoints(D, 'swim', t) : null, x = sw ? Coach.effTrend(P, 'swim', t) : Coach.steadyTrend(D, sp, t), hr = Coach.STEADY[sp]?.hr;
+  return { ...x, has: sw ? P.length > 2 : steadyPts(sp, '').length > 2, v: isNum(x?.now) ? sw ? mss(x.now) : STD[sp].f(x.now) : null, u: sw ? 'per 100 m' : sp === 'run' ? `/km at ${hr}` : `W at ${hr}`, word: x ? sw ? effWord('swim', x) : steadyWord(sp, x) : '', cls: x ? effCls(x) : 'eq' };
 }
-function adherenceCard(from, t) {
-  const p0 = D.plan?.start_date || D.weeks[0]?.start; if (!p0) return '';
-  const lo = from > p0 ? from : p0, ss = D.sessions.filter(s => s.date >= lo && s.date <= t && s.status !== 'planned');
-  const planned = ss.filter(s => !isExtra(s) && (isNum(s.planned_min) || isStrength(s)));
-  const c = st => planned.filter(s => s.status === st).length;
-  const q = planned.filter(isQ), qd = q.filter(s => s.status === 'done').length;
-  const skip = {}; planned.filter(s => s.status === 'skipped').forEach(s => skip[s.sport] = (skip[s.sport] || 0) + 1);
-  const skipTxt = Object.entries(skip).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${SPORT_NAME[k] || k} ${n}`).join(' · ');
-  const pct = planned.length ? Math.round(c('done') / planned.length * 100) : null;
-  return `<div class="card">
-    <div class="k">Planned sessions done${lo === p0 ? ' since the plan started' : ' in this range'}</div>
-    <div class="v">${pct != null ? pct + '<small>%</small>' : ND}</div>
-    <div class="d eq">${c('done')} done · ${c('skipped')} skipped · ${c('moved')} moved, of ${planned.length}</div>
-    ${q.length ? `<div class="d eq" style="margin-top:6px">Quality sessions: <b>${qd} of ${q.length}</b> done</div>` : ''}
-    ${skipTxt ? `<div class="d eq" style="margin-top:6px">Most skipped: ${esc(skipTxt)}</div>` : ''}
-  </div>`;
+function fitSay(sp, x) {
+  const one = sp === 'swim' ? 'pool swim' : sp === 'run' ? 'steady run outside' : 'steady ride with power', did = { swim: 'swam', bike: 'rode', run: 'ran' }[sp];
+  if (x.pct == null) return `Needs two ${one.replace(/^(\w+ \w+|\w+)/, '$1s')} in the last 4 weeks, and two in the 8 before, to compare.`;
+  const now = weekAvg(sp, 28, 0), old = weekAvg(sp, 84, 28), vol = `You ${did} ${hm(now)} a week lately, ${hm(old)} before`, few = x.n < 3 || x.nb < 3 ? ` Only ${plural(Math.min(x.n, x.nb), 'session')} on one side, so wait before you trust it.` : '';
+  if (Math.abs(x.pct) < 1.5) return `No change against the 8 weeks before. ${vol}.${few}`;
+  if (x.pct > 0) return `Fitter at the same effort. ${vol}.${few}`;
+  return now < old * .8 ? `${vol}. Less training usually explains a drop like this.${few}` : `Often it is tiredness or hot days. Look again after the next recovery week.${few}`;
+}
+function prgFit(from, t) {
+  const S3 = ['swim', 'bike', 'run'], F = Object.fromEntries(S3.map(sp => [sp, fitOf(sp, t)])), L = S3.filter(sp => F[sp].has), sp = L.includes(fitSp) ? fitSp : L.includes('run') ? 'run' : L[0]; let h = '';
+  if (sp) {
+    const x = F[sp]; charts.push(['cFit', (W, H) => sp === 'swim' ? effSvg(W, H, 'swim', from, t, 1) : steadySvg(W, H, steadyPts(sp, from), sp)]);
+    h = `<section class="card trd"><h3>At the same effort</h3><div class="ft3" role="group" aria-label="Sport">${L.map(k => `<button data-fsp="${k}" aria-pressed="${k === sp}" aria-label="${esc(`${SPORT_NAME[k]}: ${F[k].v ? `${F[k].v} ${F[k].u}. ${F[k].word}` : 'nothing in the last 4 weeks'}`)}">${spIc(k)}<b>${esc(F[k].v ?? '—')}</b><small>${esc(F[k].u)}</small><em class="${F[k].cls}">${esc(F[k].word || 'no data yet')}</em></button>`).join('')}</div>
+      <p class="trs">${esc(fitSay(sp, x))}</p><div class="fig" id="cFit"><svg></svg></div><div class="lg">${sp === 'swim' ? effLg('swim', from, t) : steadyLg(sp, x.pct == null ? null : x)}<span>Higher = fitter</span></div>
+      <button class="lnkb sm"${ddA(sp === 'swim' ? 'eff:swim' : 'steady:' + sp).replace(' role="button" tabindex="0"', '')}>${sp === 'swim' ? 'Pace, strokes and SWOLF' : 'What changed, session by session'} ›</button></section>`;
+  }
+  const Z = D.zones || {}, z = [isNum(Z.bike?.ftp_w) ? `FTP ${Z.bike.ftp_w} W` : '', isNum(Z.run?.lthr_bpm) ? `LTHR ${Z.run.lthr_bpm}` : '', isNum(Z.swim?.css_s_per_100) ? `CSS ${mss(Z.swim.css_s_per_100)}` : ''].filter(Boolean).join(', ');
+  return h + safe('form', () => formTrendsCard(from, t))
+    + `<div class="lgrp"><a class="lrow2" href="#tests"><div><b>Zones and tests</b>${z ? `<small>${esc(z)}</small>` : ''}</div><em>›</em></a><a class="lrow2" href="#history"><div><b>History and records</b><small>Every session, your bests, and this month against last year</small></div><em>›</em></a></div>`;
+}
+
+// Where the plan takes each sport: the longest session to come, in km at today's pace.
+const SLOT = { swim: [['swim1', 'swim2'], 'Easy swim', 'swim'], bike: [['long_ride'], 'Long ride', 'ride'], run: [['long_run'], 'Long run', 'run'] };
+function peakOf(sp) {
+  const w = arr(D.weeks).reduce((b, w) => { const m = Math.max(0, ...SLOT[sp][0].map(k => w.slot_minutes?.[k]).filter(isNum)); return m > (b?.m || 0) ? { m, w: w.week } : b; }, null);
+  const k = w && Coach.expectedKm(D, { date: today(), sport: sp, status: 'planned', title: SLOT[sp][1], planned_min: w.m }); return w ? { ...w, km: k?.km ?? null } : null;
+}
+function raceCard() {
+  const t = today(), from = ymd(addD(pd(t), -27)), far = L => L.reduce((m, s) => !m || s.actual.km > m.actual.km ? s : m, null);
+  const row = sp => {
+    const done = D.sessions.filter(s => s.sport === sp && s.status === 'done' && isNum(s.actual?.km) && s.date <= t), R = RACE_KM[sp], rec = far(done.filter(s => s.date >= from)), best = far(done), pk = peakOf(sp), pc = k => Math.min(100, k / R * 100).toFixed(1);
+    const say = [rec ? `${Math.round(rec.actual.km / R * 100)}% of the race distance` : 'Nothing in the last 4 weeks', best && best !== rec ? `longest ever ${r1(best.actual.km)} km in ${fd(best.date, { month: 'long' })}${yr(best.date)}` : rec ? `your longest ever, ${fd(rec.date, { day: 'numeric', month: 'short' })}` : ''].filter(Boolean).join(', ');
+    return `<div class="rcr"${ddA('sp:' + sp)} style="--s:${sc(sp)}"><div>${spIc(sp)}<b>${esc(SPORT_NAME[sp])}</b><span><b>${rec ? r1(rec.actual.km) : '0'}</b> of ${R} km</span></div><u><i style="width:${pk?.km ? pc(pk.km) : 0}%"></i><i class="y" style="width:${rec ? pc(rec.actual.km) : 0}%"></i></u><p>${esc(say)}.${pk ? ` The plan’s longest ${SLOT[sp][2]} is ${hm(pk.m)}, in week ${pk.w}${pk.km ? `: about ${Math.round(pk.km * (sp === 'swim' ? 10 : 1)) / (sp === 'swim' ? 10 : 1)} km at today’s pace` : ''}.` : ''}</p></div>`;
+  };
+  return `<section class="card trd"><h3>Your longest against the race</h3>${['swim', 'bike', 'run'].map(row).join('')}<div class="lg"><span><i class="bx" style="background:var(--ink2)"></i>Last 4 weeks</span><span><i class="bx" style="background:rgba(255,255,255,.25)"></i>Where the plan takes you</span></div></section>`;
+}
+function prgRace() {
+  return safe('prediction', predCard) + safe('distance', raceCard)
+    + `<div class="lgrp"><a class="lrow2" href="#plan"><div><b>The way there</b><small>All ${D.weeks.length} weeks in one chart</small></div><em>›</em></a></div>`;
+}
+
+// One card: its name, the figure of now, what it is set against, a sentence that reads the chart, the charts and their key.
+const trend = o => `<section class="card trd"${o.dd ? ddA(o.dd) : ''}><h3>${esc(o.t)}${o.dd ? '<i aria-hidden="true">›</i>' : ''}</h3>${o.v != null ? `<p class="trv"><span><b>${esc(o.v)}</b><small>${esc(o.u || '')}</small></span>${o.d ? `<em class="${o.cls || 'eq'}">${esc(o.d)}</em>` : ''}</p>` : ''}${o.say ? `<p class="trs">${esc(o.say)}</p>` : ''}${o.body || ''}${arr(o.figs).map(([id, fn, h, l]) => { charts.push([id, fn]); return `${l ? `<p class="trl">${l}</p>` : ''}<div class="fig" id="${id}"${h ? ` style="height:${h}px"` : ''}><svg></svg></div>`; }).join('')}${o.lg ? `<div class="lg">${o.lg}</div>` : ''}</section>`;
+const lgb = (c, t) => `<span><i class="bx" style="background:${c}"></i>${t}</span>`;
+
+function prgWork(from, t) {
+  const wks = volWeeks(from, t), cwk = curWeekNo(), pl = wks.filter(w => !w.pre), T = pl.map(w => Coach.weekTotals(D, w.week)), cl = pl.map((w, i) => T[i].pct != null && w.week < cwk ? T[i].pct : null).filter(isNum), now = Coach.weekTotals(D, cwk).pct, pf = v => `${Math.round(v)}%`, xl = wks.map(w => w.pre ? fd(w.start, { day: 'numeric', month: 'numeric' }) : 'W' + w.week), out = [];
+  if (pl.length) { const ok = cl.filter(v => v >= 80).length; out.push(trend({ t: 'Planned time done', v: cl.length ? pf(avg(cl)) : now != null ? pf(now) : null, u: cl.length ? `a week, on average` : 'this week so far', d: cl.length && now != null ? `this week ${pf(now)}` : '',
+    say: cl.length ? `${ok} of ${plural(cl.length, 'finished week')} reached 80%. A sport moves up once it has 80% of its own time.` : '',
+    figs: [['cAdh', (W, H) => lineSvg(W, H, pl.map(w => w.start), [{ l: 'Done', f: pf, vals: T.map(x => x.pct), color: 'var(--done)', bars: true, lab: true, bc: (v, i) => pl[i].week === cwk ? 'rgba(255,255,255,.34)' : v >= 80 ? 'var(--done)' : v >= 50 ? 'var(--yellow)' : 'var(--red)' }, { l: 'Planned', f: pf, flat: 100, color: 'var(--faint)' }], { zero: true, fmt: pf, xl: pl.map(w => 'W' + w.week), ...wkOpt(pl) })]],
+    lg: lgb('var(--done)', '80% or more') + lgb('var(--yellow)', '50 to 79%') + lgb('var(--red)', 'under 50%') + lgb('rgba(255,255,255,.34)', 'this week') })); }
+  const H = wks.map(w => wkMin(w)), best = Math.max(0, ...H), a4 = avg(H.slice(-5, -1)), b4 = avg(H.slice(-9, -5));
+  out.push(trend({ t: 'Hours by sport', dd: 'vol', v: hm(H[H.length - 1]) ?? '0:00', u: 'this week so far', d: best ? `${hm(best)} best week` : '',
+    say: H.length >= 9 && a4 && b4 ? `${hm(a4)} a week over the last 4 full weeks, ${hm(b4)} over the 4 before.` : '',
+    figs: [['cVol', (W, h) => stackSvg(W, h, xl, TSPORTS.map(sp => ({ color: sc(sp), l: SPORT_NAME[sp], vals: wks.map(w => wkMin(w, sp) / 60) })), wks.map(w => isNum(w.target_hours) ? w.target_hours : null), wkOpt(wks))]],
+    lg: TSPORTS.map(s => lgb(sc(s), SPORT_NAME[s])).join('') + (pl.length ? '<span><i class="tk"></i>Target</span>' : '') }));
+  // What was planned in this range and what became of it.
+  const p0 = D.plan?.start_date || D.weeks[0]?.start || t, lo = from > p0 ? from : p0, P = D.sessions.filter(s => s.date >= lo && s.date <= t && s.status !== 'planned' && !isExtra(s) && (isNum(s.planned_min) || isStrength(s))), dn = P.filter(s => s.status === 'done').length, q = P.filter(isQ), sk = {};
+  P.filter(s => s.status === 'skipped').forEach(s => sk[s.sport] = (sk[s.sport] || 0) + 1); const top = Object.entries(sk).sort((a, b) => b[1] - a[1])[0];
+  if (P.length) out.push(`<section class="card trd"><h3>Planned sessions</h3>${figBox([{ v: `${dn} of ${P.length}`, l: lo === p0 ? 'done since the plan started' : 'done in this range' }, ...(q.length ? [{ v: `${q.filter(s => s.status === 'done').length} of ${q.length}`, l: 'hard sessions done' }] : []), ...(top ? [{ v: `${top[1]}`, l: `${(SPORT_ALL[top[0]] || SPORT_NAME[top[0]] || top[0]).toLowerCase()} skipped, the most` }] : [])], 3)}</section>`);
+  const E = Coach.effortSplit(D, ymd(addD(pd(t), -27)), t), B = Coach.effortSplit(D, ymd(addD(pd(t), -83)), ymd(addD(pd(t), -28)));
+  if (E) out.push(trend({ t: 'Easy and hard time', dd: 'effort', v: `${E.pct.easy}%`, u: 'easy, last 4 weeks', d: B ? `before that ${B.pct.easy}%` : '', say: E.pct.easy >= 75 ? 'Right where the plan wants it: about 80% easy.' : 'The plan wants about 80% easy. Slow down on the easy days.', body: effortBar(E) }));
+  // Easy sessions: one dot a day, green under the cap of that day, red over it. A new test moves the line from that day on.
+  const capAt = (sp, d) => Coach.capOf(D, sp, d), dx = []; for (let d = pd(from); ymd(d) <= t; d = addD(d, 1)) dx.push(ymd(d));
+  const easy = D.sessions.filter(s => s.date >= from && s.date <= t && s.status === 'done' && !isQ(s) && s.actual && okAct(s.actual, 15) && isNum(capAt(s.sport, s.date))), bpm = v => `${r1(v)} bpm`, sps = ['run', 'bike'].filter(sp => easy.some(s => s.sport === sp)), under = L => L.filter(s => s.actual.avg_hr <= capAt(s.sport, s.date)).length;
+  if (sps.length) out.push(trend({ t: 'Heart rate on easy days', dd: 'heat', v: `${under(easy.filter(s => sps.includes(s.sport)))} of ${easy.filter(s => sps.includes(s.sport)).length}`, u: 'easy sessions under the cap', say: 'Easy only works when it stays easy. Each dot is one session.',
+    figs: sps.map(sp => { const L = easy.filter(s => s.sport === sp), m = {}; for (const s of L) (m[s.date] ??= []).push(s.actual.avg_hr); const cs = dx.map(d => capAt(sp, d)), one = new Set(cs).size === 1;
+      return ['cEasy_' + sp, (W, H) => lineSvg(W, H, dx, [{ l: 'Average HR', f: bpm, vals: dx.map(d => m[d] ? Math.round(avg(m[d])) : null), color: sc(sp), line: false, dots: true, r: L.length > 60 ? 2.6 : L.length > 30 ? 3.2 : 4, dc: (v, i) => !isNum(cs[i]) ? sc(sp) : v <= cs[i] ? 'var(--green)' : 'var(--red)' }, one ? { l: 'Cap', f: bpm, flat: cs[0], color: 'var(--green)', band: 'var(--green)', fl: `Cap ${cs[0]}` } : { l: 'Cap', f: bpm, vals: cs, color: 'var(--green)', w: 1.5, end: true, ef: v => `Cap ${v}` }], { head: 22 }), 136, `${spIc(sp)} ${sp === 'run' ? 'Easy runs' : 'Easy rides'}, ${under(L)} of ${L.length} under`]; }),
+    lg: lgd('var(--green)', 'Under the cap') + lgd('var(--red)', 'Over the cap') }));
+  return out.join('');
+}
+
+// Each night from bed to waking, later down. Nights that started after the limit of the morning rule are marked.
+function nightSvg(W, H, xs, by, lim) {
+  const L = 38, R = 8, T = 10, B = 22, iw = W - L - R, ih = H - T - B, N = xs.map(d => { const x = by[d], b = Coach.bedMin(x?.bedtime), w = Coach.toMin(x?.wake_time); return isNum(b) && isNum(w) && w + 1440 > b ? { b, w: w + 1440, x } : null; }), on = N.filter(Boolean);
+  if (!on.length) return `<text x="${W / 2}" y="${H / 2}" fill="var(--faint)" text-anchor="middle" font-size="13">No data in this range</text>`;
+  const lo = Math.floor(Math.min(...on.map(n => n.b)) / 60) * 60, hi = Math.ceil(Math.max(...on.map(n => n.w)) / 60) * 60, Y = m => T + (m - lo) / (hi - lo) * ih, sw = iw / xs.length, bw = Math.max(1, Math.min(14, sw * .66)), X = i => L + (i + .5) * sw, st = hi - lo > 840 ? 180 : 120; let g = '';
+  for (let m = Math.ceil(lo / st) * st; m <= hi; m += st) if (Math.abs(Y(m) - Y(lim)) >= 13) g += `<line x1="${L}" x2="${W - R}" y1="${Y(m)}" y2="${Y(m)}" stroke="var(--hair)"/><text x="${L - 6}" y="${Y(m) + 4}" fill="var(--faint)" font-size="11" text-anchor="end">${Coach.toClock(m)}</text>`;
+  g += N.map((n, i) => n ? `<rect x="${(X(i) - bw / 2).toFixed(1)}" y="${Y(n.b).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, Y(n.w) - Y(n.b)).toFixed(1)}" rx="${Math.min(4, bw / 2)}" fill="${n.b >= lim ? 'var(--yellow)' : '#818cf8'}"/>` : '').join('');
+  g += `<line x1="${L}" x2="${W - R}" y1="${Y(lim)}" y2="${Y(lim)}" stroke="var(--ink2)" stroke-dasharray="4 4" stroke-width="1.5" opacity=".8"/><text x="${L - 6}" y="${Y(lim) + 4}" fill="var(--ink2)" font-size="11" font-weight="700" text-anchor="end">${Coach.toClock(lim)}</text>`;
+  const nl = W < 520 ? 3 : 5; for (let k = 0; k < nl; k++) { const i = Math.round(k / (nl - 1) * (xs.length - 1)); g += `<text x="${k === 0 ? L : k === nl - 1 ? W - R : X(i)}" y="${H - 4}" fill="var(--faint)" font-size="11" text-anchor="${k === 0 ? 'start' : k === nl - 1 ? 'end' : 'middle'}">${esc(fd(xs[i], { day: 'numeric', month: 'short' }))}</text>`; }
+  HIT = { T, B: T + ih, x: xs.map((_, i) => X(i)), rows: xs.map((d, i) => { const n = N[i]; return { t: fd(d, { weekday: 'short', day: 'numeric', month: 'short' }), dd: 'day:' + d, v: n ? [{ c: n.b >= lim ? 'var(--yellow)' : '#818cf8', l: 'In bed', v: n.x.bedtime, y: Y(n.b) }, { c: '#818cf8', l: 'Up', v: n.x.wake_time, y: Y(n.w) }, ...(isNum(n.x.sleep_hours) ? [{ c: 'var(--ink2)', l: 'Asleep', v: hh(n.x.sleep_hours), y: null }] : [])] : [] }; }) };
+  return g;
+}
+function prgRest(from, t) {
+  const all = []; for (let d = pd(from); ymd(d) <= t; d = addD(d, 1)) all.push(ymd(d));
+  const by = Object.fromEntries(D.daily.map(x => [x.date, x])), since = k => { const i = all.findIndex(d => by[d]?.[k] != null); return i > 0 ? all.slice(i) : all; }, col = (xs, k) => xs.map(d => isNum(by[d]?.[k]) ? by[d][k] : null), back = (k, a, b = 0) => avg(D.daily.filter(x => x.date > ymd(addD(pd(t), -a)) && x.date <= ymd(addD(pd(t), -b)) && isNum(x[k])).map(x => x[k])), R = Coach.ready(D), b = D.baselines || {}, xh = since('hrv_overnight_ms'), xr = since('rhr_bpm'), out = [], ms = v => `${r1(v)} ms`, bp = v => `${r1(v)} bpm`;
+  // Mornings that were not green, by week: three of them hold the plan.
+  const F = Coach.flagCauses(D, ymd(addD(pd(t), -13)), t), wks = volWeeks(from, t).filter(w => D.daily.some(x => x.date >= w.start && x.date <= w.end && FLAGS.includes(x.readiness_flag))), cnt = f => wks.map(w => D.daily.filter(x => x.date >= w.start && x.date <= w.end && x.readiness_flag === f).length);
+  if (F.days) { const y = cnt('yellow'), r = cnt('red'), held = y.filter((v, i) => v + r[i] >= 3).length;
+    out.push(trend({ t: 'Mornings', dd: 'm:readiness_score', v: `${F.days - F.off} of ${F.days}`, u: 'green, last 14 days', say: `${F.causes.length ? `Most often behind the others: ${andList(F.causes.slice(0, 2).map(([c, n]) => `${c}${n > 1 ? ` (${n})` : ''}`))}. ` : ''}${wks.length > 1 ? `${held || 'None'} of ${wks.length} weeks had three or more, which holds the plan.` : ''}`,
+      figs: wks.length > 1 ? [['cMor', (W, H) => stackSvg(W, H, wks.map(w => w.pre ? fd(w.start, { day: 'numeric', month: 'numeric' }) : 'W' + w.week), [{ color: 'var(--yellow)', l: 'Yellow', vals: y }, { color: 'var(--red)', l: 'Red', vals: r }], wks.map(() => null), { ...wkOpt(wks), fmt: v => String(v), min: 4, whole: true, parts: true, flat: { v: 3, l: '3 hold the plan' } }), 132]] : [], lg: wks.length > 1 ? lgb('var(--yellow)', 'Yellow mornings') + lgb('var(--red)', 'Red mornings') : '' })); }
+  const lim = Coach.bedMin(R.bedtime_after) ?? 1500, bd = Coach.bedStats(D, t), s7 = back('sleep_hours', 7), s28 = back('sleep_hours', 28);
+  if (s7 != null || s28 != null) out.push(trend({ t: 'Nights', dd: 'm:sleep_hours', v: hh(s7 ?? s28), u: `a night, last ${s7 != null ? 7 : 28} days`, d: s7 != null && s28 != null ? `${hh(s28)} over 28` : '', say: bd ? `Usually in bed by ${bd.text}. ${bd.late ? `${bd.late} of the last ${bd.n} nights started after ${Coach.toClock(lim)}. Each of those counts against the morning.` : `None of the last ${bd.n} nights started after ${Coach.toClock(lim)}.`}` : '',
+    figs: [['cNight', (W, H) => nightSvg(W, H, since('bedtime'), by, lim), 210]], lg: lgb('#818cf8', 'Bed to waking') + lgb('var(--yellow)', `In bed after ${Coach.toClock(lim)}`) }));
+  const h7 = (() => { const v = D.daily.filter(x => x.date <= t && isNum(x.hrv_7d_ms)); return v.length ? v[v.length - 1].hrv_7d_ms : back('hrv_overnight_ms', 7); })(), low = R.hrv_base_low, h28 = back('hrv_overnight_ms', 28);
+  if (h7 != null) out.push(trend({ t: 'HRV', dd: 'm:hrv_overnight_ms', v: String(Math.round(h7)), u: 'ms, 7-day average', d: isNum(low) ? h7 >= low ? 'in your range' : 'under your range' : '', cls: isNum(low) ? h7 >= low ? 'up' : 'wn' : 'eq', say: isNum(low) ? `Your range starts at ${low}. One low night means little, a falling week does.` : '',
+    figs: [['cHrv', (W, H) => lineSvg(W, H, xh, [{ l: 'That night', f: ms, vals: col(xh, 'hrv_overnight_ms'), color: '#7dd3fc', line: false, dots: true, dop: .55 }, { l: '7-day average', f: ms, vals: col(xh, 'hrv_7d_ms'), color: '#7dd3fc', w: 2.5, end: true }, ...(isNum(low) ? [{ l: 'Low edge', f: ms, flat: low, color: 'var(--ink2)', fl: 'Low edge' }] : [])])]], lg: lgd('#7dd3fc', 'Each night') + lgi('#7dd3fc', '7-day average') }));
+  const r7 = back('rhr_bpm', 7), r28 = back('rhr_bpm', 28) ?? b.rhr_28d, dr = r7 != null && r28 != null ? Math.round(r7 - r28) : null;
+  if (r7 != null) out.push(trend({ t: 'Resting heart rate', dd: 'm:rhr_bpm', v: String(Math.round(r7)), u: 'bpm, 7-day average', d: dr == null ? '' : dr ? `${sgn1(dr)} against 28 days` : 'as usual', cls: dr == null || Math.abs(dr) < 2 ? 'eq' : dr > 0 ? 'wn' : 'up', say: isNum(R.rhr_red) ? `From ${R.rhr_red} the morning counts as a strong warning.` : '',
+    figs: [['cRhr', (W, H) => lineSvg(W, H, xr, [{ l: 'That morning', f: bp, vals: col(xr, 'rhr_bpm'), color: 'var(--run)', line: false, dots: true, dop: .55 }, { l: '7-day average', f: bp, vals: rollAvg(col(xr, 'rhr_bpm'), 7), color: 'var(--run)', w: 2.5, end: true }, ...(isNum(R.rhr_red) ? [{ l: 'Strong warning', f: bp, flat: R.rhr_red, color: 'var(--ink2)', fl: `Warning, ${R.rhr_red}` }] : [])])]], lg: lgd('var(--run)', 'Each morning') + lgi('var(--run)', '7-day average') }));
+  const m = sleepModel(); if (m.ok) out.push(`<section class="card trd"${ddA('sleep')}><h3>Short nights and easy days<i aria-hidden="true">›</i></h3><p class="trs">${esc(sleepVerdict(m))}</p></section>`);
+  return out.join('') || '<div class="empty">No recovery data yet.</div>';
 }
 function scrTrends() {
-  const t = today(), days = { '4w': 28, '12w': 84, '1y': 365 }[range];
-  const first = [D.daily[0]?.date, D.sessions[0]?.date, D.plan?.start_date].filter(Boolean).sort()[0] || t;
-  let from = days ? ymd(addD(pd(t), -days + 1)) : t;
-  if (first > from || !days) from = first < t ? first : t;
-  charts.length = 0;
-  const u = s => v => `${r1(v)} ${s}`;
-  const wks = volWeeks(from, t), wx = wks.map(w => w.start), wo = wkOpt(wks);
-  const capAt = (sp, d) => Coach.capOf(D, sp, d), runCap = capAt('run', t), bikeCap = capAt('bike', t);
-
-  // 1. distance vs race distance, weekly longest as % of race distance
-  const longKm = sp => wks.map(w => { const k = doneIn(w, sp).map(s => s.actual.km).filter(isNum); return k.length ? Math.max(...k) : null; });
-  const longPct = sp => longKm(sp).map(k => isNum(k) ? k / RACE_KM[sp] * 100 : null);
-  const pf = v => `${Math.round(v)}%`;
-  for (const sp of ['swim', 'bike', 'run']) { const km = longKm(sp), kf = (v, i) => `${pf(v)} · ${km[i].toFixed(1)} km`; charts.push(['cLong_' + sp, (W, H) => lineSvg(W, H, wx, [{ l: SPORT_NAME[sp], f: kf, vals: longPct(sp), color: sc(sp), dots: true, w: 2.5, end: 'dot' }], { zero: true, fmt: pf, ...wo })]); }
-
-  // 2. fitness: run pace and ride power at one heart rate (one dot per steady session)
-  const stP = { run: steadyPts('run', from), bike: steadyPts('bike', from) }, stX = { run: Coach.steadyTrend(D, 'run', t), bike: Coach.steadyTrend(D, 'bike', t) };
-  for (const sp of ['run', 'bike']) charts.push(['cStd_' + sp, (W, H) => steadySvg(W, H, stP[sp], sp)]);
-
-  // 3. consistency: each week's hours against its planned sessions (the same number as on the Week screen); easy-session HR against the caps
-  const adh = wks.map(w => w.pre ? null : Coach.weekTotals(D, w.week).pct), cwk = curWeekNo();
-  const aw = wks.map((w, i) => i).filter(i => !wks[i].pre), awo = wkOpt(aw.map(i => wks[i]));
-  charts.push(['cAdh', (W, H) => lineSvg(W, H, aw.map(i => wx[i]), [{ l: 'Done', f: pf, vals: aw.map(i => adh[i]), color: 'var(--done)', bars: true, lab: true, bc: (v, i) => wks[aw[i]].week === cwk ? 'var(--mute)' : v >= 80 ? 'var(--done)' : v >= 50 ? 'var(--yellow)' : 'var(--red)' }, { l: 'Planned', f: pf, flat: 100, color: 'var(--faint)', fl: '100%' }], { zero: true, fmt: pf, ...awo })]);
-  const p0 = D.plan?.start_date || D.weeks[0]?.start || t;
-  // Easy sessions: one dot per day with an easy session, green under the coach's cap, red over it.
-  const dx = []; for (let d = pd(from); ymd(d) <= t; d = addD(d, 1)) dx.push(ymd(d));
-  const easyDay = sp => { const m = {}; for (const s of D.sessions) if (s.sport === sp && s.status === 'done' && s.date >= from && s.date <= t && !isQ(s) && s.actual && okAct(s.actual, 15)) (m[s.date] = m[s.date] || []).push(s.actual.avg_hr); return dx.map(d => m[d] ? Math.round(avg(m[d])) : null); };
-  // The cap is the one of each day, so a new test moves the line from that day on.
-  for (const [sp, cap] of [['run', runCap], ['bike', bikeCap]]) {
-    const cs = dx.map(d => capAt(sp, d)), one = cs.every(c => c === cap);
-    charts.push(['cEasy_' + sp, (W, H) => lineSvg(W, H, dx, [{ l: 'Avg HR', f: u('bpm'), vals: easyDay(sp), color: sc(sp), line: false, dots: true, r: 4, dc: (v, i) => !isNum(cs[i]) ? sc(sp) : v <= cs[i] ? 'var(--green)' : 'var(--red)' }, one ? { l: 'Cap', f: u('bpm'), flat: cap, color: 'var(--green)', band: 'var(--green)', fl: isNum(cap) ? `Cap ${cap}` : '' } : { l: 'Cap', f: u('bpm'), vals: cs, color: 'var(--green)', w: 1.5, end: true, ef: v => `Cap ${v}` }])]);
-  }
-  const easyIn = D.sessions.filter(s => s.date >= (from > p0 ? from : p0) && s.date <= t && s.status === 'done' && !isQ(s) && s.actual && okAct(s.actual, 15));
-  const under = (sp, cap) => { const e = easyIn.filter(s => s.sport === sp); return isNum(cap) && e.length ? `${SPORT_NAME[sp]} ${e.filter(s => s.actual.avg_hr <= (capAt(sp, s.date) ?? cap)).length}/${e.length}` : null; };
-  const disc = [under('run', runCap), under('bike', bikeCap)].filter(Boolean).join(' · ');
-
-  // 4. volume
-  const labels = wks.map(wkLabel);
-  const stacks = TSPORTS.map(sp => ({ color: sc(sp), sp, l: SPORT_NAME[sp], vals: wks.map(w => wkMin(w, sp) / 60) }));
-  const marker = wks.map(w => isNum(w.target_hours) ? w.target_hours : null);
-  charts.push(['cVol', (W, H) => stackSvg(W, H, labels, stacks, marker, wo)]);
-  const lastW = wks.length ? stacks.reduce((a, s) => a + s.vals[s.vals.length - 1], 0) : null;
-  const pw = D.weeks.filter(w => w.start <= t);
-  let cd = 0, ct = 0; const cumD = [], cumT = [];
-  for (const w of pw) { cd += wkMin(w) / 60; ct += isNum(w.target_hours) ? (w.end <= t ? w.target_hours : w.target_hours * Math.min(1, (pd(t) - pd(w.start)) / 864e5 / 7 + 1 / 7)) : 0; cumD.push(cd); cumT.push(ct); }
-  charts.push(['cCum', (W, H) => lineSvg(W, H, pw.map(w => w.start), [{ l: 'Target', f: hh, vals: cumT, color: 'var(--faint)', w: 1.5 }, { l: 'Done', f: hh, vals: cumD, color: 'var(--done)', w: 2.5, dots: true, end: true }], { zero: true, fmt: hh, ...wkOpt(pw) })]);
-
-  // 5. recovery (folded)
-  const xs = []; for (let d = pd(from); ymd(d) <= t; d = addD(d, 1)) xs.push(ymd(d));
-  const by = Object.fromEntries(D.daily.map(x => [x.date, x]));
-  const col = k => xs.map(d => by[d] && isNum(by[d][k]) ? by[d][k] : null);
-  const lastOf = k => { for (let i = xs.length - 1; i >= 0; i--) if (by[xs[i]] && isNum(by[xs[i]][k])) return by[xs[i]][k]; return null; };
-  const b = D.baselines || {};
-  charts.push(['cHrv', (W, H) => lineSvg(W, H, xs, [{ l: 'Overnight', f: u('ms'), vals: col('hrv_overnight_ms'), color: '#7dd3fc', line: false, dots: true, dop: .6 }, { l: '7-day avg', f: u('ms'), vals: col('hrv_7d_ms'), color: 'var(--accent)', w: 2.5, end: true }, { l: 'Baseline', f: u('ms'), flat: b.hrv_baseline, color: 'var(--yellow)' }])]);
-  charts.push(['cRhr', (W, H) => lineSvg(W, H, xs, [{ l: 'Resting HR', f: u('bpm'), vals: col('rhr_bpm'), color: 'var(--run)', line: false, dots: true, dop: .6 }, { l: '7-day avg', f: u('bpm'), vals: rollAvg(col('rhr_bpm'), 7), color: 'var(--run)', w: 2.5, end: true }, { l: '28d baseline', f: u('bpm'), flat: b.rhr_28d, color: 'var(--yellow)' }])]);
-  charts.push(['cSlh', (W, H) => lineSvg(W, H, xs, [{ l: 'Sleep', f: hh, vals: col('sleep_hours'), color: '#818cf8', bars: true }, { l: 'Goal', f: hh, flat: 8, color: 'var(--faint)' }], { zero: true, fmt: hh })]);
-  charts.push(['cLoad', (W, H) => lineSvg(W, H, xs, [{ l: 'Acute load', vals: col('acute_load'), color: 'var(--bike)', w: 2.5, end: true }])]);
-  const hv = lastOf('hrv_overnight_ms'), h7 = lastOf('hrv_7d_ms'), rh = lastOf('rhr_bpm'), sh = lastOf('sleep_hours'), al = lastOf('acute_load');
-
-  const nowAdh = Coach.weekTotals(D, cwk).pct;
-  const sleepM = sleepModel();
-  const stdV = sp => { const x = stX[sp], S = STD[sp]; return x ? `${S.f(x.now)} ${S.u} <span class="d ${Math.abs(x.pct) < 1.5 || x.n < 3 ? 'eq' : x.pct > 0 ? 'up' : 'dn'}">${steadyWord(sp, x)}</span>` : ''; };
-  const effSub = [stX.run ? `Run ${stdV('run')}` : '', stX.bike ? `Bike ${stdV('bike')}` : ''].filter(Boolean).join(' · ') || 'No data yet';
-  const conSub = [nowAdh != null ? `${nowAdh}% of this week’s plan so far` : '', disc ? `${esc(disc)} easy sessions under cap` : ''].filter(Boolean).join(' · ') || 'No data yet';
-  const volSub = [lastW != null ? `${hh(lastW)} this week` : '', cumD.length ? `${hh(cd)} of ${hh(ct)} since the start` : ''].filter(Boolean).join(' · ') || 'No data yet';
-  const recSub = [h7 != null ? `HRV ${esc(h7)} (7d)` : '', rh != null ? `Resting HR ${esc(rh)}` : '', sh != null ? `Sleep ${hh(sh)}` : ''].filter(Boolean).join(' · ') || 'HRV, resting HR, sleep, load';
-  return `<h1>Progress</h1><p class="h1s">How your fitness is moving</p>
-  ${safe('insights', insightsCard)}
-  <h2>Form</h2>
-  <div class="seg" role="group" aria-label="Range">${['4w', '12w', '1y', 'all'].map(r => `<button data-range="${r}" aria-pressed="${range === r}">${r === 'all' ? 'All' : r}</button>`).join('')}</div>
-  ${safe('form', () => formTrendsCard(from, t))}
-  ${sleepM.clear ? sleepCard() : ''}
-  <h2>Efficiency</h2>
-  <p class="sub" style="margin:-4px 0 10px">More for the same effort. Up is better on every chart.</p>
-  ${['swim', 'bike', 'run'].map(sp => safe('efficiency', () => effCard(sp, from, t))).join('')}
-  <h2>Ironman distance</h2>
-  ${safe('prediction', predCard)}
-  ${safe('distance', raceCard)}
-  <div class="lgrp" style="margin-top:12px"><a class="lrow" href="#history">History and records</a></div>
-  ${fold('eff', 'Fitness at the same heart rate', effSub, `
-  ${chartBox('cStd_run', STD.run.t, stdV('run') || null, steadyLg('run', stX.run), 'steady:run')}
-  ${note('Higher on the chart = faster at the same effort. Tap for what changed.')}
-  ${chartBox('cStd_bike', STD.bike.t, stdV('bike') || null, steadyLg('bike', stX.bike), 'steady:bike')}
-  ${note('Rising = more power at the same effort. Only rides with power count.')}
-  `)}
-  ${fold('con', 'Consistency', conSub, `
-  ${safe('effort', effortCard)}
-  ${safe('adherence', () => adherenceCard(from, t))}
-  ${chartBox('cAdh', 'Planned time done each week', nowAdh != null ? `${nowAdh}% <span class="sub">this week so far</span>` : null, lgd('var(--done)', '80%+') + lgd('var(--yellow)', '50–79%') + lgd('var(--red)', 'under 50%') + lgd('var(--mute)', 'this week'), null)}
-  ${note('Hours done against the swim, bike and run hours planned for the week. Weeks before the plan have no bar.')}
-  ${multiBox('Easy sessions: average heart rate', disc ? `<span style="font-size:15px">${esc(disc)} <span class="sub">under cap</span></span>` : '', [['run', 'Easy runs'], ['bike', 'Easy rides']].map(([sp, l]) => ({ id: 'cEasy_' + sp, label: `<span class="dot" style="background:${sc(sp)}"></span>${l}` })), lgd('var(--green)', 'Under the cap') + lgd('var(--red)', 'Over the cap'), 'heat')}
-  ${note('Each dot is one easy session. Green is at or under the easy heart-rate cap of that day, where easy sessions should stay. The count above is since the plan started (or for this range).')}
-  `)}
-  ${fold('vol', 'Volume and longest sessions', volSub, `
-  ${chartBox('cVol', 'Weekly volume by sport', lastW != null ? hh(lastW) + ' <span class="sub">this week</span>' : null, TSPORTS.map(s => lgi(sc(s), SPORT_NAME[s])).join('') + '<span>White tick = target hours</span>', 'vol')}
-  ${chartBox('cCum', 'Hours since the plan started', cumD.length ? `${hh(cd)} <span class="sub">of ${hh(ct)} target</span>` : null, lgi('var(--done)', 'Done') + lgi('var(--faint)', 'Target'), null)}
-  ${note('Running total of training hours against the plan\'s weekly targets (the current week counts pro rata).')}
-  ${multiBox('Longest session each week', '', ['swim', 'bike', 'run'].map(sp => ({ id: 'cLong_' + sp, label: `<span class="dot" style="background:${sc(sp)}"></span>${SPORT_NAME[sp]} <span class="sub">% of ${RACE_KM[sp]} km</span>`, val: (() => { const k = longKm(sp).filter(isNum).pop(); return isNum(k) ? `${Math.round(k / RACE_KM[sp] * 100)}% <span class="sub">· ${k.toFixed(1)} km</span>` : ''; })() })), '', null)}
-  ${note('Your longest swim, ride and run of each week, as a share of the race distance. 100% = race distance.')}
-  `)}
-  ${fold('rec', 'Recovery', recSub, `
-  ${sleepM.clear ? '' : sleepCard()}
-  ${chartBox('cHrv', 'HRV', h7 != null ? `${esc(h7)} ms <span class="sub">7d avg</span>` : (hv != null ? esc(hv) + ' ms' : null), lgd('#7dd3fc', 'Each night') + lgi('var(--accent)', '7-day average') + lgi('var(--yellow)', 'Baseline', 1), 'm:hrv_overnight_ms')}
-  ${chartBox('cRhr', 'Resting HR', rh != null ? esc(rh) + ' bpm' : null, lgd('var(--run)', 'Each morning') + lgi('var(--run)', '7-day average') + lgi('var(--yellow)', '28-day baseline', 1), 'm:rhr_bpm')}
-  ${chartBox('cSlh', 'Sleep', sh != null ? esc(hh(sh)) : null, lgi('#818cf8', 'Hours') + lgi('var(--faint)', '8:00', 1) + (isNum(b.sleep_hours_7d) ? `<span>7-day avg ${esc(hh(b.sleep_hours_7d))}</span>` : ''), 'm:sleep_hours')}
-  ${chartBox('cLoad', 'Acute load', al != null ? esc(al) : null, '', 'm:acute_load')}
-  `)}`;
+  const t = today(), days = { '4w': 28, '12w': 84, '1y': 365 }[range], first = [D.daily[0]?.date, D.sessions[0]?.date, D.plan?.start_date].filter(Boolean).sort()[0] || t, want = days ? ymd(addD(pd(t), -days + 1)) : first, from = want < first ? first < t ? first : t : want;
+  charts.length = 0; const [, ask, body] = PROG[progTab];
+  return `<h1>Progress</h1>${safe('insights', insightsCard)}
+  <div class="sg pgs" role="group" aria-label="What to look at">${Object.entries(PROG).map(([k, [l]]) => `<button data-prg="${k}" aria-pressed="${k === progTab}">${l}</button>`).join('')}</div>
+  <div class="rgr"><h2>${ask}</h2>${progTab === 'race' ? '' : `<div role="group" aria-label="Range">${[['4w', '4w', '4 weeks'], ['12w', '12w', '12 weeks'], ['1y', '1y', 'One year'], ['all', 'All', 'Everything']].map(([k, l, a]) => `<button data-range="${k}" aria-pressed="${range === k}" aria-label="${a}">${l}</button>`).join('')}</div>`}</div>
+  <div class="prg">${safe(progTab, () => body(from, t))}</div>`;
 }
 document.addEventListener('toggle', e => { if (String(e.target.id).startsWith('f_')) foldOpen[e.target.open ? 'add' : 'delete'](e.target.id); }, true);
 // ---------- zones and tests ----------
@@ -1665,12 +1625,12 @@ async function save(obj) {
 // Every number on the screens opens a sheet with its history and detail. Keys:
 // m:<daily field> · day:<date> · s:<session id> · sm:<sport>:<metric> · sp:<sport> · wk:<n> · vol · ph:<id> · z:<sport> · test:<type> · race
 const MET = {
-  readiness_score: { l: 'Coach readiness score', dz: 10, u: '/100', up: true, c: 'var(--green)' },
-  sleep_score: { l: 'Sleep score', dz: 5, u: '/100', up: true, c: '#818cf8' },
-  sleep_hours: { l: 'Sleep time', dz: 0.5, f: hh, up: true, base: 'sleep_hours_7d', bl: '7-day avg (coach)', c: '#818cf8', zero: true },
-  hrv_overnight_ms: { l: 'HRV overnight', dz: 4, u: 'ms', up: true, base: 'hrv_baseline', bl: 'Baseline', c: '#7dd3fc' },
-  hrv_7d_ms: { l: 'HRV 7-day avg', dz: 2, u: 'ms', up: true, base: 'hrv_baseline', bl: 'Baseline', c: 'var(--accent)' },
-  rhr_bpm: { l: 'Resting HR', dz: 2, u: 'bpm', up: false, base: 'rhr_28d', bl: '28-day baseline', c: 'var(--run)' },
+  readiness_score: { l: 'Morning score', dz: 10, up: true, c: 'var(--green)' },
+  sleep_score: { l: 'Sleep score', dz: 5, up: true, c: '#818cf8' },
+  sleep_hours: { l: 'Sleep time', dz: 0.5, f: hh, up: true, c: '#818cf8', zero: true },
+  hrv_overnight_ms: { l: 'HRV overnight', dz: 4, u: 'ms', up: true, c: '#7dd3fc' },
+  hrv_7d_ms: { l: 'HRV 7-day avg', dz: 2, u: 'ms', up: true, c: 'var(--accent)' },
+  rhr_bpm: { l: 'Resting HR', dz: 2, u: 'bpm', up: false, c: 'var(--run)' },
   body_battery_charged: { l: 'Body battery charged', dz: 10, up: true, c: 'var(--mobility)' },
   acute_load: { l: 'Acute load', up: null, c: 'var(--bike)' },
 };
@@ -1766,28 +1726,27 @@ function ddMetric(k) {
   let flags = '';
   if (k === 'readiness_score') {
     const c = { green: 0, yellow: 0, red: 0 }; D.daily.filter(x => x.date <= today() && x.date > ymd(addD(pd(today()), -28))).forEach(x => { if (c[x.readiness_flag] != null) c[x.readiness_flag]++; });
-    flags = h3('Coach flags · last 28 days') + sts(FLAGS.map(fl => st(fl[0].toUpperCase() + fl.slice(1), `${c[fl]} days`)));
+    flags = h3('Last 28 mornings') + figBox(FLAGS.map(fl => ({ v: String(c[fl]), l: fl })), 3);
   }
   if (!rows.length) return ddH(esc(M.l)) + `<div class="empty">No data yet for ${esc(M.l.toLowerCase())}.</div>` + flags;
   const last = rows[rows.length - 1], end = last.date;
   const win = n => rows.filter(x => x.date > ymd(addD(pd(end), -n))).map(x => x[k]);
   const a7 = avg(win(7)), a28 = avg(win(28)), w90 = win(90);
-  const base = M.base ? D.baselines?.[M.base] : null;
+  const base = w90.length >= 20 ? a28 : null; // the line the last days are measured against
   const xs = dayXs([ymd(addD(pd(end), -89)), rows[0].date].sort()[1], end);
   const by = Object.fromEntries(rows.map(x => [x.date, x[k]]));
   const vals = xs.map(d => isNum(by[d]) ? by[d] : null), roll = xs.map((_, i) => avg(vals.slice(Math.max(0, i - 6), i + 1)));
   const fmtAxis = M.f ? M.f : v => r1(v);
   const ser = [{ l: M.l, f, vals, color: M.c || 'var(--accent)', dots: true, w: 1.2, op: .7 }, { l: '7-day avg', f, vals: roll, color: 'var(--accent)', w: 2.5 }];
-  if (isNum(base)) ser.push({ l: M.bl, f, flat: base, color: 'var(--yellow)' });
+  if (isNum(base)) ser.push({ l: '28-day average', f, flat: base, color: 'var(--mute)' });
   const recent = rows.slice(-14).reverse();
   return ddH(esc(M.l), `Latest: ${esc(fd(last.date, { weekday: 'short', day: 'numeric', month: 'short' }))}`, M.c)
     + sts([st('Latest', f(last[k]), 'day:' + last.date, dlt(last[k], a28, f, M.up, M.dz) ? dlt(last[k], a28, f, M.up, M.dz) + ' vs 28d avg' : ''),
       st('7-day avg', f(a7), null, dlt(a7, a28, f, M.up, (M.dz || 0) / 2) ? dlt(a7, a28, f, M.up, (M.dz || 0) / 2) + ' vs 28d' : ''), st('28-day avg', f(a28)),
       st('90-day range', w90.length ? `${M.f ? M.f(Math.min(...w90)) : r1(Math.min(...w90))}–${f(Math.max(...w90))}` : null),
-      ...(isNum(base) ? [st(M.bl, f(base), null, dlt(last[k], base, f, M.up, M.dz) + ' latest vs this')] : []),
       st('Days with data', `${rows.length}`, null, `since ${esc(fd(rows[0].date, { day: 'numeric', month: 'short', year: '2-digit' }))}`)])
     + h3('Last 90 days') + ddc((W, H) => lineSvg(W, H, xs, ser, { fmt: fmtAxis, zero: M.zero }))
-    + `<div class="lg">${lgi(M.c || 'var(--accent)', 'Daily')}${lgi('var(--accent)', '7-day rolling avg')}${isNum(base) ? lgi('var(--yellow)', M.bl, 1) : ''}</div>`
+    + `<div class="lg">${lgi(M.c || 'var(--accent)', 'Daily')}${lgi('var(--accent)', '7-day rolling avg')}${isNum(base) ? lgi('var(--mute)', '28-day average', 1) : ''}</div>`
     + flags
     + h3('Day by day') + `<table><thead><tr><th>Date</th><th>${esc(M.l)}</th><th>vs 28d avg</th></tr></thead><tbody>${recent.map(x => `<tr${ddA('day:' + x.date)}><td>${esc(fd(x.date))}</td><td><b>${esc(f(x[k]))}</b></td><td>${dlt(x[k], a28, f, M.up, M.dz) || '—'}</td></tr>`).join('')}</tbody></table>`;
 }
@@ -1936,12 +1895,19 @@ function ddVol() {
   const t = today(), first = [D.sessions[0]?.date, D.plan?.start_date].filter(Boolean).sort()[0] || t;
   const wks = volWeeks(first, t), tot = wks.map(w => wkMin(w));
   const lastN = n => avg(tot.slice(-n)), peak = tot.length ? Math.max(...tot) : null, pi = tot.indexOf(peak);
-  const recent = wks.slice(-52);
+  const recent = wks.slice(-52), tb = L => `<table><thead><tr><th>Week</th><th>Done</th><th>Target</th><th>By sport</th></tr></thead><tbody>${L.join('')}</tbody></table>`;
+  const rows = wks.slice().reverse().map((w, i) => { const m = tot[tot.length - 1 - i]; return `<tr${w.pre ? '' : ddA('wk:' + w.week)}><td style="white-space:nowrap">${esc(wkLabel(w))}${w.pre ? '' : ` <span class="sub">${esc(fd(w.start, { day: 'numeric', month: 'short' }))}</span>`}</td><td><b>${esc(hm(m))}</b></td><td>${isNum(w.target_hours) ? esc(hh(w.target_hours)) : '—'}</td><td>${SPORTS.map(sp => { const v = wkMin(w, sp), n = sp === 'rings' ? sesIn(w.start, w.end).filter(s => s.sport === sp && s.status === 'done').length : 0; return n ? `<span class="dot" style="display:inline-block;background:${sc(sp)}" title="Strength ${n}"></span> ` : v ? `<span class="dot" style="display:inline-block;background:${sc(sp)}" title="${esc(SPORT_NAME[sp])} ${esc(hm(v))}"></span> ` : ''; }).join('')}</td></tr>`; });
   return ddH('Weekly volume', `Every week since ${esc(fd(first, { day: 'numeric', month: 'short', year: 'numeric' }))}. Strength, hiking, climbing and mobility are not in the hours`)
     + sts([st('This week', hm(tot[tot.length - 1])), st('Avg · 4 weeks', hm(lastN(4))), st('Avg · 12 weeks', hm(lastN(12))), st('Peak week', hm(peak), wks[pi] && !wks[pi].pre ? 'wk:' + wks[pi].week : null, wks[pi] ? esc(wkLabel(wks[pi])) : ''), st('Weeks trained', `${tot.filter(v => v > 0).length}`, null, `of ${tot.length}`)])
     + h3('Last 52 weeks') + ddc((W, H) => stackSvg(W, H, recent.map(wkLabel), TSPORTS.map(sp => ({ color: sc(sp), l: SPORT_NAME[sp], vals: recent.map(w => wkMin(w, sp) / 60) })), recent.map(w => isNum(w.target_hours) ? w.target_hours : null), wkOpt(recent)), 200)
     + `<div class="lg">${TSPORTS.map(s => `<span class="lk"${ddA('sp:' + s)}>${lgi(sc(s), SPORT_NAME[s] + ' ›').replace(/^<span>|<\/span>$/g, '')}</span>`).join('')}</div>`
-    + h3('Week by week') + `<table><thead><tr><th>Week</th><th>Done</th><th>Target</th><th>By sport</th></tr></thead><tbody>${wks.slice().reverse().map((w, i) => { const m = tot[tot.length - 1 - i]; return `<tr${w.pre ? '' : ddA('wk:' + w.week)}><td style="white-space:nowrap">${esc(wkLabel(w))}${w.pre ? '' : ` <span class="sub">${esc(fd(w.start, { day: 'numeric', month: 'short' }))}</span>`}</td><td><b>${esc(hm(m))}</b></td><td>${isNum(w.target_hours) ? esc(hh(w.target_hours)) : '—'}</td><td>${SPORTS.map(sp => { const v = wkMin(w, sp), n = sp === 'rings' ? sesIn(w.start, w.end).filter(s => s.sport === sp && s.status === 'done').length : 0; return n ? `<span class="dot" style="display:inline-block;background:${sc(sp)}" title="Strength ${n}"></span> ` : v ? `<span class="dot" style="display:inline-block;background:${sc(sp)}" title="${esc(SPORT_NAME[sp])} ${esc(hm(v))}"></span> ` : ''; }).join('')}</td></tr>`; }).join('')}</tbody></table>`;
+    + volSoFar(t) + h3('Week by week') + `${tb(rows.slice(0, 12))}${rows.length > 12 ? `<details class="dfull"${ddKeep('volw')}><summary>${rows.length - 12} weeks before that</summary>${tb(rows.slice(12))}</details>` : ''}`;
+}
+// Hours since the plan started, against its weekly targets. The week that runs counts by its days so far.
+function volSoFar(t) {
+  const pw = D.weeks.filter(w => w.start <= t); if (pw.length < 2) return ''; let cd = 0, ct = 0; const d = [], g = [];
+  for (const w of pw) { cd += wkMin(w) / 60; ct += isNum(w.target_hours) ? w.end <= t ? w.target_hours : w.target_hours * Math.min(1, (pd(t) - pd(w.start)) / 864e5 / 7 + 1 / 7) : 0; d.push(cd); g.push(ct); }
+  return h3('Since the plan started') + `<p class="lpm"><b>${hh(cd)}</b> done of ${hh(ct)} asked for so far.</p>` + ddc((W, H) => lineSvg(W, H, pw.map(w => w.start), [{ l: 'Target', f: hh, vals: g, color: 'var(--mute)', w: 2 }, { l: 'Done', f: hh, vals: d, color: 'var(--done)', w: 2.5, dots: true, end: true }], { zero: true, fmt: hh, ...wkOpt(pw) }), 160) + `<div class="lg">${lgi('var(--done)', 'Done')}${lgi('var(--mute)', 'Target')}</div>`;
 }
 
 function ddPhase(id) {
@@ -2212,8 +2178,8 @@ function scrFood() {
 // ---------- what stands out ----------
 function insightsCard() {
   const L = Coach.insights(D, today()), warn = L.filter(x => x.lvl === 'warn').slice(0, 3), good = L.filter(x => x.lvl === 'good').slice(0, warn.length < 3 ? 2 : 1); if (!L.length) return '';
-  const row = x => `<div class="ins ${x.lvl}"${x.dd ? ddA(x.dd) : ''}><i aria-hidden="true">${x.lvl === 'good' ? '✓' : '!'}</i><div><b>${esc(x.title)}</b><p>${esc(x.text)}</p>${x.act ? `<p class="do">${esc(x.act)}</p>` : ''}</div></div>`;
-  return `<h2>What stands out</h2><section class="card insl">${[...warn, ...good].map(row).join('')}</section>`;
+  const row = x => `<details class="ins ${x.lvl}"${ddKeep('ins-' + x.id)}><summary><i aria-hidden="true">${x.lvl === 'good' ? '✓' : '!'}</i><b>${esc(x.title)}</b></summary><div><p>${esc(x.text)}</p>${x.act ? `<p class="do">${esc(x.act)}</p>` : ''}${x.go ? `<a class="lnkb sm" href="#${x.go}">Open Nutrition ›</a>` : x.dd ? `<button class="lnkb sm" data-dd="${esc(x.dd)}">${x.dd.startsWith('s:') ? 'Open the session' : 'See the numbers'} ›</button>` : ''}</div></details>`;
+  return `<section class="card insl"><h3>What stands out</h3>${[...warn, ...good].map(row).join('')}</section>`;
 }
 // ---------- fitness at one heart rate ----------
 const STD = { run: { t: 'Run pace at 150 bpm', u: '/km', f: v => mss(v), up: 'faster', dn: 'slower' }, bike: { t: 'Bike power at 130 bpm', u: 'W', f: v => `${Math.round(v)}`, up: 'more power', dn: 'less power' } };
@@ -2247,11 +2213,11 @@ const EFFI = {
   bike: { t: 'Bike: watts per heartbeat', one: 'easy ride', col: 'var(--bike)', P: [['v', 'Efficiency Factor', v => v.toFixed(2), v => v.toFixed(2), false]], up: 'better', dn: 'lower' },
   run: { t: 'Run: metres per heartbeat', one: 'easy run', col: 'var(--run)', P: [['v', 'Metres per beat', v => `${v.toFixed(2)} m`, v => v.toFixed(2), false]], up: 'better', dn: 'lower' }
 };
-const testMarks = (from, t) => ['FTP', 'LTHR'].flatMap(k => Coach.testList(D, k).filter(x => x.date >= from && x.date <= t).map(x => ({ k, d: x.date })));
+const testMarks = (sp, from, t) => arr(D.tests).filter(x => x && TEST_SPORT[x.test] === sp && pd(x.done) && x.done >= from && x.done <= t).map(x => ({ k: x.test, d: x.done.slice(0, 10) }));
 // Panels under each other on one time axis. Up is better in every panel. Dots are sessions (or weeks), the bold line is the
 // average of the 4 weeks up to that day; it breaks where there were no sessions for more than 4 weeks.
-function effSvg(W, H, sp, from, t) {
-  const E = EFFI[sp], all = Coach.effPoints(D, sp, t), L = 36, R = 10, T = 30, B = 22, gap = 24, iw = W - L - R, n = E.P.length, ph = (H - T - B - gap * (n - 1)) / n;
+function effSvg(W, H, sp, from, t, one) {
+  const E = one ? { ...EFFI[sp], P: EFFI[sp].P.slice(0, 1) } : EFFI[sp], all = Coach.effPoints(D, sp, t), L = 36, R = 10, T = one ? 22 : 30, B = 22, gap = 24, iw = W - L - R, n = E.P.length, ph = (H - T - B - gap * (n - 1)) / n;
   const dn = d => Math.round((pd(d) - pd(from)) / 864e5), span = Math.max(1, dn(t)), X = d => L + Math.min(1, Math.max(0, dn(d) / span)) * iw;
   let pts = all.filter(p => p.date >= from).map(p => ({ d: p.date, p, dd: 's:' + sesId(p.s), t: `${fd(p.date, { day: 'numeric', month: 'short', year: '2-digit' })} · ${titleOf(p.s)}`, at: p.date }));
   if (sp === 'bike') { // rides are few, so one point per week
@@ -2276,20 +2242,15 @@ function effSvg(W, H, sp, from, t) {
     g += `<circle cx="${ex}" cy="${ey}" r="4" fill="${E.col}" stroke="var(--solid)" stroke-width="2"/><text x="${ex}" y="${ey - 9 < y0 + 6 ? ey + 18 : ey - 9}" fill="var(--ink)" stroke="var(--solid)" stroke-width="4" paint-order="stroke" font-size="12" font-weight="700" text-anchor="${ex > W - 50 ? 'end' : 'middle'}">${esc(ax(e.a))}</text>`;
     for (const x of P) rows[x.j].v.push({ c: E.col, l: name, v: f(x.v), y: Y(x.v) }, { c: 'var(--ink)', l: '4-week average', v: f(x.a), y: null });
   });
-  for (const m of testMarks(from, t)) { const x = X(m.d), far = x > W - 46; g += `<line x1="${x}" x2="${x}" y1="${m.k === 'FTP' ? 13 : 25}" y2="${H - B}" stroke="var(--ink)" stroke-dasharray="2 4" stroke-width="1.2" opacity=".55"/><path d="M${x - 4},${H - B + 5}l4,-6l4,6z" fill="var(--ink)"/><text x="${far ? x - 5 : x + 5}" y="${m.k === 'FTP' ? 14 : 26}" fill="var(--ink)" stroke="var(--solid)" stroke-width="3" paint-order="stroke" font-size="11" font-weight="600" text-anchor="${far ? 'end' : 'start'}">${m.k}</text>`; }
+  for (const m of testMarks(sp, from, t)) { const x = X(m.d), far = x > W - 46; g += `<line x1="${x}" x2="${x}" y1="13" y2="${H - B}" stroke="var(--ink)" stroke-dasharray="2 4" stroke-width="1.2" opacity=".55"/><path d="M${x - 4},${H - B + 5}l4,-6l4,6z" fill="var(--ink)"/><text x="${far ? x - 5 : x + 5}" y="14" fill="var(--ink)" stroke="var(--solid)" stroke-width="3" paint-order="stroke" font-size="11" font-weight="600" text-anchor="${far ? 'end' : 'start'}">${m.k}</text>`; }
   for (let k = 0, m = W < 520 ? 3 : 5; k < m; k++) { const d = ymd(addD(pd(from), Math.round(k / (m - 1) * span))); g += `<text x="${X(d)}" y="${H - 3}" fill="var(--faint)" font-size="11" text-anchor="${k === 0 ? 'start' : k === m - 1 ? 'end' : 'middle'}">${esc(fd(d, { day: 'numeric', month: 'short', ...(span > 400 ? { year: '2-digit' } : {}) }))}</text>`; }
   HIT = { T, B: H - B, x: pts.map(x => X(x.d)), rows };
   return g;
 }
-const effLg = (sp, from, t) => lgd(EFFI[sp].col, sp === 'bike' ? 'Each week' : `Each ${EFFI[sp].one}`) + lgi(EFFI[sp].col, '4-week average') + (sp === 'swim' && isNum(D.zones?.swim?.css_s_per_100) ? lgi('var(--yellow)', `CSS ${mss(D.zones.swim.css_s_per_100)}`, 1) : '') + (testMarks(from, t).length ? '<span>▲ Test day</span>' : '');
+const effLg = (sp, from, t) => lgd(EFFI[sp].col, sp === 'bike' ? 'Each week' : `Each ${EFFI[sp].one}`) + lgi(EFFI[sp].col, '4-week average') + (sp === 'swim' && isNum(D.zones?.swim?.css_s_per_100) ? lgi('var(--yellow)', `CSS ${mss(D.zones.swim.css_s_per_100)}`, 1) : '') + (testMarks(sp, from, t).length ? '<span>▲ Test day</span>' : '');
 const effWord = (sp, x) => x.pct == null ? '' : Math.abs(x.pct) < 1.5 ? 'about the same' : `${Math.abs(x.pct)}% ${x.pct > 0 ? EFFI[sp].up : EFFI[sp].dn}`;
 const effCls = x => x.pct == null || Math.abs(x.pct) < 1.5 || x.n < 3 || x.nb < 3 ? 'eq' : x.pct > 0 ? 'up' : 'dn'; // too few sessions to call it good or bad: grey
-const EFF_H = { swim: 380, bike: 200, run: 200 };
-function effCard(sp, from, t) {
-  const E = EFFI[sp], P = Coach.effPoints(D, sp, t), x = Coach.effTrend(P, sp, t), id = 'cEff_' + sp; if (!P.length) return '';
-  charts.push([id, (W, H) => effSvg(W, H, sp, from, t)]);
-  return `<section class="card ch"${ddA('eff:' + sp)}><div class="hd"><b>${E.t}</b><span class="lv">${isNum(x.now) ? `${esc(E.P[0][2](x.now))} <span class="d ${effCls(x)}" style="font-size:13px">${effWord(sp, x)}</span>` : `<span class="sub">No ${E.one}s in the last 4 weeks</span>`}</span></div><div class="fig" id="${id}" style="height:${EFF_H[sp]}px"><svg></svg></div><div class="lg">${effLg(sp, from, t)}</div></section>`;
-}
+const EFF_H = { swim: 380, bike: 200, run: 200 }; // height of the chart in the sheet
 function ddEff(sp) {
   const E = EFFI[sp]; if (!E) return '<div class="empty">Nothing to show.</div>';
   const t = today(), P = Coach.effPoints(D, sp, t); if (!P.length) return ddH(E.t, '', E.col) + `<div class="empty">No ${E.one}s with the data this needs yet.</div>`;
@@ -2314,10 +2275,6 @@ function ddEff(sp) {
 // ---------- easy against hard ----------
 const EFF = [['easy', 'Easy', 'var(--green)'], ['steady', 'Steady', 'var(--yellow)'], ['hard', 'Hard', 'var(--red)']];
 const effortBar = E => `<div class="eff" role="img" aria-label="${EFF.map(([k, l]) => `${l} ${E.pct[k]}%`).join(', ')}">${EFF.filter(([k]) => E.pct[k]).map(([k, , c]) => `<i style="flex:${E.pct[k]};background:${c}"></i>`).join('')}</div><div class="lg">${EFF.map(([k, l, c]) => `<span><i class="dt" style="background:${c}"></i>${l} <b>${E.pct[k]}%</b> ${hm(E[k])}</span>`).join('')}</div>`;
-function effortCard() {
-  const E = Coach.effortSplit(D, ymd(addD(pd(today()), -27)), today()); if (!E) return '';
-  return `<section class="card"${ddA('effort')} style="margin-bottom:12px"><div class="k">Easy and hard time, last 4 weeks</div>${effortBar(E)}</section>`;
-}
 function ddEffort() {
   const t = today(), at = n => ymd(addD(pd(t), -n)), A = Coach.effortSplit(D, at(27), t), B = Coach.effortSplit(D, at(83), at(28)), capR = Coach.capOf(D, 'run', t), capB = Coach.capOf(D, 'bike', t);
   const z4 = sp => Coach.zonesAt(D, sp, t).hr?.z4?.[0];
@@ -2487,9 +2444,9 @@ function focusKey() {
   const a = document.activeElement, root = $('#app'); if (!a || !root?.contains?.(a)) return null;
   if (a.id) return { q: '#' + a.id, s: a.selectionStart, e: a.selectionEnd };
   if (a.getAttribute('aria-label')) return { q: `${a.tagName.toLowerCase()}[aria-label="${CSS.escape(a.getAttribute('aria-label'))}"]` };
-  const k = ['data-dd', 'data-off', 'data-wk', 'data-goweek', 'data-pk', 'data-range', 'data-hsp'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
+  const k = ['data-dd', 'data-off', 'data-wk', 'data-goweek', 'data-pk', 'data-prg', 'data-fsp', 'data-range', 'data-hsp'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
 }
-const WIDE = ['today', 'week', 'history'], UNDER = { tests: 'plan', rules: 'plan', log: 'plan', history: 'trends', reads: 'today' }; // two columns on a wide screen; which tab a sub-page belongs to
+const WIDE = ['today', 'week', 'trends', 'history'], UNDER = { tests: 'plan', rules: 'plan', log: 'plan', history: 'trends', reads: 'today' }; // two columns on a wide screen; which tab a sub-page belongs to
 function render() {
   if (!D) return;
   document.body.classList.remove('login');
@@ -2591,6 +2548,8 @@ document.addEventListener('click', async e => {
   else if (t.dataset.nmove) { const ds = nutView(), k = nutCur(ds) + +t.dataset.nmove; if (ds[k]) nutPick(ds[k].date); }
   else if (t.dataset.wk) { weekSel = +t.dataset.wk; render(); }
   else if (t.dataset.pk) { planKey = t.dataset.pk; render(); }
+  else if (t.dataset.prg) { progTab = t.dataset.prg; render(); }
+  else if (t.dataset.fsp) { fitSp = t.dataset.fsp; render(); }
   else if (t.dataset.goweek) goWeek(+t.dataset.goweek);
   else if (t.dataset.range) { range = t.dataset.range; render(); }
   else if (t.id === 'impGo' || t.id === 'impCheck') {

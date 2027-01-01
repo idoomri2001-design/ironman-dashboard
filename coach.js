@@ -396,6 +396,10 @@ const Coach = (() => {
       if (said in FLAG_N && FLAG_N[said] >= FLAG_N[ru.flag]) { delete x.flag_said; x.readiness_flag = said; continue; }
       x.flag_said = said; x.readiness_flag = ru.flag;
     }
+    // What the last days are measured against. Worked out here from the days themselves; the coach's own figures serve only while there are too few.
+    const of = (k, n, r) => { const L = D.daily.filter(x => isNum(x[k]) && pd(x.date)), e = L.length ? L.reduce((m, x) => x.date > m ? x.date : m, '') : null, v = L.filter(x => x.date > shift(e, -n)).map(x => x[k]); return v.length >= n / 2 ? Math.round(avg(v) * r) / r : null; };
+    const B = D.baselines && typeof D.baselines === 'object' ? D.baselines : {};
+    D.baselines = { ...B, rhr_28d: of('rhr_bpm', 28, 1) ?? B.rhr_28d, hrv_baseline: of('hrv_overnight_ms', 28, 1) ?? B.hrv_baseline, sleep_hours_7d: of('sleep_hours', 7, 10) ?? B.sleep_hours_7d };
     return D;
   }
 
@@ -778,7 +782,7 @@ const Coach = (() => {
   const times = n => n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`;
   const list = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`;
   function insights(D, t) {
-    const out = [], add = (id, lvl, w, title, text, act, dd) => out.push({ id, lvl, w, title, text, act: act || '', dd: dd || null });
+    const out = [], add = (id, lvl, w, title, text, act, dd, go) => out.push({ id, lvl, w, title, text, act: act || '', dd: dd || null, go: go || null });
     const p0 = D.plan?.start_date || arr(D.weeks)[0]?.start || t;
     // 1. planned time done in the last three finished weeks
     const wk = arr(D.weeks).filter(w => w.start && w.end && w.start <= t).map(w => weekCheck(D, w.week, t)).filter(k => k && k.over && k.pct != null).slice(-3);
@@ -823,7 +827,10 @@ const Coach = (() => {
     if (rh.length >= 7 && isNum(base) && avg(rh) - base >= 2) add('rhr', 'warn', 75, `Resting heart rate is ${Math.round(avg(rh) - base)} bpm above normal`, `${Math.round(avg(rh))} over the last two weeks, your baseline is ${Math.round(base)}.`, 'A sign of tiredness or a cold coming. Keep it easy and sleep more.', 'm:rhr_bpm');
     // 8. protein on logged days
     const nu = arr(D.daily).filter(x => x.date > shift(t, -10) && x.date < t && isNum(x.nutrition?.protein_g) && isNum(x.nutrition?.targets?.protein_g)).map(x => x.nutrition);
-    if (nu.length >= 3) { const p = avg(nu.map(n => n.protein_g)), g = avg(nu.map(n => n.targets.protein_g)); if (p < g * .8) add('protein', 'warn', 45, `Protein: ${Math.round(p)} g a day, the target is ${Math.round(g)} g`, `Average of the last ${nu.length} logged days.`, 'A shake or a can of tuna on training days closes most of the gap.', null); }
+    if (nu.length >= 3) { const p = avg(nu.map(n => n.protein_g)), g = avg(nu.map(n => n.targets.protein_g)); if (p < g * .8) add('protein', 'warn', 45, `Protein: ${Math.round(p)} g a day, the target is ${Math.round(g)} g`, `Average of the last ${nu.length} logged days.`, 'A shake or a can of tuna on training days closes most of the gap.', null, 'food'); }
+    // 9. food that goes with the training
+    const FF = foodFollow(D, t);
+    if (FF && !FF.follows && FF.big < FF.small) add('food', 'warn', 56, 'Your food does not follow your training', `On the ${FF.n} days you burned most you ended ${Math.abs(FF.big)} kcal ${FF.big < 0 ? 'under' : 'over'}, on the ${FF.n} quietest ${Math.abs(FF.small)} ${FF.small < 0 ? 'under' : 'over'}.`, 'Move some of it to the big days, mostly carbs.', null, 'food');
     return out.sort((a, b) => b.w - a.w);
   }
 
