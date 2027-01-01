@@ -28,7 +28,7 @@ Garmin script ------> Feed.merge      measured numbers over copied ones, laps ti
 | `index.html` | The page and all styles. The design system is the last layer of the `<style>` block |
 | `app.js` | Screens, sheets, loading, offline copy |
 | `coach.js` | Pure functions: reading the data, zones, rules of the morning and of the week, trends, messages to the coach |
-| `plan.js` | Pure functions: the library of sessions, the week builder and its limits, the check of a week, days off, the season |
+| `plan.js` | Pure functions: the library of sessions, the week builder and its limits, the check of a week, days off, weeks without a bike or a pool, the season |
 | `feed.js` | Pure functions: Garmin's numbers joined to the plan |
 | `reads.js` | The short articles |
 | `sample.js` | A made-up season, shown while there are no data. The tests run on it |

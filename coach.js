@@ -613,16 +613,19 @@ const Coach = (() => {
     const short = s => s.status === 'done' && !isTest(s) && isNum(s.planned_min) && isNum(sesMin(s)) && sesMin(s) < s.planned_min * .8;
     const key = T.ss.filter(isKey), miss = key.filter(gone), cut = key.filter(short), ex = extrasOf(D, T.ss, t), rows = [];
     const sports = ['run', 'bike', 'swim'].map(sp => {
-      const L = T.ss.filter(s => s.sport === sp), planned = L.reduce((x, s) => x + planMin(s), 0), done = L.reduce((x, s) => x + doneMin(s), 0); if (!planned) return null;
+      const L = T.ss.filter(s => s.sport === sp), planned = L.reduce((x, s) => x + planMin(s), 0), done = L.reduce((x, s) => x + doneMin(s), 0);
+      // You said there was no bike or no pool: that sport did not make its step, also when its sessions were never in the plan.
+      const away = !!D.without?.[n]?.[sp] && !(sp === 'bike' ? L.some(s => kindOf(s) === 'long' && isDone(s)) : L.filter(isDone).length >= 2);
+      if (!planned) return away ? { sp, planned, done, pct: 0, lost: null, made: false, drift: null, ok: false, away } : null;
       const pct = Math.round(done / planned * 100), lost = L.find(s => kindOf(s) === 'long' && (gone(s) || short(s))) || null, can = (done + L.filter(s => s.status === 'planned' && !past(s)).reduce((x, s) => x + planMin(s), 0)) / planned * 100;
       // Short on time only because easy sessions were missed, and the hikes stood in for them: no reason to repeat. Never for a long session.
       const eased = ex && ex.share ? ex.gap.filter(s => s.sport === sp).reduce((x, s) => x + Math.max(0, planMin(s) - doneMin(s)), 0) * ex.share : 0, made = pct < WEEK.hold && !lost && eased > 0 && (done + eased) / planned * 100 >= WEEK.hold;
       const dr = L.filter(s => kindOf(s) === 'long' || doneMin(s) >= 45).map(driftOf).filter(isNum), drift = dr.length ? Math.max(...dr) : null, slid = drift != null && drift >= DRIFT.good;
-      const ok = lost || slid ? false : pct >= WEEK.hold || made ? (over || !L.some(s => s.status === 'planned' && !past(s)) ? true : null) : over || Math.round(can) < WEEK.hold ? false : null;
-      return { sp, planned, done, pct, lost, made, drift, ok };
+      const ok = away || lost || slid ? false : pct >= WEEK.hold || made ? (over || !L.some(s => s.status === 'planned' && !past(s)) ? true : null) : over || Math.round(can) < WEEK.hold ? false : null;
+      return { sp, planned, done, pct, lost, made, drift, ok, ...(away ? { away } : {}) };
     }).filter(Boolean);
-    for (const x of sports) rows.push({ sp: x.sp, k: { run: 'Run', bike: 'Bike', swim: 'Swim' }[x.sp], v: `${x.pct}%`, ok: x.ok,
-      need: x.lost ? `The long ${x.sp === 'run' ? 'run' : 'ride'} was ${x.lost.status === 'done' ? 'cut short' : 'missed'}` : x.drift != null && x.drift >= DRIFT.good ? `Heart rate drifted ${x.drift}% in a long session, ${DRIFT.good}% is too much` : x.made ? 'The hiking makes up the easy part' : `${WEEK.hold}% or more` });
+    for (const x of sports) rows.push({ sp: x.sp, k: { run: 'Run', bike: 'Bike', swim: 'Swim' }[x.sp], v: x.planned ? `${x.pct}%` : '—', ok: x.ok,
+      need: x.away ? `No ${x.sp === 'bike' ? 'bike' : 'pool'} this week` : x.lost ? `The long ${x.sp === 'run' ? 'run' : 'ride'} was ${x.lost.status === 'done' ? 'cut short' : 'missed'}` : x.drift != null && x.drift >= DRIFT.good ? `Heart rate drifted ${x.drift}% in a long session, ${DRIFT.good}% is too much` : x.made ? 'The hiking makes up the easy part' : `${WEEK.hold}% or more` });
     if (days.length) rows.push({ k: 'Yellow and red mornings', v: `${yellow + red}`, need: `at most ${WEEK.offDays - 1}`, ok: yellow + red < WEEK.offDays ? (over ? true : null) : false });
     const body = T.ss.filter(s => !isExtra(s) && bodyStop(s)); if (body.length) rows.push({ k: 'Illness, pain or tiredness', v: `${body.length}`, need: 'cost you a session', ok: false });
     const bad = rows.filter(r => r.ok === false), repeat = sports.filter(x => x.ok === false), all = bad.some(r => !r.sp) || (sports.length > 0 && repeat.length === sports.length);
@@ -921,7 +924,7 @@ const Coach = (() => {
   // The rows of a week that hold a plan of the coach: not a result that came without one, and not what the app drafted.
   const wrote = (D, n) => weekSes(D, n).filter(s => !isExtra(s) && !s.draft && !s.unplanned && !s.adopted && (!isDone(s) || isNum(s.planned_min) || arr(s.workout?.steps).length > 0));
   // A whole week has about eight. With fewer than four the app's draft fills in the rest, unless something was called off: then few is what the coach meant.
-  const unwritten = (D, n) => { const L = wrote(D, n); return L.length < 4 && !L.some(s => s.status === 'skipped' || s.status === 'moved'); };
+  const unwritten = (D, n) => { const L = wrote(D, n); return L.length < (D.without?.[n]?.bike && D.without[n].swim ? 3 : 4) && !L.some(s => s.status === 'skipped' || s.status === 'moved'); };
   // The data as the coach wrote it, without the app's own draft.
   const own = D => ({ ...D, sessions: arr(D.sessions).filter(s => !s.draft) });
   // Garmin answers by itself from that day on, and was read today or yesterday: what the watch did not measure nobody can fill in, so the coach is not asked for it.
@@ -1067,6 +1070,7 @@ const Coach = (() => {
     add('Moving up', 'What counts', 'Swim, bike and run only. Strength and extras stay out.');
     add('Moving up', 'Each sport on its own', `A sport goes up after ${WEEK.hold}% or more of its planned time, with its long session done and a steady heart rate in it (drift under ${DRIFT.good}%). If not, only that sport repeats the step it missed.`, '2027-01-01');
     add('Moving up', 'When everything waits', `${WEEK.offDays} or more yellow or red mornings in the week, a session skipped for illness or pain, or a long or hard one skipped because you were tired. No bike or no time holds only its own sport.`, '2027-01-01');
+    add('Moving up', 'A week without a bike or a pool', 'Its sessions are left out and nothing replaces them. If the hard session was the ride, the run takes it. A test waits for the next week. After that the sport repeats the step it missed.', '2027-01-01');
     add('Moving up', 'Long run', `Up to ${WEEK.long}% longer than your longest run of the last 30 days.`, '2027-01-01', test(ses.filter(s => s.sport === 'run' && s.status === 'planned' && s.date >= t && !isTest(s) && isNum(s.planned_min)), s => !longJump(D, s), s => `${name(s)}: ${longJump(D, s).over}% longer than ${longJump(D, s).min} min`));
     add('Time and distance', 'Planned swim time', 'The sum of the sets at their target pace, with the rests.', '2026-12-29', test(ses.filter(s => s.sport === 'swim' && s.date >= '2026-12-29' && isNum(s.planned_min) && swimMin(s) != null), s => Math.abs(swimMin(s) - s.planned_min) <= 2, s => `${name(s)}: ${s.planned_min} min, the sets come to ${Math.round(swimMin(s))}`));
     add('Time and distance', 'Pace and distance of a run', 'The app works them out from your zones. The coach only sets the heart rate or the pace.', '2026-12-31', test(ses.filter(s => s.sport === 'run' && s.status === 'planned' && kindOf(s) !== 'test' && !trail(s)), s => !!runByHr(D, s), s => `${name(s)}: a set has no heart rate or pace`));

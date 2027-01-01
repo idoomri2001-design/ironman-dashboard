@@ -94,7 +94,7 @@ function assemble() {
 let normed = ''; // the day it was last done
 function norm() {
   normed = today(); metaLen = JSON.stringify({ ...D, sessions: 0, daily: 0 }).length;
-  heard = Feed.read(D, normed, { feed: FEED, off: offMarks() });
+  heard = Feed.read(D, normed, { feed: FEED, off: offMarks(), without: awayMarks() });
 }
 // Work it all out again from what the coach wrote, after something on this phone changed.
 let RAW = null; // what the coach wrote, as it came last. The copy on the phone can be older, when there was no room to save
@@ -733,10 +733,17 @@ const offMarks = () => { const m = keep.get('im_off'), from = ymd(addD(pd(today(
 const offDays = () => Object.keys(offMarks()).filter(d => d >= today()).sort();
 const offIn = n => { const [a, b] = weekRange(n); return offDays().filter(d => d >= a && d <= b); };
 function offSet(d) { const m = offMarks(); if (m[d]) delete m[d]; else m[d] = today(); keep.set('im_off', m); again(); }
+// Weeks without a bike or a pool, kept the same way: { week: { bike: the day you said so } }.
+const AWAY = { bike: 'No bike', swim: 'No pool' };
+const awayMarks = () => { const m = keep.get('im_away'), from = ymd(addD(pd(today()), -90)), o = {}; for (const [n, x] of Object.entries(m && typeof m === 'object' && !Array.isArray(m) ? m : {})) for (const k in AWAY) if (typeof x?.[k] === 'string' && x[k] >= from) (o[n] ??= {})[k] = x[k]; return o; };
+const awayIn = n => Object.keys(awayMarks()[n] || {});
+function awaySet(n, k) { const m = awayMarks(); if (m[n]?.[k]) delete m[n][k]; else (m[n] ??= {})[k] = today(); keep.set('im_away', m); again(); }
+const limited = n => offIn(n).length + awayIn(n).length > 0;
 // Seven taps, one for each day of the week. A day that has passed is locked.
 function offRow(n) {
-  const [a] = weekRange(n), t = today(), O = offIn(n);
-  return `<div class="ofr" role="group" aria-label="Days you can’t train">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = ymd(addD(pd(a), i)), on = O.includes(d); return `<button data-off="${d}" aria-pressed="${on}"${d < t ? ' disabled' : ''} aria-label="${esc(fd(d))}"><small>${esc(fd(d, { weekday: 'short' }))}</small><b>${pd(d).getDate()}</b></button>`; }).join('')}</div>`;
+  const [a, b] = weekRange(n), t = today(), O = offIn(n), W = awayIn(n);
+  return `<div><div class="ofr" role="group" aria-label="Days you can’t train">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = ymd(addD(pd(a), i)), on = O.includes(d); return `<button data-off="${d}" aria-pressed="${on}"${d < t ? ' disabled' : ''} aria-label="${esc(fd(d))}"><small>${esc(fd(d, { weekday: 'short' }))}</small><b>${pd(d).getDate()}</b></button>`; }).join('')}</div>
+    <div class="ofr two" role="group" aria-label="What is missing this week">${Object.entries(AWAY).map(([k, l]) => `<button data-away="${n}:${k}" aria-pressed="${W.includes(k)}"${b < t ? ' disabled' : ''}>${spIc(k)}<b>${l}</b></button>`).join('')}</div></div>`;
 }
 // The app's draft for a week the coach has not written. What the coach did write stays, the draft fills the rest.
 // This week's and the next one's are already among the sessions (Plan.standIn). The weeks after them are drawn up only when you look at them.
@@ -744,19 +751,19 @@ let DR = null;
 function draftOf(n) {
   if (D.drafts?.[n]) return D.drafts[n];
   const [a] = weekRange(n), t = today(); if (!a || a <= ymd(addD(pd(t), 7)) || !Coach.unwritten(D, n)) return null;
-  const off = offIn(n), key = [n, t, ...off].join('|');
+  const off = offIn(n), key = [n, t, ...off, ...awayIn(n)].join('|');
   if (DR?.key !== key || DR.d !== D) DR = { key, d: D, dr: Plan.draft(D, n, t, { off }) };
   return DR.dr && (DR.dr.sessions.length || DR.dr.dropped.length) ? DR.dr : null;
 }
 // What the draft changes against the season plan, with the reason once for all the sessions it holds for.
 function draftWhy(dr) {
   const list = L => { const G = new Map(); for (const [why, say] of L) G.set(why, [...(G.get(why) || []), say]); return `<ul class="drw">${[...G].map(([why, x]) => `<li><b>${esc(x.join('. '))}</b><small>${esc(why.replace(/\.$/, ''))}</small></li>`).join('')}</ul>`; };
-  return (dr.dropped.length ? list(dr.dropped.map(x => [x.why, `Left out: ${x.label}`])) : '') + (dr.changes.length ? `<details class="rmr"${ddKeep('drw')}><summary>Why it is not exactly the season plan</summary>${list(dr.changes.map(c => [c.why, `${c.label} ${c.to} min, not ${c.from}`]))}</details>` : '');
+  return (dr.dropped.length ? list(dr.dropped.map(x => [x.why, `Left out: ${x.label}`])) : '') + (arr(dr.notes).length ? `<ul class="drw">${dr.notes.map(x => `<li><b>${esc(x)}</b></li>`).join('')}</ul>` : '') + (dr.changes.length ? `<details class="rmr"${ddKeep('drw')}><summary>Why it is not exactly the season plan</summary>${list(dr.changes.map(c => [c.why, `${c.label} ${c.to} min, not ${c.from}`]))}</details>` : '');
 }
 function draftCard(n, dr) {
   const told = toldAt('week:' + n), some = dr.have.length;
   return `<section class="card drc"><div class="drh">${ico(DRAFT, 'var(--tint)', 26)}<div><b>${dr.outline ? 'An outline' : some ? 'Partly written' : 'The app’s draft'}</b><p>${dr.outline ? 'The season plan, laid out on days. The coach writes the real week closer to it, after what you have done.' : `${some ? 'The coach has started this week. The app drafted the rest' : 'The coach has not written this week yet. This is a draft'} from the season plan, your last weeks and our rules.`}</p></div></div>
-    <p class="drq">Not free on a day? Tap it and the week moves.</p>${offRow(n)}
+    <p class="drq">Not free on a day, or no bike or pool this week? Tap it and the week changes.</p>${offRow(n)}
     ${dr.outline ? '' : `<button class="btn"${ddA('tell:week:' + n).replace(' role="button" tabindex="0"', '')}>${told ? `✓ Copied at ${esc(told)} · open again` : 'Send it to the coach'}</button>`}${draftWhy(dr)}</section>`;
 }
 // The week as seven columns. Height = time, full = done, pale = planned, grey = skipped.
@@ -800,7 +807,7 @@ const scoreTxt = s => { const g = gradeOf(s), v = s.status === 'done' && !isExtr
 // One session in a list: what it is, its numbers, and the time against the plan.
 function wkRow(s, n, tag) {
   const st = s.status || 'planned', off = st === 'skipped' || st === 'moved', k = Coach.weekOfSes(D, s), dn = st === 'done', len = isStrength(s) ? (isNum(s.actual?.min) && dn ? `${Math.round(s.actual.min)} min` : s.planned_min ? `${s.planned_min} min` : '') : lenTxt(s), q = dn ? quotaTxt(s) : '', late = st === 'planned' && (s.date < today() || (s.date === today() && s.start && Coach.toMin(s.start) + (s.planned_min || 60) < nowMin() - 120));
-  const sub = [scoreTxt(s), ...[off ? [cap1(st), s.note].filter(Boolean).join(' · ') : aimOf(s), k !== n && k != null && !s.draft ? `counts for week ${k}` : '', late ? 'nothing logged yet' : ''].map(esc)].filter(Boolean).join(' · ');
+  const sub = [scoreTxt(s), ...[off ? [cap1(st), s.note].filter(Boolean).join(' · ') : aimOf(s), k !== n && k != null && !s.draft ? `counts for week ${k}` : '', late ? 'nothing logged yet' : '', st === 'planned' && !late && awayIn(n).includes(s.sport) ? `you marked ${AWAY[s.sport].toLowerCase()} this week` : ''].map(esc)].filter(Boolean).join(' · ');
   return `<div class="wkr${off ? ' x' : ''}"${ddA('s:' + sesId(s))}>${spIc(s.sport, 1)}<div><b><u>${esc(titleOf(s))}</u>${star(s)}${tag ? '<span class="dtg">Draft</span>' : ''}</b>${sub ? `<small>${sub}</small>` : ''}</div><em>${st === 'planned' && s.start ? `${esc(s.start)}<small>${esc(len)}</small>` : `${esc(len)}${q ? `<small>of ${esc(q)}</small>` : ''}`}</em></div>`;
 }
 // A day's food in one quiet line: what was eaten, or the plan for a day ahead. The day itself opens the rest.
@@ -815,7 +822,7 @@ function weekDays(n, T, L, days, dr) {
       <div>${A.map(s => wkRow(s, n, some && s.draft)).join('') || `<p class="wrs">${o ? 'Not free' : L.length ? 'Rest' : '—'}</p>`}${o && A.length ? '<p class="wko">You marked this day as not free</p>' : ''}${foodLine(x, d)}</div></div>`; };
   const moved = T.ss.filter(s => s.date < a || s.date > b), open = !dr && b >= t && T.ss.some(s => s.status === 'planned' && s.date >= t && !isExtra(s));
   return `<h2>Days</h2><section class="card wdl">${days.map(day).join('')}${moved.length ? `<div class="wd1"><div class="wdd"><small>Moved</small></div><div>${moved.map(s => wkRow({ ...s, note: [fd(s.date), s.note].filter(Boolean).join(' · ') }, n)).join('')}</div></div>` : ''}</section>
-    ${open ? `<button class="lnkb sm"${ddA('tell:off:' + n).replace(' role="button" tabindex="0"', '')}>${O.length ? `Not free: ${esc(O.map(d => fd(d, { weekday: 'short' })).join(', '))} · see what moves` : 'Can’t train on a day?'}</button>` : ''}`;
+    ${open ? `<button class="lnkb sm"${ddA('tell:off:' + n).replace(' role="button" tabindex="0"', '')}>${limited(n) ? `${esc([O.length ? `Not free: ${O.map(d => fd(d, { weekday: 'short' })).join(', ')}` : '', ...awayIn(n).map(k => AWAY[k])].filter(Boolean).join(' · '))} · see what changes` : 'Not free on a day? No bike or pool?'}</button>` : ''}`;
 }
 // The coach's week against the plan's rules. Only the coach can change it, so there is one button that asks.
 function rulesCard(n) {
@@ -829,7 +836,7 @@ function weekCheckCard(n) {
   const nx = K.next, hrsN = nx && isNum(nx.hours) ? ` (${hh(nx.hours)})` : '', calm = 'var(--yellow)', good = 'var(--green)';
   const WORD = { run: 'run', bike: 'bike', swim: 'swim' }, join = andList, cap = x => x.replace(/^./, c => c.toUpperCase());
   // What a sport that repeats does next week: the long session it missed, else the same volume.
-  const again = L => L.map(sp => { const x = K.sports.find(y => y.sp === sp); return x?.lost ? `The ${hm(x.lost.planned_min)} long ${sp === 'run' ? 'run' : 'ride'} comes again` : `The ${WORD[sp]} repeats this week’s volume`; }).join('. ') + '.';
+  const again = L => L.map(sp => { const x = K.sports.find(y => y.sp === sp); return x?.away ? `This week’s ${sp === 'bike' ? 'rides come' : 'swims come'} again` : x?.lost ? `The ${hm(x.lost.planned_min)} long ${sp === 'run' ? 'run' : 'ride'} comes again` : `The ${WORD[sp]} repeats this week’s volume`; }).join('. ') + '.';
   const part = L => [`${cap(join(L.map(x => WORD[x])))} ${L.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, good, `${again(L)} The other sports follow the plan.`];
   const rep = K.repeat.map(x => x.sp), why = K.call?.why ? ` Reason: ${K.call.why}.` : '', light = `Next week is lighter by plan${hrsN}.`;
   // Once the coach has closed the week, that decision is the headline. The checks stay below it.
@@ -2126,7 +2133,7 @@ function basisRows(T) {
   const K = T?.kcal_in, src = String(T?.kcal_basis || '').replace(/\([^)]*\)/g, '').replace(/^.*?=\s*(?=\d[\d,]*\s*resting)/i, '').split(/;|\.\s|\.$/)[0], num = v => +v.replace(/,/g, '');
   const R = src.split(/\s\+\s/).map(p => p.split(/,(?!\d)/)[0].trim()).filter(Boolean).map(p => {
     const a = /^(\d[\d,]*)\s+(?!(?:min|m|km)\b)([a-z].*)$/i.exec(p), b = /^(.*?[a-z].*?)(?:\s*x\s*[\d.]+)?\s*[=~]?\s*(\d[\d,]*)$/i.exec(p), l = (a ? a[2] : b ? b[1] : p).trim(), v = a ? num(a[1]) : b ? num(b[2]) : null;
-    return /^rest/i.test(l) ? { k: 'rest', l: 'Resting', v } : /^(base|moving)/i.test(l) ? { k: 'base', l: /30-day/.test(T.kcal_basis) ? 'Moving around, 30-day average' : 'Moving around', v } : { k: 'train', l: cap1(l), v };
+    return /^rest/i.test(l) ? { k: 'rest', l: 'Resting', v } : /^(base|moving)/i.test(l) ? { k: 'base', l: /30-day/.test(T.kcal_basis) ? `Moving around, 30-day average${(/average( of (?:training|rest) days)/.exec(T.kcal_basis) || ['', ''])[1]}` : 'Moving around', v } : { k: 'train', l: cap1(l), v };
   });
   if (!isNum(K) || R.length < 2 || R[0].k !== 'rest') return null;
   const no = R.filter(r => r.v == null), sum = R.reduce((t, r) => t + (r.v || 0), 0);
@@ -2459,18 +2466,18 @@ function tellMsg(k) {
   const nk = /^(food|eat|burn)(?::(.+))?$/.exec(k);
   if (nk) return Coach.tellText(nk[1], { ...f, date: nk[2], time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
   if (k.startsWith('week:')) { const dr = draftOf(+k.slice(5)); return dr ? Plan.draftText(dr, today()) : ''; }
-  if (k.startsWith('off:')) { const n = +k.slice(4), O = offIn(n); return O.length ? Plan.reflowText(Plan.reflow(D, n, today(), O)) : 'Tap the days that are not free.'; }
+  if (k.startsWith('off:')) { const n = +k.slice(4), O = offIn(n); return limited(n) ? Plan.reflowText(Plan.reflow(D, n, today(), O)) : 'Tap what you can’t do this week.'; }
   if (k === 'fix') return Coach.tellText('fix', { items: waiting().map(x => x.text) });
   if (k === 'rules') return Coach.tellText('rules', { items: Coach.rulesList(D, today()).flatMap(g => g.items.map(x => `${x.k}: ${x.v}`)) });
   if (k.startsWith('foods:')) { const d = k.slice(6); return Coach.tellText('foods', { date: d, items: mealsOf(D.daily.find(x => x.date === d)).filter(m => !foodsOf(m).length).map(m => `${m.name || 'Meal'}${m.time ? ` (${m.time})` : ''}${m.items ? `: ${m.items}` : ''}`) }); }
   return Coach.tellText(k, f);
 }
-const tellReady = k => { const f = tellState(k); return k === 'fix' || k === 'rules' || (k.startsWith('week:') && !!draftOf(+k.slice(5))) || (k.startsWith('off:') && offIn(+k.slice(4)).length > 0) || /^(eat|burn)(:|$)/.test(k) || k.startsWith('foods:') || (isFood(k) ? arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
+const tellReady = k => { const f = tellState(k); return k === 'fix' || k === 'rules' || (k.startsWith('week:') && !!draftOf(+k.slice(5))) || (k.startsWith('off:') && limited(+k.slice(4))) || /^(eat|burn)(:|$)/.test(k) || k.startsWith('foods:') || (isFood(k) ? arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
 // Where the sessions of a day that is not free can go by our rules, and what is better left out.
 function moveList(n) {
-  const O = offIn(n); if (!O.length) return ''; const R = Plan.reflow(D, n, today(), O), day = d => fd(d, { weekday: 'short', day: 'numeric' });
+  const O = offIn(n); if (!limited(n)) return ''; const R = Plan.reflow(D, n, today(), O), day = d => fd(d, { weekday: 'short', day: 'numeric' });
   const row = (s, t) => `<div class="wkr"${ddA('s:' + sesId(s))}>${spIc(s.sport, 1)}<div><b>${esc(titleOf(s))}${star(s)}</b><small>${t}</small></div></div>`;
-  return `<div class="mvl">${R.moves.map(m => row(m.s, `${esc(day(m.s.date))} → <b>${esc(day(m.to))}</b>`)).join('')}${R.drops.map(m => row(m.s, Coach.isLong(m.s) ? 'Left out. It comes again next week' : 'Left out. Nothing to make up')).join('')}${R.moves.length || R.drops.length ? '' : '<p class="sub">Nothing has to move.</p>'}</div>`;
+  return `<div class="mvl">${R.moves.map(m => row(m.s, `${esc(day(m.s.date))} → <b>${esc(day(m.to))}</b>`)).join('')}${R.drops.map(m => row(m.s, m.away ? `Left out, ${AWAY[m.away].toLowerCase()} this week` : Coach.isLong(m.s) ? 'Left out. It comes again next week' : 'Left out. Nothing to make up')).join('')}${R.moves.length || R.drops.length ? '' : '<p class="sub">Nothing has to move.</p>'}</div>`;
 }
 function ddTell(k) {
   const f = tellState(k), s = k.startsWith('s:') ? findSes(k.slice(2)) : null; if (k.startsWith('s:') && !s) return '<div class="empty">This session is no longer in the data.</div>';
@@ -2491,8 +2498,8 @@ function ddTell(k) {
   else if (k.startsWith('foods:')) { head = ddH('Ask for the breakdown', 'Values for each food, for all the meals of that day that don’t have them'); body = ''; }
   else if (k === 'rules') { head = ddH('Send the rules to the coach', 'The coach compares them with the rules it saved'); body = ''; }
   else if (k === 'fix') { head = ddH('Ask the coach to fix it', 'The app found these on its own'); body = ''; }
-  else if (k.startsWith('week:')) { const n = +k.slice(5); head = ddH(`Week ${n} for the coach`, 'The coach checks your calendar and writes it'); body = `<div class="tq"><span>Days you can’t train</span>${offRow(n)}</div>`; }
-  else if (k.startsWith('off:')) { const n = +k.slice(4); head = ddH('Days you can’t train', 'Tap them. The app finds the best place for what was there'); body = offRow(n) + moveList(n); }
+  else if (k.startsWith('week:')) { const n = +k.slice(5); head = ddH(`Week ${n} for the coach`, 'The coach checks your calendar and writes it'); body = `<div class="tq"><span>What you can’t do this week</span>${offRow(n)}</div>`; }
+  else if (k.startsWith('off:')) { const n = +k.slice(4); head = ddH('What you can’t do this week', 'Tap a day that is not free, or the bike or pool that is missing'); body = offRow(n) + moveList(n); }
   else return '<div class="empty">Nothing to show.</div>';
   const ok = tellReady(k), told = toldAt(tellKey(k));
   return head + `<div class="tell">${body}<div class="tq"><span>Your message</span><pre class="tmsg" id="tmsg" tabindex="0">${esc(tellMsg(k))}</pre></div>
@@ -2624,6 +2631,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.tf || t.dataset.tcopy) return tellClick(t);
   if (t.dataset.ddgo) return ddGo(t.dataset.ddgo);
   if (t.dataset.off) { offSet(t.dataset.off); render(); return; }
+  if (t.dataset.away) { const [n, k] = t.dataset.away.split(':'); awaySet(+n, k); render(); return; }
   if ('own' in t.dataset) { ownSet(t.dataset.own, !!t.dataset.on); render(); return; }
   if (t.dataset.rdone) { const id = t.dataset.rdone; readSet(id, !readLog().read[id]); render(); }
   else if (t.dataset.hm) { HS.m = t.dataset.hm; render(); }
@@ -2799,7 +2807,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701011957';
+const APP_V = '202701012045';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

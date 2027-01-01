@@ -14,15 +14,16 @@ const texts = L => L.map(x => x.text), find = (D, d, sp) => D.sessions.find(s =>
 
 // ---------- the season ----------
 t('the sample is a full season with nothing missing, on every day of the week', () => { for (const d of D7) { const D = load(raw(d), d); assert.deepEqual(texts(C.dataCheck(D, d, 600)), [], d); assert.deepEqual([8, 9, 10].flatMap(n => texts(P.audit(D, n, d))), [], d); assert.equal(D.weeks.length, 52); } });
-// Every week is planned from the weeks before it, then done, until the last one. Once with no trouble, once with days that are not free, once with hard sessions that went too hard.
-for (const mode of ['clean', 'one day off', 'two days off', 'too hard']) t(`43 weeks in a row keep every rule: ${mode}`, () => {
+// Every week is planned from the weeks before it, then done, until the last one. Once with no trouble, once with days that are not free, once with hard sessions that went too hard, once with weeks that have no bike or no pool.
+for (const mode of ['clean', 'one day off', 'two days off', 'too hard', 'no bike or no pool']) t(`43 weeks in a row keep every rule: ${mode}`, () => {
   const D = load(raw()); D.sessions = D.sessions.filter(s => !s.draft); let seed = 3; const r = () => (seed = seed * 16807 % 2147483647) / 2147483647, done = s => { s.status = 'done'; s.actual = { min: s.planned_min, km: s.planned_km, avg_hr: s.sport === 'run' ? 148 : 128 }; if (C.kindOf(s) === 'quality') s.review = { verdict: mode === 'too hard' && r() < .4 ? 'harder' : 'on_target' }; };
   D.sessions.filter(s => s.status === 'planned').forEach(done); const wrong = [];
   for (const w of D.weeks.filter(w => w.week > 10)) {
+    if (mode === 'no bike or no pool') { const q = r(); D.without = { ...D.without, ...(q < .35 ? { [w.week]: { [q < .2 ? 'bike' : 'swim']: DAY } } : {}) }; P.steps(D, shift(w.start, -1)); }
     const off = Array.from({ length: mode === 'one day off' ? 1 : mode === 'two days off' ? 2 : 0 }, () => shift(w.start, Math.floor(r() * 7))), day = shift(w.start, -1), dr = P.draft(D, w.week, day, { off }), min = dr.sessions.filter(s => s.sport !== 'rings').reduce((x, s) => x + s.planned_min, 0);
     D.sessions.push(...dr.sessions.map(({ draft, ...s }) => s)); D.sessions.sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
     wrong.push(...texts(P.audit(D, w.week, day)).filter(x => !off.length || !/only|no ride|no run|no swim|no strength|hard session|not planned/.test(x)).map(x => `W${w.week} ${x}`)); // with days missing something has to give, but never a limit
-    if (dr.cap && min > dr.cap + 1) wrong.push(`W${w.week}: ${min} min is over the limit of ${dr.cap}`); for (const s of dr.sessions) if (off.includes(s.date)) wrong.push(`W${w.week}: ${s.title} on a day that is not free`);
+    if (dr.cap && min > dr.cap + 1) wrong.push(`W${w.week}: ${min} min is over the limit of ${dr.cap}`); for (const s of dr.sessions) { if (off.includes(s.date)) wrong.push(`W${w.week}: ${s.title} on a day that is not free`); if (P.away(D, w.week).includes(s.sport)) wrong.push(`W${w.week}: ${s.title} without a ${s.sport}`); }
     D.sessions.filter(s => s.date >= w.start && s.date <= w.end && s.status === 'planned').forEach(done);
   }
   assert.deepEqual(wrong, []);
@@ -35,6 +36,28 @@ t('two sessions written: they stay, the rest is filled in. Four are a week. One 
   const row = (i, sport, type, m, x = {}) => ({ date: D7[i], start: '18:00', sport, type, planned_min: m, status: 'planned', ...x }), run = (...L) => { const D = from(raw(SUN), SUN); D.sessions.push(...L); return load(D, SUN); };
   const two = run(row(1, 'run', 'easy_run', 45), row(3, 'bike', 'easy_ride', 50)); assert.equal(two.sessions.filter(s => s.draft && s.date <= D7[6]).length, 6); assert.equal(two.sessions.filter(s => s.date === D7[1] && s.sport === 'run' && !s.draft).length, 1);
   assert.equal(draftLine(run(row(0, 'swim', 'swim', 40), row(1, 'run', 'easy_run', 45), row(3, 'bike', 'easy_ride', 50), row(6, 'run', 'long_run', 65))), ''); assert.equal(draftLine(run(row(1, 'run', 'easy_run', 45, { status: 'skipped', note: 'Sick' }))), '');
+});
+// ---------- a week without a bike or a pool ----------
+const NO = (x, day = SUN) => ({ 10: Object.fromEntries(x.map(k => [k, day])) }), sp10 = (D, sp) => D.sessions.filter(s => s.draft && s.sport === sp && s.date >= SUN && s.date <= D7[6]), written = D => { D.sessions.forEach(s => delete s.draft); return D; };
+t('no bike: the rides go, nothing comes in their place, and the runs and swims stay as they were', () => {
+  const A = load(from(raw(SUN), SUN), SUN), B = load(from(raw(SUN), SUN), SUN, { without: NO(['bike']) }), min = (D, sp) => sp10(D, sp).reduce((a, s) => a + s.planned_min, 0), dr = B.drafts[10];
+  assert.ok(min(A, 'bike') > 0); assert.equal(sp10(B, 'bike').length, 0); for (const sp of ['run', 'swim', 'rings']) assert.equal(sp10(B, sp).length, sp10(A, sp).length, sp); assert.ok(min(B, 'run') >= min(A, 'run')); assert.ok(dr.total < A.drafts[10].total);
+  const msg = P.draftText(dr, SUN); assert.match(msg, /I have no bike in week 10\. Left out, and nothing replaces them: both rides/); assert.match(msg, /bike repeats \(no bike available\)/); assert.doesNotMatch(msg, /"sport":"bike"/); assert.equal(C.weekCall({ coach_log: [{ date: DAY, change: 'Week 10 closed: 200 of 200 min (100%), 0 off mornings. Decision: as planned, bike repeats (no bike available).' }] }, 10).sports.join(), 'bike');
+  assert.deepEqual(texts(P.audit(written(B), 10, SUN)), []);
+});
+t('no pool: the swims go, both together leave runs and strength, and the rest keeps every rule', () => { for (const no of [['swim'], ['bike', 'swim']]) { const D = load(from(raw(SUN), SUN), SUN, { without: NO(no) }); for (const k of no) assert.equal(sp10(D, k).length, 0); assert.equal(sp10(D, 'run').length, 2); assert.deepEqual(texts(P.audit(written(D), 10, SUN)), []); assert.equal(C.unwritten(D, 10), false); } });
+t('the hard session goes to the run when it was the ride’s turn, and a test waits for a week that has the bike', () => {
+  for (const w of raw().weeks.filter(w => w.week > 10 && !w.recovery_week)) { const D = load(raw()); if (!P.hardOf(D, w.week).includes('bike')) continue; D.sessions = D.sessions.filter(s => !s.draft); D.without = { [w.week]: { bike: DAY } }; assert.deepEqual(plain(P.hardOf(D, w.week)), ['run']); const d = P.draft(D, w.week, shift(w.start, -1)); assert.ok(d.sessions.some(s => s.sport === 'run' && /quality|test/.test(s.type)), `W${w.week}`); assert.match(d.notes[0], /the run/i); }
+  const D0 = load(raw()), x = D0.tests.find(x => !x.done && /FTP/i.test(x.test) && x.week > 10), E = load(raw(), DAY, { without: { [x.week]: { bike: DAY }, [x.week + 1]: { bike: DAY } } }), y = E.tests.find(y => y.waits); assert.equal(y.week, x.week + 2); assert.ok(!P.testsOf(E, x.week).includes('FTP')); assert.ok(P.draft(E, x.week, shift(DAY, 1)).notes.some(s => s.includes(`FTP test waits for week ${x.week + 2}`)));
+});
+t('said on Tuesday: only what was still ahead goes, and a written week says what to skip', () => {
+  const was = draftLine(load(from(raw(), SUN))).split('\n'), D = load(from(raw(), SUN), DAY, { without: NO(['swim'], D7[2]) }), now = draftLine(D).split('\n'), past = L => L.filter(x => x < D7[2]); assert.deepEqual(past(now), past(was)); assert.ok(!now.some(x => x >= D7[2] && / swim /.test(x))); assert.deepEqual(plain(D.drafts[10].away), ['swim']);
+  const W = load(raw(SUN), SUN, { without: NO(['bike']) }), R = P.reflow(W, 10, SUN, []); assert.equal(R.drops.length, W.sessions.filter(s => s.sport === 'bike' && s.status === 'planned' && s.date >= SUN && s.date <= D7[6]).length); assert.ok(R.drops.length); assert.equal(R.moves.length, 0); assert.match(P.reflowText(R), /I have no bike in week 10[^]*Skip .*reason: no bike, no make-up/);
+});
+t('after it that sport takes the step it missed, and the others go on', () => {
+  const next = without => { const D = load(from(raw(SUN), SUN), SUN, { without }); D.sessions.forEach(s => { if (s.date >= SUN && s.date <= D7[6]) { delete s.draft; s.status = 'done'; s.actual = { min: s.planned_min, km: s.planned_km, avg_hr: s.sport === 'run' ? 148 : 128 }; } }); D.sessions = D.sessions.filter(s => !s.draft); D.drafts = {}; return D; }, A = next({}), B = next(NO(['bike'])), a = P.volume(A, 11, D7[6]), b = P.volume(B, 11, D7[6]), ten = A.weeks.find(w => w.week === 10);
+  assert.ok(b.m.long_ride <= ten.slot_minutes.long_ride && b.m.midweek_ride <= ten.slot_minutes.midweek_ride); assert.ok(b.m.long_ride >= ten.slot_minutes.long_ride * .7, 'the week after is not squeezed'); assert.equal(b.m.long_run, a.m.long_run); assert.ok(b.cap >= a.cap * .9, `${b.cap} against ${a.cap}`);
+  const K = C.weekCheck(B, 10, shift(D7[6], 1)); assert.equal(K.verdict, 'part'); assert.equal(K.repeat.map(x => x.sp).join(), 'bike'); assert.match(K.rows.find(r => r.sp === 'bike').need, /No bike this week/);
 });
 t('the coach is asked for the week once, not for each drafted session', () => { const L = texts(C.dataCheck(load(from(raw(), SUN)), DAY, 600)); assert.match(L[0], /^Week 10 has started but has no sessions$/); assert.ok(L.every(x => !/still marked planned/.test(x)), L.join('\n')); });
 
@@ -70,10 +93,16 @@ t('a day\u2019s burn is worked out here: rest, the average everyday movement of 
   for (let i = 1; i <= 40; i++) D.daily.push({ date: shift(DAY, -i), nutrition: { kcal_bmr: 2000, kcal_out: i > 30 ? 5000 : i % 2 ? 2300 : 2500 } });
   assert.equal(P.foodTarget(D, DAY).kcal_in, 2400);
   const ses = (d, calories) => ({ date: d, sport: 'run', type: 'easy_run', title: 'Run', status: 'done', actual: { min: 60, calories } }), y = D.daily[0];
-  y.nutrition.kcal_out = 2300 + 700; D.sessions.push(ses(y.date, 700 + 2000 / 24)); assert.equal(P.foodTarget(D, DAY).kcal_in, 2400); // training is not counted as everyday movement
+  y.nutrition.kcal_out = 2300 + 700; D.sessions.push(ses(y.date, 700 + 2000 / 24)); assert.equal(P.foodTarget(D, DAY).kcal_in, 2403); // one training day says nothing about a rest day
   y.nutrition.kcal_out = 4000; delete D.sessions.at(-1).actual.calories; assert.equal(P.foodTarget(D, DAY).kcal_in, 2403); // a day that can't be split is left out
   D.daily = D.daily.slice(0, 5); assert.equal(P.foodTarget(D, DAY).kcal_in, 2230); // too few days yet
   const E = raw(), x = E.daily.find(x => x.date === DAY) || E.daily[E.daily.push({ date: DAY }) - 1]; x.nutrition = { targets: { kcal_in: 2410, protein_g: 150, fat_g: 80, carbs_g: 272 } }; load(E); assert.equal(E.daily.find(x => x.date === DAY).nutrition.targets.by, 'site');
+});
+t('everyday movement has its own average for training days and for rest days', () => {
+  const D = raw(); D.sessions = []; D.daily = []; const run = (d, x) => D.sessions.push({ date: d, sport: 'run', type: 'easy_run', title: 'Run', planned_min: 60, ...x }), of = d => P.foodTarget(D, d).kcal_basis;
+  for (let i = 1; i <= 20; i++) { const d = shift(DAY, -i), on = i % 4 !== 0; D.daily.push({ date: d, nutrition: { kcal_bmr: 2000, kcal_out: on ? 2250 + 600 : 2100 } }); if (on) run(d, { status: 'done', actual: { min: 60, calories: 600 + 2000 / 24 } }); }
+  assert.match(of(DAY), /\+ 100 moving around \(30-day average of rest days\)/); run(DAY, { status: 'planned' }); assert.match(of(DAY), /\+ 250 moving around \(30-day average of training days\) \+ Run 600/); D.sessions.at(-1).status = 'skipped'; assert.match(of(DAY), /of rest days/);
+  D.daily = D.daily.slice(0, 15); assert.match(of(DAY), /\+ 220 moving around \(30-day average\)/); // three rest days are too few
 });
 t('broken rows of every kind do not stop the app', () => { const junk = [null, 5, 'x', [], {}, { date: DAY }, { date: DAY, sport: 7, workout: 'run', actual: 'done', review: [] }, { date: DAY, sport: 'run', status: 'done', actual: { laps: [null, 3, {}] }, workout: { steps: [null, 'x', {}] } }]; const D = raw(); D.sessions.push(...junk); D.daily.push(...junk, { date: shift(DAY, -1), nutrition: 'pizza' }, { date: shift(DAY, -2), nutrition: { meals: [null, 'x', { foods: [null, 'y'] }] } }); load(D); C.dataCheck(D, DAY, 600); P.audit(D, 10, DAY); for (const k of ['weeks', 'phases', 'tests', 'zones', 'baselines', 'coach_log', 'daily', 'sessions']) for (const v of [undefined, null, 'x', [], {}]) { const E = raw(); E[k] = v; load(E); C.dataCheck(E, DAY, 600); } });
 t('reading it twice is the same as reading it once', () => { const D = load(raw(), DAY, { off: { [D7[4]]: DAY } }), a = JSON.stringify(D); P.fill(D, DAY, { off: { [D7[4]]: DAY } }); assert.equal(JSON.stringify(D), a); const A = C.tidy(C.clean(raw())), b = JSON.stringify(A); assert.equal(JSON.stringify(C.tidy(A)), b); });
