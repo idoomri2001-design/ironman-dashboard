@@ -2779,13 +2779,13 @@ if (API) {
   });
   // New coach data shows up when the app comes back to the front, and every 10 minutes while open.
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastLoad > 60000 && localStorage.getItem(PWK)) apiLoad(true); });
-  setInterval(() => { if (!document.hidden && localStorage.getItem(PWK)) apiLoad(true); }, 600000);
+  setInterval(() => { if (!document.hidden && localStorage.getItem(PWK)) apiLoad(true); }, 300000);
 }
 
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701011809';
+const APP_V = '202701011812';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
