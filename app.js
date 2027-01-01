@@ -2075,7 +2075,7 @@ function burnNow(x) {
 const foodBar = (a, b, col) => { const lo = Math.min(a, b), d = Math.abs(a - b); return a || b ? `<div class="fbr" aria-hidden="true">${lo ? `<i style="flex:${lo}"></i>` : ''}${d ? `<i style="flex:${d};background:${col || 'none'}"></i>` : ''}</div>` : ''; };
 const planSay = g => Math.abs(g) < 50 ? 'to break even' : `to end ${kc(Math.abs(g))} ${g < 0 ? 'under' : 'over'}`;
 // One day of food, for today and for a day that is over: eaten against burned, what that leaves, and a ring for each macro. Until Garmin closes the day, burned is an estimate and says so.
-function foodNow(x, ideas) {
+function foodNow(x) {
   const n = x?.nutrition || {}, T = nutTargets(x), L = Coach.leftToEat(n, T), P = Coach.foodPlan(n), past = x.date < today(), b = nutBal(n), S = nutState(n), now = burnNow(x);
   if (!L && b == null && !isNum(n.kcal_in)) return '';
   const ate = isNum(n.kcal_in) ? n.kcal_in : past ? null : 0, out = isNum(n.kcal_out) ? n.kcal_out : null, goal = P?.kcal ?? L?.kcal, k = isNum(goal) && ate != null ? Math.round(goal - ate) : null, g = T.balance_kcal;
@@ -2083,11 +2083,10 @@ function foodNow(x, ideas) {
   const line = b != null ? `<b><i class="dt" style="background:${S.col}"></i>${S.label}</b>, ${kc(Math.abs(b))} kcal ${b < 0 ? 'under' : 'over'} what you burned.${isNum(g) && Math.abs(b - g) > 200 ? ` The plan was ${planSay(g)}.` : ''}${nutAssumed(n) ? ' Food is the coach’s average day, nothing was logged.' : ''}`
     : past ? (ate == null ? 'No food was logged.' : 'No balance, because the burned calories are missing.')
     : k == null ? '' : k > 50 ? `${kc(k)} kcal left of about ${kc(goal)}` : k >= -50 ? `✓ On target, about ${kc(goal)} kcal` : `${kc(-k)} kcal over the plan of ${kc(goal)}`;
-  const p = L?.macros.find(m => m.k === 'protein_g'), f = L?.macros.find(m => m.k === 'fat_g'), I = ideas && p && b == null ? Coach.proteinIdeas(p.left, f?.left) : [], mac = L && (!past || MAC.some(([k]) => isNum(n[k])));
+  const mac = L && (!past || MAC.some(([k]) => isNum(n[k])));
   return `<div class="eb"><div><b>${ate == null ? '—' : kc(ate)}</b><small>kcal eaten${nutAssumed(n) ? ', est.' : ''}</small></div><div${out != null || now ? '' : ' class="est"'}><b>${burn[0]}</b><small>${burn[1]}</small></div></div>
     ${b != null ? foodBar(n.kcal_in, out ?? n.kcal_in - b, S.st === 'balanced' ? 'color-mix(in srgb,var(--green) 45%,transparent)' : S.col) : ate != null && isNum(goal) ? foodBar(ate, goal, ate > goal ? 'var(--bike)' : '') : ''}${line ? `<p class="ebs">${line}</p>` : ''}
-    ${mac ? `<div class="mrs">${L.macros.map(m => macRing(past && !isNum(n[m.k]) ? null : m.v, m.t, esc(m.l), MAC.find(([k]) => k === m.k)[2], !past && b == null)).join('')}</div>` : ''}
-    ${I.length ? `<p class="lfk">For protein: ${esc(I.map(i => `${i.food} (${i.p} g)`).join(', '))}.</p>` : ''}`;
+    ${mac ? `<div class="mrs">${L.macros.map(m => macRing(past && !isNum(n[m.k]) ? null : m.v, m.t, esc(m.l), MAC.find(([k]) => k === m.k)[2], !past && b == null)).join('')}</div>` : ''}`;
 }
 // One macro as a ring: grams eaten in the middle, the ring filled toward the target. left: say what is left or over instead of the target.
 function macRing(v, tg, l, c, left) {
@@ -2105,7 +2104,7 @@ function nutTodayCard() {
   const x = nutView().find(x => x.date === today()), n = x.nutrition, b = nutBal(n), S = nutState(n);
   const head = '<h2>Food <a class="h2s" href="#food">Details ›</a></h2>';
   if (b != null && !x.empty) return `${head}<a class="card nt" href="#food" style="margin-top:0"><div><small>Today is closed</small><b style="color:${S?.col || 'var(--ink)'}">${S ? S.label : 'Logged'} <span>${sgn(b)} kcal${nutAssumed(n) ? ' · estimate' : ''}</span></b><small>${kc(n.kcal_in)} eaten · ${kc(n.kcal_out)} burned</small></div><i>›</i></a>`;
-  const body = foodNow(x, new Date().getHours() >= 15); if (!body) return '';
+  const body = foodNow(x); if (!body) return '';
   return `${head}<section class="card lf" data-href="#food">${body}${foodActs()}</section>`;
 }
 // Where a calorie target comes from, line by line. The coach writes it as one sentence: "2000 resting + 200 base + long run 60 min x 11 = 660; total 2860".
@@ -2240,7 +2239,7 @@ function scrFood() {
   const ds = nutView();
   if (!ds.length) return `<h1>Nutrition</h1><div class="card nempty"><svg class="ne" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 8h3"/></svg><b>No nutrition data yet</b><p>Tell the coach what you eat. Your meals, calories and balance show up here.</p></div>`;
   const i = nutCur(ds), x = ds[i], n = x.nutrition, t = today(), isT = x.date === t, isF = x.date > t, yd = ymd(addD(pd(t), -1)), tm = ymd(addD(pd(t), 1)), M = mealsOf(x), nx = isT ? ds.find(d => d.date === tm) : null, nP = Coach.foodPlan(nx?.nutrition), nS = nx ? D.sessions.filter(s => s.date === tm && s.status === 'planned').map(s => [titleOf(s), quotaTxt(s)].filter(Boolean).join(' ')) : [];
-  const day = isT ? 'Today' : x.date === yd ? 'Yesterday' : x.date === tm ? 'Tomorrow' : fd(x.date, { weekday: 'long' }), body = isF ? '' : foodNow(x, isT && new Date().getHours() >= 15);
+  const day = isT ? 'Today' : x.date === yd ? 'Yesterday' : x.date === tm ? 'Tomorrow' : fd(x.date, { weekday: 'long' }), body = isF ? '' : foodNow(x);
   return `<div class="wnav"><button data-nmove="-1" aria-label="Previous day"${i <= 0 ? ' disabled' : ''}>‹</button><div class="mid"><b>${esc(day)}</b><span class="sub">Nutrition, ${esc(fd(x.date, { day: 'numeric', month: 'long' }))}</span></div><button data-nmove="1" aria-label="Next day"${i >= ds.length - 1 ? ' disabled' : ''}>›</button></div>
   ${isT ? '' : `<button class="lnkb sm wbk" data-nday="${t}">Back to today</button>`}
   ${isF ? foodAhead(x) : `<section class="card lf">${x.empty && !isT ? '<p class="ebs">Nothing was logged on this day. Ask the coach to add it.</p>' : body || '<p class="ebs">Nothing logged yet. Send the coach what you eat, and it shows up here.</p>'}${n.note ? `<p class="lfk">${esc(n.note)}</p>` : ''}${foodActs(x.date)}${whyKcal(x)}</section>`}
@@ -2781,7 +2780,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701011649';
+const APP_V = '202701011708';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

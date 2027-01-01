@@ -835,15 +835,6 @@ const Coach = (() => {
     const sum = MACROS.every(([k]) => isNum(t[k])) ? MACROS.reduce((a, [k, , c]) => a + t[k] * c, 0) : null, own = isNum(t.kcal_in) ? t.kcal_in : isNum(t.kcal) ? t.kcal : null, kcal = own ?? sum;
     return macros.length ? { macros, kcal, kcalLeft: isNum(kcal) ? Math.round(kcal - eaten('kcal_in')) : null, fromMacros: own == null && sum != null } : null;
   }
-  // Fish, eggs, dairy and plants. Protein and fat in grams for a normal portion (rounded food-table values).
-  const FOODS = [['a can of tuna in water', 26, 1], ['250 g cottage cheese', 27, 12], ['a protein shake', 24, 2], ['200 g Greek yogurt', 18, 4], ['150 g white fish', 30, 2], ['150 g salmon', 33, 20], ['200 g tofu', 28, 16], ['3 eggs', 19, 15], ['a can of sardines', 22, 12], ['a bowl of lentils', 18, 1]];
-  // Two ideas that close the protein gap without passing the fat that is left.
-  function proteinIdeas(left, fatLeft) {
-    if (!isNum(left) || left < 15) return [];
-    const lean = isNum(fatLeft) && fatLeft < 15, ok = FOODS.filter(f => !lean || f[2] <= 4);
-    return ok.sort((a, b) => Math.abs(left / 2 - a[1]) - Math.abs(left / 2 - b[1])).slice(0, 3).map(f => ({ food: f[0], p: f[1] }));
-  }
-
   // Does the food follow the training? The days of the last two weeks, from the most burned to the least, in two halves: how each half ended against what was burned.
   function foodFollow(D, t) {
     const L = arr(D.daily).filter(x => x.date < t && x.date >= shift(t, -14) && isNum(x.nutrition?.kcal_in) && isNum(x.nutrition?.kcal_out) && arr(x.nutrition.meals).length).map(x => ({ out: x.nutrition.kcal_out, bal: x.nutrition.kcal_in - x.nutrition.kcal_out - (isNum(x.nutrition.targets?.balance_kcal) ? x.nutrition.targets.balance_kcal : 0) })).sort((a, b) => b.out - a.out);
@@ -1116,7 +1107,7 @@ const Coach = (() => {
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
-    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, tidySession, lapName, MICROS, wrote, unwritten, own, hasMorning, readTopics, readShown, pickRead, proteinIdeas,
+    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, tidySession, lapName, MICROS, wrote, unwritten, own, hasMorning, readTopics, readShown, pickRead,
     insights, wrongPace, owed, dataCheck, selfFixed, secOf, segments, rulesList, tellText
   };
 })();
