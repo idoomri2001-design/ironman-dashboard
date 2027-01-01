@@ -291,6 +291,7 @@ const Plan = (() => {
       if (day.filter(y => !y.brick).length >= 2 && !x.brick && day.every(y => sesId(y.s) < sesId(s))) add(s, `${dDay(s.date)} has ${day.length + 1} sessions. Two is the most`);
       if (x.legs && next.some(keyItem)) add(s, `${name(s)} loads the legs the day before ${say(next.find(keyItem))}`);
       if (x.long && s.sport === 'bike' && isNum(s.planned_min)) { const B = best30(D, 'bike', s.date, mins); if (B && s.planned_min > B + STEP.ride + 2) add(s, `${name(s)} is ${Math.round(s.planned_min - B)} min longer than any ride of the last 30 days. The rule is up to ${STEP.ride}`); }
+      if (s.sport === 'run' && s.date > shift(t, 7)) { const j = Coach.longJump(D, s); if (j) add(s, `${name(s)} is ${j.over}% longer than any run in the 30 days before it (${j.min} min). The rule is up to ${Coach.WEEK.long}%`); } // the next 7 days are in Coach.dataCheck
       if (s.sport === 'swim' && !isTest(s) && !w.recovery_week) { const M = best30(D, 'swim', s.date, metres), v = metres(s); if (M && v && v > M + STEP.swimM + 50) add(s, `${name(s)} is ${v - M} m longer than any swim of the last 30 days. The rule is up to ${STEP.swimM}`); }
     }
     const W = weekSes(D, n).filter(s => !isExtra(s)), have = W.filter(s => s.status !== 'skipped' || s.date < t), cnt = sp => have.filter(s => s.sport === sp && typeOf(s) !== 'brick_run').length;

@@ -68,7 +68,9 @@ const Feed = (() => {
   }
 
   function merge(D, F, t) {
-    if (!F || (!arr(F.days).length && !arr(F.acts).length)) return D;
+    if (!F) return D;
+    D.feed = { at: F.at || null, last: F.last || null, problem: F.problem || null, broken: arr(F.broken), from: F.from || null }; // how the connection is doing, also when nothing came yet
+    if (!arr(F.days).length && !arr(F.acts).length) return D;
     const from = F.from || '9999', skip = new Set(arr(D.ignore_activities).map(String)), week = s => s.week ?? Coach.weekOf(D, s.date);
     const acts = arr(F.acts).filter(a => a && a.id && a.date && a.date <= t && a.sec > 0 && !skip.has(String(a.id))).map(a => ({ ...a, id: String(a.id) })).sort((x, y) => (x.date + x.start).localeCompare(y.date + y.start));
     const got = pair(D, acts), by = new Map([...got].map(([a, s]) => [s, a]));
@@ -92,7 +94,6 @@ const Feed = (() => {
       if (Object.keys(x).some(k => k !== 'date' && k !== 'feed')) days.set(g.date, x);
     }
     D.daily = [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
-    D.feed = { at: F.at || null, last: F.last || null, problem: F.problem || null, broken: arr(F.broken), from: F.from || null };
     return D;
   }
   // A new answer holds only what changed since the last one: put it over what the phone already has.

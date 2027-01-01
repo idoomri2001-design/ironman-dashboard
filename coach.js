@@ -94,7 +94,9 @@ const Coach = (() => {
     const z = D.zones?.[sp] && typeof D.zones[sp] === 'object' ? D.zones[sp] : {}, rg = v => Array.isArray(v) ? v : null;
     const all = sp === 'run' ? testList(D, 'LTHR') : sp === 'bike' ? testList(D, 'FTP') : [], T = all.filter(x => x.date <= date).pop() || null;
     if (sp === 'run') {
-      const hr = T ? friel(T.v, z.hr_max_bpm) : z.hr_zones_bpm || null, easy = T ? hr.z2 : rg(z.easy_hr_range_bpm);
+      // The easy range agreed with the coach goes with the latest test, as long as it sits in zone 2 of that test.
+      const hr = T ? friel(T.v, z.hr_max_bpm) : z.hr_zones_bpm || null, said = rg(z.easy_hr_range_bpm), ours = T && T === all[all.length - 1] && said && Math.abs(said[0] - hr.z2[0]) <= 4 && Math.abs(said[1] - hr.z2[1]) <= 4;
+      const easy = T && !ours ? hr.z2 : said;
       return { hr, easy, cap: easy?.[1] ?? (T ? null : z.easy_cap_bpm) ?? null, lthr: T ? T.v : null, pace: z.pace_zones || null, power: null, test: T };
     }
     if (sp !== 'bike') return { hr: z.hr_zones_bpm || null, easy: null, cap: null, pace: z.pace_zones || null, power: null, test: null };

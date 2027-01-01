@@ -25,7 +25,6 @@ const SP_PATH = {
 // A sport's icon in its colour. say: the icon stands alone, so screen readers hear the sport's name.
 const spIc = (sp, say) => SP_PATH[sp] ? `<svg class="si" viewBox="0 0 24 24" style="--sc:${sc(sp === 'strength' ? 'rings' : sp)}"${say ? ` role="img" aria-label="${esc(SPORT_WORD[sp])}"` : ' aria-hidden="true"'}>${SP_PATH[sp]}</svg>` : '';
 // A sport's icon, or a plain dot in its colour when it has none.
-const spMark = sp => spIc(sp, 1) || `<span class="dot" style="background:${sc(sp)}"></span>`;
 const TSPORTS = SPORTS.filter(s => s !== 'rings' && !Coach.EXTRA.includes(s)); // the sports that count in hours
 const timeMin = s => doneMin(s) + extraMin(s); // time done of one sport, extras too. For sums over sports use doneMin
 const sc = s => SPORTS.includes(s) ? `var(--${s})` : 'var(--mute)';
@@ -40,7 +39,6 @@ const hh = h => isNum(h) ? hm(h * 60) : null;
 const hrs = m => hm(m);
 // slot_minutes keys are slot names (long_run, swim1, midweek_ride, strength_each…): map them to a sport.
 const slotSport = k => /swim/i.test(k) ? 'swim' : /ride|bike/i.test(k) ? 'bike' : /run/i.test(k) ? 'run' : /strength|ring/i.test(k) ? 'rings' : /mobil/i.test(k) ? 'mobility' : /hik/i.test(k) ? 'hike' : /climb/i.test(k) ? 'climb' : null;
-const slotName = k => String(k).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 
 // ---------- models (tune here) ----------
 // Form: fitness and fatigue are exponentially weighted averages of daily training load.
@@ -450,7 +448,6 @@ function plannedView(s, card) {
   const a = adjustOf(s), v = wkView(s, card, a);
   return v && (a?.skip || a?.easy) ? `<details class="dfull"${ddKeep('pl_' + sesId(s).replace(/\W+/g, '_'))}><summary>The planned workout</summary>${v}</details>` : v;
 }
-const timeTxt = s => [s.start ? esc(s.start) + (s.end && s.status === 'done' && !isStrength(s) ? '–' + esc(s.end) : '') : '', lenTxt(s) + doneOf(s)].filter(Boolean).join(' · ');
 // ---------- a session on the Today screen ----------
 const andList = L => L.length < 2 ? L.join('') : `${L.slice(0, -1).join(', ')} and ${L[L.length - 1]}`;
 const eyebrow = s => [s.start ? (s.end && s.status === 'done' && !isStrength(s) ? `${s.start}–${s.end}` : s.start) : '', isKey(s) ? 'Key session' : isQ(s) ? 'Quality' : isExtra(s) ? 'Extra' : ''].filter(Boolean).join(' · ');
@@ -585,7 +582,7 @@ function ddRead(id) {
     <div class="adj" style="--fc:var(--tint)"><b>Try it</b><p>${esc(a.d)}</p></div>
     <h3>${a.src.length > 1 ? 'Sources' : 'Source'}</h3>${a.src.map(([who, y, j, pm]) => `<a class="src" href="https://pubmed.ncbi.nlm.nih.gov/${esc(pm)}/" target="_blank" rel="noopener noreferrer">${esc(who)} (${esc(y)}), ${esc(j)} ↗</a>`).join('')}
     <p class="sub">General knowledge, not a change to your plan. The coach decides what you train.</p></div>
-    <div class="acts"><button class="btn ghost" data-rdone="${esc(a.id)}">${h.read[a.id] ? '✓ Read · mark as unread' : 'Mark as read'}</button></div>`;
+    <div class="acts"><button class="btn ghost" data-rdone="${esc(a.id)}">${h.read[a.id] ? '✓ Read · mark as unread' : 'Mark as read'}</button>${route() === 'reads' ? '' : '<button class="btn ghost" data-go="reads">All reads</button>'}</div>`;
 }
 function readSet(id, on) { const h = readLog(); if (!!h.read[id] === on || !READS.some(a => a.id === id)) return; if (on) h.read[id] = today(); else delete h.read[id]; keep.set('im_reads', h); }
 // What you opened sits in the history with its date. The rest waits under its topic, also when it was already shown.
@@ -634,12 +631,10 @@ function weekHead() {
     ${T.ref ? `<button class="wkp"${ddA('wk:' + n).replace(' role="button" tabindex="0"', '')} aria-label="Week ${n}: ${esc(hrs(T.done))} of ${esc(hrs(T.ref))} done"><span>Week ${n}${T.w?.recovery_week ? ' · recovery' : ''}</span><span class="meter"><i style="width:${pc.toFixed(1)}%"></i></span><span><b>${esc(hrs(T.done))}</b> of ${esc(hrs(T.ref))}</span></button>` : ''}</section>`;
 }
 // "5:02 of 8:30 planned · 59%" with its bar: one way to show a week's progress, used on every screen.
-const doneLine = T => `<div class="v">${esc(hrs(T.done))}${T.pct != null ? `<small>of ${esc(hrs(T.ref))} ${T.planned ? 'planned' : 'target'} · ${T.pct}%</small>` : ''}</div>
-    ${T.ref ? `<div class="meter" style="margin:10px 0 4px"><i style="width:${Math.min(100, T.done / T.ref * 100)}%;background:var(--done)"></i></div>` : ''}${T.extra ? `<p class="nxl" style="margin:8px 0 4px">+ ${esc(hrs(T.extra))} extra (${esc(extraWords(T.ss))})</p>` : ''}`;
 const extraWords = ss => Coach.EXTRA.filter(k => ss.some(s => s.sport === k && extraMin(s))).map(k => SPORT_WORD[k].toLowerCase()).join(', ');
 // The last rows of Today: something to read, what waits for the coach, the next tests, and how fresh you are.
 function todayList() {
-  const rows = [safe('read', readRow), safe('waiting', waitRow), safe('test', testsRow), safe('form', formRow)].filter(Boolean);
+  const rows = [safe('feed', feedRow), safe('read', readRow), safe('waiting', waitRow), safe('test', testsRow), safe('form', formRow)].filter(Boolean);
   return rows.length ? `<h2>Good to know</h2><div class="lgrp">${rows.join('')}</div>` : '';
 }
 function formRow() {
@@ -662,7 +657,9 @@ const FLAG = '<path d="M5 21V4M5 4c5-2.5 8 2.5 14 0v10c-6 2.5-9-2.5-14 0"/>';
 // What only the coach can put right: what is missing or wrong in the entries, and this week and next against the plan's rules.
 function waiting() {
   const t = today(), n = curWeekNo(), seen = new Set();
-  return [...Coach.dataCheck(D, t, nowMin()), ...[n, n + 1].flatMap(k => Plan.audit(D, k, t))].filter(x => !seen.has(x.text) && seen.add(x.text));
+  // A row of the Sheet that is cut off or not valid is invisible to everybody, so it comes first.
+  const broken = arr(D.feed?.broken).map(b => ({ id: null, text: `Row ${b.row} of the ${b.tab} tab can't be read (${b.why}). The app does not see it` }));
+  return [...broken, ...Coach.dataCheck(D, t, nowMin()), ...[n, n + 1].flatMap(k => Plan.audit(D, k, t))].filter(x => !seen.has(x.text) && seen.add(x.text));
 }
 function waitRow() {
   const n = SRC === 'sample' ? 0 : waiting().length; if (!n) return '';
@@ -913,7 +910,7 @@ function scrPlan() {
   return `<h1>Season plan</h1><p class="sub pls">${esc(`${plural(W.length, 'week')}, ${d(D.plan?.start_date || W[0].start)} to ${d(D.plan?.horizon_end || W[W.length - 1].end)}`)}</p>
   ${safe('season', seasonCard)}${now ? safe('phase', () => phaseNow(now, cur, mxH)) : ''}${safe('road', () => roadCard(cur))}
   ${rest.length ? `<h2>${now ? 'The other phases' : 'Phases'}</h2><div class="lgrp phs">${rest.map(p => safe('phase', () => phaseFold(p, cur, mxH))).join('')}</div>` : ''}${lone.length ? `<h2>Weeks</h2><div class="card pwl">${lone.map(w => weekRow(w, cur, mxH)).join('')}</div>` : ''}
-  <h2>More</h2><div class="lgrp"><button class="lrow" data-dd="basis">Why it is built like this</button><a class="lrow" href="#tests">Zones and tests</a><a class="lrow" href="#rules">The rules we agreed</a><a class="lrow" href="#history">History and records</a><a class="lrow" href="#reads">All reads</a><a class="lrow" href="#log">Coach log and data${nW && nW !== '0' ? `<span class="bdg">${nW}</span>` : ''}</a></div>`;
+  <h2>More</h2><div class="lgrp"><button class="lrow" data-dd="basis">Why it is built like this</button><a class="lrow" href="#tests">Zones and tests</a><a class="lrow" href="#rules">The rules we agreed</a><a class="lrow" href="#history">History and records</a><a class="lrow" href="#reads">All reads</a><a class="lrow" href="#log">Coach and data${nW && nW !== '0' ? `<span class="bdg">${nW}</span>` : ''}</a></div>`;
 }
 // ---------- charts ----------
 function niceTicks(lo, hi, n = 4) {
@@ -1016,7 +1013,6 @@ const FSTATE = {
   fresh: { w: 'Fresh', c: 'var(--st-fresh)', tip: 'Fresh legs. Go hard or race.', ico: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>' },
 };
 const ico = (p, c, s = 22) => `<svg class="ico" viewBox="0 0 24 24" width="${s}" height="${s}" aria-hidden="true" style="color:${c}">${p}</svg>`;
-const WARN_ICO = '<path d="M12 3 2 20h20L12 3z"/><path d="M12 10v4M12 17.5v.5"/>';
 const formState = v => !isNum(v) ? null : v < FORM.over ? 'over' : v < FORM.build ? 'build' : v <= FORM.fresh ? 'steady' : 'fresh';
 const sgn1 = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(Math.round(v));
 const raceDate = () => { const r = D.plan?.race; const d = typeof r === 'string' ? r : r?.date; return pd(d) ? d.slice(0, 10) : null; };
@@ -1543,35 +1539,66 @@ function scrRules() {
   <p class="sub" style="margin:16px 0 0">Every change is dated in the <a href="#log">coach log</a>.</p>`;
 }
 let logAll = false;
-// Slips in the data that the app found on its own. The coach fixes them; the button writes the request.
-function dataCheckCard() {
-  const L = Coach.dataCheck(D, today(), nowMin());
-  return `<h2>Data check</h2><section class="card">${L.length ? `<p class="sub" style="margin:0 0 8px">${plural(L.length, 'thing')} for the coach to fix:</p><ul class="dck">${L.map(x => `<li${x.id ? ddA('s:' + x.id) : ''}>${esc(x.text)}</li>`).join('')}</ul><div class="acts"><button class="btn ghost"${ddA('tell:fix')}>Ask the coach to fix ${L.length === 1 ? 'it' : 'them'}</button></div>` : '<b class="up">✓ Everything looks right</b><p class="sub" style="margin:4px 0 0">Upcoming workouts, results and the last Garmin mornings are complete.</p>'}</section>`;
+const dayTxt = d => fd(d, { weekday: 'short', day: 'numeric', month: 'short' });
+// One line of a request to the coach, as a heading and its details: "Easy run 40 (2026-12-31): no coach review" -> "Easy run", "Thu 31 Dec: no coach review".
+function askParts(x) {
+  const s = x.id ? findSes(x.id) : null, m = /^(.*?) \((\d{4}-\d\d-\d\d)\): (.*)$/.exec(x.text), d = /^(\d{4}-\d\d-\d\d): (.*)$/.exec(x.text);
+  return m ? [s ? titleOf(s) : m[1], `${dayTxt(m[2])}: ${m[3]}`] : d ? [cap1(d[2]), dayTxt(d[1])] : [x.text, ''];
 }
-
-function scrLog() {
-  const L = arr(D.coach_log).filter(x => x && (x.change || x.date)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+const askRow = (ic, head, sub, dd) => `<div class="lrow2"${dd ? ddA(dd) : ''}>${ic}<div><b>${esc(head)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</div>${dd ? '<em>›</em>' : ''}</div>`;
+const fewRows = (R, n, key) => R.length <= n + 1 ? R.join('') : `${R.slice(0, n).join('')}<details class="lmore"${ddKeep(key)}><summary>${R.length - n} more</summary>${R.slice(n).join('')}</details>`;
+// What only the coach can put right, and one button that writes the request.
+function waitCard() {
+  const L = SRC === 'sample' ? [] : waiting(), ic = ico(CLOCK, 'var(--yellow)', 24);
+  return `<h2>Waiting for the coach</h2>${L.length ? `<div class="lgrp">${fewRows(L.map(x => { const [h, s] = askParts(x); return askRow(ic, h, s, x.id ? 's:' + x.id : null); }), 5, 'lgw')}</div>
+    <div class="acts"><button class="btn ghost"${ddA('tell:fix')}>${toldAt('fix') ? `✓ Sent ${esc(toldAt('fix'))}` : `Ask the coach to fix ${L.length === 1 ? 'it' : 'them'}`}</button></div>` : `<section class="card"><b class="up">✓ Nothing waits</b><p class="sub" style="margin:4px 0 0">Results, mornings and the coming sessions are complete, and the plan keeps its own rules.</p></section>`}`;
+}
+// What the app filled in or put right by itself, newest first. Nobody has to do anything.
+function handledCard() {
+  const t = today(), F = D.feed, from = ymd(addD(pd(t), -14)), ok = ico(TICK, 'var(--green)', 24), A = Plan.autoList(D, t), n = A.filter(x => !x.fixed).length;
+  const L = [...Coach.selfFixed(D, t).map(x => [x.text, dayTxt(x.d), 'day:' + x.d, x.d]), ...A.filter(x => x.fixed).map(x => [x.text, `${titleOf(x.s)}, ${dayTxt(x.s.date)}`, 's:' + x.id, x.s.date])].sort((a, b) => b[3].localeCompare(a[3]));
+  const g = F ? D.sessions.filter(s => s.feed && s.date >= from && s.date <= t).length : 0;
+  const R = [g ? askRow(ok, `${plural(g, 'session')} filled in from Garmin`, 'Time, distance, heart rate and laps, last 14 days') : '', n ? askRow(ok, `${plural(n, 'coming session')} completed`, 'What was missing: steps, goal, or the change for a yellow or red morning') : '', ...L.map(x => askRow(ok, x[0], x[1], x[2]))].filter(Boolean);
+  return `<h2>Handled by the app</h2>${R.length ? `<div class="lgrp">${fewRows(R, 5, 'lgh')}</div>` : ''}<p class="sub lgn">${R.length ? '' : 'Nothing to put right in the last 14 days. '}The app adds up the meals, sets each day’s calorie target, fills in missing steps and swim sets, and shows the morning colour by the rules.</p>`;
+}
+const TICK = '<circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.2l2.5 2.5 4.9-5.2"/>';
+// Hours since Garmin last answered, or null without a direct connection.
+const feedOld = () => !D.feed ? null : D.feed.last ? (Date.now() - Date.parse(D.feed.last)) / 36e5 : Infinity;
+// One missed reading is nothing. Half a day without Garmin is worth a word, with the reason.
+function feedRow() {
+  const h = feedOld(); if (h == null || h < 6) return '';
+  return `<a class="lrow2" href="#log">${ico(CLOCK, 'var(--red)', 24)}<div><b>No news from Garmin${D.feed.last ? ` since ${esc(new Date(D.feed.last).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' }))}` : ''}</b><small>${esc(D.feed.problem || 'The script that reads it has stopped.')}</small></div><em>›</em></a>`;
+}
+function dataCard() {
+  const when = x => x && !isNaN(x) ? x.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Unknown', F = D.feed, h = feedOld();
   // The last write to the Sheet: a merge does not change D.updated, so take the newest of it and the write log.
-  const upd = [D.updated, ...UPD.map(u => u.received_at)].map(x => x ? new Date(x) : null).filter(x => x && !isNaN(x)).sort((x, y) => y - x)[0] || null;
-  return `<p style="margin:0"><a class="sub back" href="#plan">‹ Plan</a></p><h1>Coach log</h1>
-  ${L.length ? `<ol class="log">${(days => days.map(([d, X]) => `<li><time>${esc(fd(d, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</time>${X.map((x, i) => String(x.change || '').length > 150 ? `<details class="lgx"${ddKeep(`lg_${d}_${i}`)}><summary><span>${esc(x.change)}</span></summary></details>` : `<p>${esc(x.change || '')}</p>`).join('')}</li>`).join(''))([...(logAll ? L : L.slice(0, 8)).reduce((m, x) => m.set(x.date, [...(m.get(x.date) || []), x]), new Map())])}</ol>${L.length > 8 && !logAll ? `<p style="text-align:center;margin:0"><button class="btn ghost" data-logall>Show all ${L.length}</button></p>` : ''}` : '<div class="empty">No plan changes logged yet.</div>'}
-  ${safe('data check', dataCheckCard)}
-  <h2>Data</h2>
-  <div class="card">
-    <div class="k">Source</div><div>${SRC === 'db' ? 'Coach data store' : SRC === 'api' ? 'Google Sheet' : SRC === 'cache' ? 'Saved copy on this phone (offline)' : SRC === 'sample' ? 'Sample data (nothing from the coach yet)' : 'Loading'}</div>
-    <div class="k" style="margin-top:8px">Coach last updated</div><div>${upd && !isNaN(upd) ? esc(upd.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })) : ND}</div>
-    ${HIST.length ? `<div class="k" style="margin-top:8px">Previous versions</div><div class="sub">${HIST.slice(0, 8).map(h => esc(new Date(h.saved_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })) + ` · ${esc(h.sessions)} sessions, ${esc(h.daily)} days`).join('<br>')}</div>` : ''}
-    ${API ? `${UPD.length ? `<div class="k" style="margin-top:8px">Recent updates</div><div class="sub">${UPD.slice(0, 8).map(u => esc(new Date(u.received_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' })) + ` · ${esc(u.mode)} · ${esc(u.sessions)} sessions, ${esc(u.daily)} days`).join('<br>')}</div>` : ''}
-    <p style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="btn ghost" id="reload">Refresh now</button><button class="btn ghost" id="logout">Sign out</button></p>` : `<details${ddKeep('imp')}><summary>Import coach_data.json</summary>
+  const upd = [D.updated, ...UPD.map(u => u.received_at)].map(x => x ? new Date(x) : null).filter(x => x && !isNaN(x)).sort((x, y) => y - x)[0] || null, recent = UPD.filter(u => Date.now() - Date.parse(u.received_at) < 14 * 864e5), c = localStorage.getItem(CKT), at = lastLoad || (c ? Date.parse(c) : 0);
+  const row = (k, v, s, cl) => `<div class="kv"><span>${k}</span><b${cl ? ` class="${cl}"` : ''}>${esc(v)}</b>${s ? `<small>${esc(s)}</small>` : ''}</div>`;
+  const say = { db: 'Coach data store', sample: 'Sample data, nothing from the coach yet', cache: 'Saved copy, no connection' }[SRC];
+  return `<h2>Where the numbers come from</h2><section class="card kvs">
+    ${F ? row('Garmin', h < 6 ? `Read ${sinceTxt(Date.parse(F.last))}` : 'Not answering', h < 6 ? 'Straight from Garmin, every 15 minutes' : F.problem || '', h < 6 ? '' : 'down') : row('Garmin', 'Through the coach')}
+    ${row('The coach’s Sheet', when(upd), 'Last change the coach signed')}
+    ${row('This phone', say || (at ? cap1(sinceTxt(at)) : 'Loading'), SRC === 'api' ? 'Last time it read everything' : '')}
+    ${recent.length ? `<details${ddKeep('lgu')}><summary>Recent updates</summary><p class="sub">${recent.slice(0, 8).map(u => esc(when(new Date(u.received_at))) + ` · ${esc(u.mode)} · ${esc(u.sessions)} sessions, ${esc(u.daily)} days`).join('<br>')}</p></details>` : ''}
+    ${HIST.length ? `<details${ddKeep('lgv')}><summary>Previous versions</summary><p class="sub">${HIST.slice(0, 8).map(x => esc(when(new Date(x.saved_at))) + ` · ${esc(x.sessions)} sessions, ${esc(x.daily)} days`).join('<br>')}</p></details>` : ''}
+    ${API ? '' : `<details${ddKeep('imp')}><summary>Import coach_data.json</summary>
       <p class="sub">Paste the full coach_data.json. It is checked first, then replaces the stored data. The previous version is kept.</p>
       <textarea id="imp" spellcheck="false" placeholder='{ "updated": "2026-12-07T06:00:00Z", "plan": { ... }, ... }'></textarea>
       <p style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="impGo">Check and save</button><button class="btn ghost" id="impCheck">Check only</button></p>
       <div class="msg" id="impMsg" role="status"></div>
     </details>`}
-    <details${ddKeep('cpy')}><summary>Copy current data as JSON</summary><p><button class="btn ghost" id="cpy">Copy to clipboard</button> <span class="msg" id="cpyMsg"></span></p></details>
-  </div>`;
+    <details${ddKeep('cpy')}><summary>Copy the data as JSON</summary><p><button class="btn ghost" id="cpy">Copy to clipboard</button> <span class="msg" id="cpyMsg"></span></p></details>
+  </section>${API ? '<div class="acts"><button class="btn ghost" id="reload">Refresh now</button><button class="btn ghost" id="logout">Sign out</button></div>' : ''}`;
 }
-
+function logCard() {
+  const L = arr(D.coach_log).filter(x => x && (x.change || x.date)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const by = (logAll ? L : L.slice(0, 8)).reduce((m, x) => m.set(x.date, [...(m.get(x.date) || []), x]), new Map());
+  return `<h2>What the coach changed</h2>${L.length ? `<section class="card"><ol class="log">${[...by].map(([d, X]) => `<li><time>${esc(dayTxt(d))}${yr(d)}</time>${X.map((x, i) => String(x.change || '').length > 150 ? `<details class="lgx"${ddKeep(`lg_${d}_${i}`)}><summary><span>${esc(x.change)}</span></summary></details>` : `<p>${esc(x.change || '')}</p>`).join('')}</li>`).join('')}</ol>${L.length > 8 && !logAll ? `<button class="btn ghost" data-logall>Show all ${L.length}</button>` : ''}</section>` : '<div class="empty">No plan changes logged yet.</div>'}`;
+}
+function scrLog() {
+  return `<p style="margin:0"><a class="sub back" href="#plan">‹ Plan</a></p><h1>Coach and data</h1>
+  ${[waitCard, handledCard, logCard, dataCard].map(f => safe(f.name, f)).join('')}`;
+}
 // ---------- validation & save ----------
 function validate(d) {
   const E = [], W = [], isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s), okD = s => s == null || isDate(s);
@@ -2544,6 +2571,7 @@ document.addEventListener('click', async e => {
   else if (t.dataset.hsp != null) { HS.sp = t.dataset.hsp; HS.n = 30; render(); }
   else if (t.dataset.hclear != null) { HS.sp = HS.q = ''; HS.n = 30; render(); }
   else if ('hmore' in t.dataset) { HS.n += 30; $('#hlist').innerHTML = safe('list', histList); }
+  else if (t.dataset.go) fromSheet(() => { location.hash = t.dataset.go; });
   else if ('logall' in t.dataset) { logAll = true; render(); }
   else if (t.dataset.nmove) { const ds = nutView(), k = nutCur(ds) + +t.dataset.nmove; if (ds[k]) nutPick(ds[k].date); }
   else if (t.dataset.wk) { weekSel = +t.dataset.wk; render(); }
@@ -2589,7 +2617,7 @@ async function feedLoad() {
 }
 const forget = () => { for (const k of [PWK, CK, CKT, FK]) localStorage.removeItem(k); FEED = null; };
 let lastLoad = 0, loading = false, inflight = null;
-const sinceTxt = t => { const s = Math.round((Date.now() - t) / 1000); return s < 45 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); };
+const sinceTxt = t => { const s = Math.round((Date.now() - t) / 1000); return s < 45 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleString('en-GB', { ...(ymd(new Date(t)) === today() ? {} : { weekday: 'short' }), hour: '2-digit', minute: '2-digit' }); };
 // Refresh button on the Today screen: pulls the latest from the Sheet and says when it last did.
 function refreshBtn() {
   const c = localStorage.getItem(CKT), at = lastLoad || (c ? Date.parse(c) : 0);
