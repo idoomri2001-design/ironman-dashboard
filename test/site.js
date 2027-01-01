@@ -12,7 +12,7 @@ function site(o = {}) {
     const f = q.url.split('?')[0] === '/' ? '/index.html' : q.url.split('?')[0]; let body = ''; for await (const c of q) body += c;
     if (f === '/api' || f === '/feed') {
       if (net.how === 'down') return q.socket.destroy(); const j = JSON.parse(body); r.setHeader('content-type', 'application/json');
-      return r.end(JSON.stringify(j.password !== PW ? { ok: false, error: 'unauthorized' } : f === '/feed' ? { ok: true, days: [], broken: [], ...net.feed } : net.how === 'error' ? { ok: false, error: 'server_error' } : { ok: true, data: net.how === 'empty' ? null : net.data, updates: [] }));
+      return r.end(JSON.stringify(j.password !== PW ? { ok: false, error: 'unauthorized' } : f === '/feed' ? { ok: true, days: [], broken: [], ...net.feed, ...(j.now ? net.fresh : {}) } : net.how === 'error' ? { ok: false, error: 'server_error' } : { ok: true, data: net.how === 'empty' ? null : net.data, updates: [] }));
     }
     try {
       let b = fs.readFileSync(path.join(ROOT, f)); const at = `http://localhost:${srv.address().port}`;
@@ -59,5 +59,9 @@ function site(o = {}) {
     await p.go('log'); const L = await p.txt(); for (const w of [/missing how hard it felt/, /missing calories burned/, /missing resting heart rate/]) assert.match(L, w); assert.doesNotMatch(L, /[a-z]_[a-z]/); clean(p);
   });
   t('Garmin’s own numbers come in by themselves', async () => { const p = await open(await site({ feed: { from: DAY, at: 'x', last: `${DAY}T11:20:00.000Z`, acts: [{ id: '7', type: 'lap_swimming', date: DAY, start: '12:10', sec: 2640, km: 2, avg_hr: 131, calories: 380, load: 40 }] } })); await p.waitForFunction(d => T.D.sessions.some(s => s.date === d && s.sport === 'swim' && s.status === 'done'), DAY); assert.match(await p.txt(), /1 of 2 done/); clean(p); });
+  t('the refresh button asks Garmin at once', async () => {
+    const s = await site({ feed: { from: DAY, at: 'x', last: 'x', acts: [] }, fresh: { acts: [{ id: '7', type: 'lap_swimming', date: DAY, start: '12:10', sec: 2640, km: 2, avg_hr: 131, calories: 380, load: 40 }] } }), p = await open(s), done = () => p.evaluate(d => T.D.sessions.some(s => s.date === d && s.sport === 'swim' && s.status === 'done'), DAY);
+    await p.waitForTimeout(300); assert.equal(await done(), false); await p.clock.setFixedTime(new Date(`${DAY}T13:31:00+02:00`)); await p.locator('#todayRefresh').click(); await p.waitForFunction(d => T.D.sessions.some(s => s.date === d && s.sport === 'swim' && s.status === 'done'), DAY); await p.waitForFunction(() => /Updated/.test(document.querySelector('#todayRefresh').textContent)); clean(p);
+  });
   await Promise.all(jobs); console.log(`${good} passed, ${bad} failed`); await b.close(); process.exit(bad ? 1 : 0);
 })();

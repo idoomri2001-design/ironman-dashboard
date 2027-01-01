@@ -2651,14 +2651,18 @@ document.addEventListener('click', async e => {
 const PWK = 'im_pw', CK = 'im_cache', CKT = 'im_cache_at', FURL = window.IRONMAN_FEED || '', FK = 'im_feed';
 try { FEED = FURL && JSON.parse(localStorage.getItem(FK)) || null; } catch {}
 // Garmin's numbers come from their own address. The page never waits for them: they are laid over what is on screen when they arrive.
-async function feedLoad() {
+// now: the script asks Garmin at this moment, and does not wait for its next round.
+let feeding = null;
+const feedLoad = now => (feeding = Promise.resolve(feeding).then(() => feedLoad1(now)));
+async function feedLoad1(now) {
   if (!FURL || !localStorage.getItem(PWK)) return;
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 25000); // a stalled answer must not hold up the next one
   try {
-    const j = await askScript(FURL, { action: 'feed', since: FEED?.at || '' }); if (!j.ok) return;
+    const j = await askScript(FURL, { action: 'feed', since: FEED?.at || '', ...(now ? { now: true } : {}) }, ac.signal); if (!j.ok) return;
     const sig = f => JSON.stringify([f?.days, f?.acts, f?.problem, f?.broken]), next = Feed.join(FEED, j), news = sig(next) !== sig(FEED);
     FEED = next; try { localStorage.setItem(FK, JSON.stringify(FEED)); } catch {}
     const raw = saved(); if (news && raw && (SRC === 'api' || SRC === 'cache')) { D = raw; norm(); render(); }
-  } catch {}
+  } catch {} finally { clearTimeout(to); }
 }
 const forget = () => { for (const k of [PWK, CK, CKT, FK]) localStorage.removeItem(k); FEED = null; };
 let lastLoad = 0, loading = false, inflight = null;
@@ -2675,6 +2679,7 @@ async function userRefresh(show) {
   show('Refreshing…', true);
   await apiLoad();
   const ok = lastLoad !== before;
+  if (ok && FURL) { show('Asking Garmin…', true); await Promise.race([feedLoad(true), new Promise(r => setTimeout(r, 15000))]); }
   show(ok ? 'Updated ✓' : 'No connection, try again', false, ok);
   return ok;
 }
@@ -2780,7 +2785,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701011708';
+const APP_V = '202701011719';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {

@@ -149,20 +149,22 @@ function save_(name, R, id, start, what, o) { const json = JSON.stringify(o), ol
 function once_(name) { const R = rows_(name), seen = new Set(), t = tab_(name), L = R.filter(r => seen.has(r.id) || !seen.add(r.id)); for (const r of L.reverse()) t.deleteRow(r.row); return L.length ? rows_(name) : R; }
 
 // Every 15 minutes: today, yesterday until its calories are final, new workouts, and a few older ones until the last weeks are complete.
-function pull() {
+function pull() { return round_(false); }
+// quick: only what may have changed in the last minutes, for someone who is waiting at the screen.
+function round_(quick) {
   const lock = LockService.getScriptLock(); if (!lock.tryLock(1000)) return 'busy'; const began = Date.now(), t = today_(), log = [];
   try {
     if (Date.now() < Number(prop_('QUIET_UNTIL') || 0)) return 'quiet';
     const days = once_(DAY_TAB), have = d => { const r = days.find(x => x.id === d); return r && r.o; }, want = [t];
-    for (let i = 1; i <= 3; i++) { const d = shift_(t, -i), o = have(d); if (!o || !o.closed) want.push(d); }
-    for (let i = 4, n = 0; i <= BACK_DAYS && n < BACK_STEP; i++) { const d = shift_(t, -i); if (!have(d)) { want.push(d); n++; } }
+    for (let i = 1; i <= (quick ? 1 : 3); i++) { const d = shift_(t, -i), o = have(d); if (!o || !o.closed) want.push(d); }
+    if (!quick) for (let i = 4, n = 0; i <= BACK_DAYS && n < BACK_STEP; i++) { const d = shift_(t, -i); if (!have(d)) { want.push(d); n++; } }
     for (const d of want) { const o = day_(d), was = have(d);
       // Garmin goes on changing the resting heart rate all day. The one of the morning stays, so the morning's colour does not change in the evening.
       if (was && was.sleep_hours && num_(was.rhr_bpm) && (d < t || Number(fmt_(new Date(), 'HH')) >= 12)) o.rhr_bpm = was.rhr_bpm;
       if (Object.keys(o).length > 1 || d < t) save_(DAY_TAB, days, d, d, 'day', o); log.push(d); }
     const acts = once_(ACT_TAB), got = id => acts.find(x => x.id === String(id)), sign = a => [a.activityName, a.duration, a.distance, a.calories, a.averageHR, a.activityTrainingLoad].join('|');
-    let L = list_(0, RECENT); const off = Number(prop_('BACK_FROM') || RECENT), oldest = shift_(t, -BACK_DAYS);
-    if (off >= 0) { const M = list_(off, BACK_STEP); L = L.concat(M); put_('BACK_FROM', !M.length || String(M[M.length - 1].startTimeLocal).slice(0, 10) < oldest ? -1 : off + M.length); }
+    let L = list_(0, quick ? 4 : RECENT); const off = Number(prop_('BACK_FROM') || RECENT), oldest = shift_(t, -BACK_DAYS);
+    if (!quick && off >= 0) { const M = list_(off, BACK_STEP); L = L.concat(M); put_('BACK_FROM', !M.length || String(M[M.length - 1].startTimeLocal).slice(0, 10) < oldest ? -1 : off + M.length); }
     for (const a of L) {
       if (String(a.startTimeLocal).slice(0, 10) < oldest || Date.now() - began > 240000) continue;
       const r = got(a.activityId), s = sign(a), again = r && r.o && r.o.nofile && (r.o.tries || 1) < 4; if (r && r.o && r.o.sign === s && !again) continue;
@@ -173,7 +175,7 @@ function pull() {
 }
 
 // ---------- what the dashboard asks for ----------
-// {action: 'feed', password, since}: the days and workouts that were read after "since", or all of them.
+// {action: 'feed', password, since, now}: the days and workouts that were read after "since", or all of them. now: read Garmin first.
 // {action: 'read', password}: the coach's tabs as they are now, without the rows that can't be read.
 function doPost(e) {
   const out = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON), c = CacheService.getScriptCache(), bad = Number(c.get('wrong') || 0);
@@ -182,6 +184,8 @@ function doPost(e) {
   if (!prop_('PASSWORD') || q.password !== prop_('PASSWORD')) { c.put('wrong', String(bad + 1), 600); return out({ ok: false, error: 'unauthorized' }); }
   if (q.action === 'read') return out(read_());
   if (q.action !== 'feed') return out({ ok: false, error: 'unknown_action' });
+  // now: ask Garmin first, at most once a minute. If a round is running already, or Garmin does not answer, what is here is sent.
+  if (q.now && !c.get('asked')) { c.put('asked', '1', 60); round_(true); }
   // Three minutes of overlap, so a row that is being written at this moment is not missed. Sending one twice does no harm.
   const last = Date.parse(q.since || ''), since = isNaN(last) ? '' : new Date(last - 180000).toISOString(), pick = n => rows_(n).filter(r => r.o && r.at > since).map(r => { const o = { ...r.o }; delete o.sign; delete o.tries; delete o.why; return o; });
   const err = prop_('LAST_ERROR'); return out({ ok: true, at: new Date().toISOString(), from: prop_('FROM'), last: prop_('LAST_OK'), ...(err ? { problem: err.slice(25) } : {}), days: pick(DAY_TAB), acts: pick(ACT_TAB), broken: JSON.parse(prop_('BROKEN') || '[]') });
