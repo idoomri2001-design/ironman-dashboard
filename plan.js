@@ -89,7 +89,7 @@ const Plan = (() => {
   // A full session of a kind, in the same words the coach uses. o: date, start, min, n (week number), reps, maxM (longest swim allowed).
   function make(D, type, o) {
     const N = numbers(D, o.date), sport = SPORT[type], S = []; let min = Math.round(o.min), goal = '', targets = {}, cond = [], notes = [], title = `${NAME[type]} ${min}`, km = null, why = '', reps = null;
-    const step = (kind, label, x) => S.push({ kind, label, ...x }), red = Math.min(40, min), E = N.easy, C = N.cap || 135;
+    const step = (kind, label, x) => S.push({ kind, label, ...x }), red = Math.min(40, min), E = N.easy, C = N.cap || Math.round((N.lthr || 180) * .72);
     const warm = (m, what = 'easy') => step('warmup', 'Warm-up', { min: m, text: `${m} min ${what} warm-up`, ...(sport === 'run' ? (E ? { hr_bpm: [null, N.warm], zone: 'Z1' } : {}) : N.ftp ? { power_w: watts(N.ftp, [.45, .64]) } : {}) });
     const cool = m => step('cooldown', 'Cool-down', { min: m, text: `${m} min easy cool-down`, ...(sport === 'run' ? (E ? { hr_bpm: [null, N.warm], zone: 'Z1' } : {}) : N.ftp ? { power_w: watts(N.ftp, [.45, .6]) } : {}) });
     if (type === 'easy_run' || type === 'long_run' || type === 'brick_run') {
@@ -148,12 +148,15 @@ const Plan = (() => {
     const w = week(D, n); if (!w || w.recovery_week) return []; if (TWO_HARD.includes(w.phase)) return ['run', 'bike'];
     return [arr(D.weeks).filter(x => x.week >= 5 && x.week < n && !x.recovery_week && !TWO_HARD.includes(x.phase)).length % 2 ? 'bike' : 'run'];
   }
-  // Tests due in a week. Three all-out tests in one week are too many, so the run test moves to the week next to it as its hard session.
-  const testName = x => ['CSS', 'FTP', 'LTHR'].find(k => String(x.test || '').toUpperCase().includes(k)), openTests = (D, n) => arr(D.tests).filter(x => x && !x.done && x.week === n).map(testName).filter(Boolean);
-  function testsOf(D, n) {
-    const many = k => openTests(D, k).length >= 3, end = Math.max(0, ...arr(D.weeks).map(w => w.week)), set = new Set(openTests(D, n));
-    if (many(n)) set.delete('LTHR'); if (many(n - 1) || (n === end - 1 && many(end))) set.add('LTHR'); // in the last week there is no week after, so it comes a week early
-    return ['CSS', 'FTP', 'LTHR'].filter(k => set.has(k));
+  const testName = x => ['CSS', 'FTP', 'LTHR'].find(k => String(x.test || '').toUpperCase().includes(k)), testsOf = (D, n) => ['CSS', 'FTP', 'LTHR'].filter(k => arr(D.tests).some(x => x && !x.done && x.week === n && testName(x) === k));
+  // Three all-out tests in one week are too many, so the run test becomes the hard session of the week after. In the last week there is no week after, so there it comes a week early.
+  // A run test the coach already put in the calendar stays where it is.
+  function spreadTests(D, t) {
+    const end = Math.max(0, ...arr(D.weeks).map(w => w.week));
+    for (const w of arr(D.weeks)) {
+      if (testsOf(D, w.week).length < 3 || (w.end || shift(w.start, 6)) < t || weekSes(D, w.week).some(s => s.sport === 'run' && isTest(s))) continue;
+      D.tests = D.tests.map(x => x && !x.done && x.week === w.week && testName(x) === 'LTHR' ? { ...x, week: w.week === end ? end - 1 : w.week + 1, moved_from: w.week } : x);
+    }
   }
   const lastFull = (D, n) => arr(D.weeks).filter(w => w.week < n && !w.recovery_week).sort((a, b) => a.week - b.week).pop() || null;
   const END = ['long_run', 'midweek_run', 'midweek_ride', 'long_ride', 'swim1', 'swim2', 'brick_run'], SP = k => /run/.test(k) ? 'run' : /ride/.test(k) ? 'bike' : 'swim';
@@ -260,7 +263,8 @@ const Plan = (() => {
     }
     for (const d of days) clockDay(out.filter(s => s.date === d.date), d.dow);
     out.sort((x, y) => (x.date + x.start).localeCompare(y.date + y.start));
-    const moved = have.length ? [] : V.changes.filter(c => out.some(s => s.slot === c.slot));
+    const moved = have.length ? [] : V.changes.map(c => ({ ...c, s: out.find(s => s.slot === c.slot) })).filter(c => c.s).map(({ s, ...c }) => ({ ...c, to: s.planned_min })).filter(c => c.to !== c.from);
+    for (const s of out) if (s.change) { const c = moved.find(x => x.slot === s.slot); if (c) s.change = c; else if (s.planned_min === s.change.from) delete s.change; else s.change = { ...s.change, to: s.planned_min }; }
     return { n, a, b, w, sessions: out, have, used, dropped, changes: moved, tests, hard, total: sum(out.map(planMin)) + sum(have.map(planMin)), cap: V.cap, ref: V.ref, goal: isNum(w.target_hours) ? w.target_hours * 60 : null, off: [...off].filter(d => d >= a && d <= b) };
   }
 
@@ -363,6 +367,7 @@ const Plan = (() => {
 
   // Everything the app fills in by itself, in one pass after the coach's data was read. Can run twice.
   function fill(D, t) {
+    try { spreadTests(D, t); } catch (e) { /* the coach's own list stays */ }
     D.sessions = arr(D.sessions).map(s => { try { return complete(D, s, t); } catch (e) { return s; } });
     for (const x of arr(D.daily)) if (x && x.date >= '2026-12-22' && !isNum(x.readiness_score)) { const v = scoreOf(D, x); if (v != null) { x.readiness_score = v; x.score_by = 'site'; } }
     const from = t, to = shift(t, 7), by = Object.fromEntries(arr(D.daily).map(x => [x.date, x]));
@@ -409,7 +414,7 @@ const Plan = (() => {
     absorb: { aim: 'Let the work sink in, and see what the year gave you.', how: ['Clearly less volume, a little speed stays', 'Tests show the progress'] }
   };
   const phaseText = id => PHASE[id] || (/spec/i.test(id || '') ? PHASE['ironman-specific'] : /build/i.test(id || '') ? PHASE.build : /taper|absorb/i.test(id || '') ? PHASE.absorb : /base/i.test(id || '') ? PHASE['aerobic-base'] : null);
-  const LINES = { hours: ['Hours', w => isNum(w.target_hours) ? w.target_hours * 60 : null], long_run: ['Long run', w => w.slot_minutes?.long_run], long_ride: ['Long ride', w => w.slot_minutes?.long_ride], swim: ['Swim', w => { const m = w.slot_minutes || {}; return isNum(m.swim1) || isNum(m.swim2) ? (m.swim1 || 0) + (m.swim2 || 0) : null; }] };
+  const LINES = { hours: ['Hours', w => isNum(w.target_hours) ? Math.round(w.target_hours * 60) : null], long_run: ['Long run', w => w.slot_minutes?.long_run], long_ride: ['Long ride', w => w.slot_minutes?.long_ride], swim: ['Swim', w => { const m = w.slot_minutes || {}; return isNum(m.swim1) || isNum(m.swim2) ? (m.swim1 || 0) + (m.swim2 || 0) : null; }] };
   const didWeek = (D, w, key) => { const L = weekSes(D, w.week).filter(isDone); if (key === 'hours') return sum(L.map(Coach.doneMin)); if (key === 'swim') return sum(L.filter(s => s.sport === 'swim').map(s => sesMin(s) || 0)); const sp = key === 'long_run' ? 'run' : 'bike', v = L.filter(s => s.sport === sp && !isTest(s)).map(sesMin).filter(isNum); return v.length ? Math.max(...v) : 0; };
   // One curve of the season: the plan for every week, and what was really done in the weeks that started.
   function curve(D, key, t) { const f = LINES[key][1]; return arr(D.weeks).map(w => ({ week: w.week, start: w.start, phase: w.phase, rec: !!w.recovery_week, plan: isNum(f(w)) ? f(w) : null, did: w.start && w.start <= t ? didWeek(D, w, key) : null })); }
@@ -437,7 +442,7 @@ const Plan = (() => {
     const w = week(D, n); if (!w) return ''; const T = testsOf(D, n), H = hardOf(D, n), all = arr(D.weeks), m = w.slot_minutes || {}, firsts = milestones(D, '0000-00-00').find(x => x.week === n)?.items.filter(x => ['run', 'bike', 'brick', 'phase'].includes(x.kind)).map(x => x.text) || [];
     if (w.recovery_week) return `Recovery. Less volume, so the last weeks can sink in${T.length ? `. ${T.length > 1 ? 'Tests' : 'Test'}: ${list(T)}` : ''}.`;
     const top = all.filter(x => x.phase === w.phase).reduce((b, x) => x.target_hours > b.target_hours ? x : b, w), bits = [];
-    if (firsts.length) bits.push(firsts.join(', ')); else if (top.week === n) bits.push('The biggest week of this phase');
+    if (firsts.length) bits.push(firsts.map((x, i) => i ? x.replace(/^First/, 'first') : x).join(', ')); else if (top.week === n) bits.push('The biggest week of this phase');
     bits.push(T.includes('LTHR') ? 'The hard session is the threshold test run' : H.length === 2 ? 'Two hard sessions, a run and a ride' : `The hard session is the ${H[0] === 'run' ? 'run' : 'ride'}`);
     if (isNum(m.long_run) && isNum(m.long_ride)) bits.push(`Long run ${hm(m.long_run)}, long ride ${hm(m.long_ride)}`);
     return bits.join('. ') + '.';
@@ -449,7 +454,7 @@ const Plan = (() => {
     run_quality: 'Work just under your threshold lifts the pace you can hold for an hour. The heart-rate cap keeps it from becoming a race.', brick_run: 'Running straight off the bike gets your legs used to the change. Short is enough.',
     easy_ride: 'Easy riding adds endurance without the impact of running.', long_ride: 'More than half of an Ironman is on the bike. Long easy rides build that engine with little strain on your legs.',
     bike_quality: 'Efforts a little under your threshold raise your power, and you recover from them quickly.', swim: 'Steady sets a little slower than threshold pace build endurance while your technique stays clean.',
-    strength: 'Strength keeps your posture on the bike and your form late in a run.', strength_legs: 'A few minutes of leg strength make your stride stronger and protect old weak spots.',
+    strength: 'Strength keeps your posture on the bike and your form late in a run.', strength_legs: 'A few minutes of leg strength keep your stride strong when you are tired.',
     css_test: 'This test resets your swim paces, so every set after it has the right speed.', ftp_test: 'This test resets your power zones, so every ride after it has the right watts.', lthr_test: 'This test resets your heart-rate zones, so easy stays easy and hard is hard enough.'
   };
   function why(D, s, t) {
