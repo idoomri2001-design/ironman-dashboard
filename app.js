@@ -745,16 +745,22 @@ function extraRows(ss, lk) {
 function weekCheckCard(n) {
   const K = Coach.weekCheck(D, n, today()); if (!K || !K.rows.length) return '';
   const nx = K.next, hrsN = nx && isNum(nx.hours) ? ` (${hh(nx.hours)})` : '', calm = 'var(--yellow)', good = 'var(--green)';
+  const WORD = { run: 'run', bike: 'bike', swim: 'swim' }, join = L => L.length < 2 ? L.join('') : `${L.slice(0, -1).join(', ')} and ${L[L.length - 1]}`, cap = x => x.replace(/^./, c => c.toUpperCase());
+  // What a sport that repeats does next week: the long session it missed, else the same volume.
+  const again = L => L.map(sp => { const x = K.sports.find(y => y.sp === sp); return x?.lost ? `The ${hm(x.lost.planned_min)} long ${sp === 'run' ? 'run' : 'ride'} comes again` : `The ${WORD[sp]} repeats this week’s volume`; }).join('. ') + '.';
+  const part = L => [`${cap(join(L.map(x => WORD[x])))} ${L.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, good, `${again(L)} The other sports follow the plan.`];
+  const rep = K.repeat.map(x => x.sp), why = K.call?.why ? ` Reason: ${K.call.why}.` : '', light = `Next week is lighter by plan${hrsN}.`;
   // Once the coach has closed the week, that decision is the headline. The checks stay below it.
-  const V = K.call ? [K.call.go === 'hold' ? 'Coach’s decision: hold the volume' : K.call.go === 'plan' ? 'Coach’s decision: follow the plan' : 'Coach’s decision: move on', K.call.go === 'hold' ? calm : good, `${nx?.recovery ? `Next week is lighter by plan${hrsN}.` : K.call.go === 'hold' ? 'Repeat this week’s hours before adding more.' : `Next week as planned${hrsN}.`}${K.call.why ? ` Reason: ${K.call.why}.` : ''}`]
-    : !K.over ? (K.bad.length ? ['Adding volume will wait', calm, 'One of the checks below already says so. Finish the week calmly.'] : ['On track', good, 'Every check is fine so far.'])
-    : nx?.recovery ? [K.verdict === 'hold' ? 'Recovery week comes at the right time' : 'Good week. Recovery week is next', K.verdict === 'hold' ? calm : good, `Next week is lighter by plan${hrsN}. ${K.verdict === 'hold' ? 'After it, repeat this volume before adding more.' : 'After it the volume can grow.'}`]
-      : K.verdict === 'hold' ? ['Hold the volume', calm, 'Repeat this week’s hours before adding more.'] : K.verdict === 'step' ? ['Ready for the next step', good, `Strong week. Next week can go up as planned${hrsN}.`] : ['Follow the plan', good, `Next week as planned${hrsN}.`];
+  const V = K.call ? K.call.go === 'part' ? (P => [`Coach’s decision: ${WORD[K.call.sports[0]] ? join(K.call.sports.map(x => WORD[x])) : ''} ${K.call.sports.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, good, `${nx?.recovery ? light : P[2]}${why}`])(part(K.call.sports))
+      : [K.call.go === 'hold' ? 'Coach’s decision: hold the volume' : K.call.go === 'plan' ? 'Coach’s decision: follow the plan' : 'Coach’s decision: move on', K.call.go === 'hold' ? calm : good, `${nx?.recovery ? light : K.call.go === 'hold' ? 'Repeat this week’s hours before adding more.' : `Next week as planned${hrsN}.`}${why}`]
+    : !K.over ? (K.verdict === 'hold' ? ['Adding volume will wait', calm, 'The checks below already say so. Finish the week calmly.'] : rep.length ? [`${cap(join(rep.map(x => WORD[x])))} will repeat`, good, 'The other sports are still on track to go up.'] : ['On track', good, 'Every check is fine so far.'])
+    : nx?.recovery ? [K.verdict === 'hold' ? 'Recovery week comes at the right time' : 'Good week. Recovery week is next', K.verdict === 'hold' ? calm : good, `${light} ${K.verdict === 'hold' ? 'After it, repeat this volume before adding more.' : rep.length ? `After it: ${again(rep).replace(/^T/, 't')}` : 'After it the volume can grow.'}`]
+      : K.verdict === 'hold' ? ['Hold the volume', calm, 'Repeat this week’s hours before adding more.'] : K.verdict === 'part' ? part(rep) : K.verdict === 'step' ? ['Ready for the next step', good, `Strong week. Next week can go up as planned${hrsN}.`] : ['Follow the plan', good, `Next week as planned${hrsN}.`];
   const sym = r => r.ok === true ? ['✓', 'ok', 'OK'] : r.ok === false ? ['!', 'no', 'Not met'] : ['·', 'na', 'Open'];
   return `<h2>Week check</h2><section class="card wck"><b class="wv" style="color:${V[1]}">${esc(V[0])}</b><p>${esc(V[2])}</p>
     ${K.rows.map(r => { const y = sym(r); return `<div class="chk"><i class="${y[1]}" role="img" aria-label="${y[2]}">${y[0]}</i><span>${esc(r.k)}<small>${esc(r.need)}</small></span><b>${esc(r.v)}</b></div>`; }).join('')}
     ${K.miss.length ? `<p class="sub">Missed: ${esc(K.miss.map(titleOf).join(', '))}</p>` : ''}${K.cut.length ? `<p class="sub">Cut short: ${esc(K.cut.map(titleOf).join(', '))}</p>` : ''}
-    <p class="sub">${K.call && K.call.go !== 'hold' && K.bad.length ? `By the plan’s own rules the volume would wait: ${esc(K.bad.map(r => `${r.k.toLowerCase()} ${r.v} (${r.need})`).join(', '))}. The coach decided to move on.` : K.call ? 'The checks are the plan’s own rules. The coach made the final call.' : 'The plan’s own rules. The coach makes the final call.'}</p></section>`;
+    <p class="sub">${K.call && K.call.go !== 'hold' && K.bad.some(r => !r.sp || !K.call.sports.includes(r.sp)) ? `By the plan’s own rules ${K.verdict === 'hold' ? 'the volume' : 'the ' + esc(join(rep.map(x => WORD[x])))} would wait. The coach decided to move on.` : K.call ? 'The checks are the plan’s own rules. The coach made the final call.' : 'The plan’s own rules. The coach makes the final call.'}</p></section>`;
 }
 // What the extras gave this week, in words: what they train, and whether they stood in for easy sessions that were missed.
 const EX_GIVES = { hike: 'Easy endurance and time on your feet', climb: 'Pulling and grip strength', mobility: 'Range of motion and recovery' };
@@ -2606,7 +2612,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202612312346';
+const APP_V = '202701010914';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
