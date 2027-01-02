@@ -113,7 +113,7 @@ let late = 0; // 1: draw, 2: read the data again and draw
 const typing = () => !!document.activeElement?.matches?.('input, textarea, select');
 function redraw(read) { late = Math.max(late, read ? 2 : 1); if (typing()) return; const all = late > 1; late = 0; if (all) again(); render(); }
 document.addEventListener('focusout', () => setTimeout(() => { if (late) redraw(); }, 400));
-document.addEventListener('visibilitychange', wake); setInterval(wake, 30000);
+document.addEventListener('visibilitychange', wake); setInterval(() => { wake(); syncLine(); }, 30000); $('#tSync').addEventListener('click', () => syncAsk());
 function useSample(msg) { D = makeSample(); norm(); SRC = 'sample'; NOTE = msg; render(); }
 
 // ---------- derived ----------
@@ -144,6 +144,20 @@ function header() {
   const tgt = D.plan?.race?.date ? pd(D.plan.race.date) : null;
   const days = tgt ? Math.round((tgt - pd(today())) / 864e5) : null;
   $('#tCd').textContent = days != null && days >= 0 ? `${days} days to ${D.plan.race.name || 'race'}` : '';
+  syncLine();
+}
+
+// When the watch last synced, on every screen. A tap asks Garmin again. Older than six hours: yellow.
+let syncing = false;
+function syncLine() {
+  const el = $('#tSync'), y = String(D?.feed?.sync || ''); if (!el || syncing) return; el.hidden = !/^\d{4}-\d\d-\d\d \d\d:\d\d/.test(y); if (el.hidden) return;
+  const d = y.slice(0, 10), h = y.slice(11, 16), t = today(), m = Math.round((pd(t) - pd(d)) / 864e5) * 1440 + nowMin() - Coach.toMin(h);
+  const ago = m < 0 ? '' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : '', at = d === t ? h : d === ymd(addD(pd(t), -1)) ? `yesterday ${h}` : `${fd(d, { weekday: 'short', day: 'numeric', month: 'short' })}, ${h}`;
+  el.classList.toggle('old', m >= 360); el.querySelector('.tx').textContent = `Watch synced ${at}${ago ? ` · ${ago}` : ''}`; el.setAttribute('aria-label', `Watch synced ${at}${ago ? `, ${ago}` : ''}. Check again`);
+}
+async function syncAsk() {
+  if (syncing || !API) return; syncing = true; const el = $('#tSync');
+  try { await userRefresh((txt, spin) => { el.classList.toggle('on', spin); el.querySelector('.tx').textContent = txt; }); await new Promise(r => setTimeout(r, 1200)); } finally { syncing = false; el.classList.remove('on'); syncLine(); }
 }
 
 // ---------- session card ----------

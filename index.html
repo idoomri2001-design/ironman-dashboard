@@ -365,8 +365,12 @@ h2{font:700 22px/1.25 var(--h);letter-spacing:-.018em;margin:34px 0 12px}
 .mich span,.mich i,.cal small,.hd1 small,.ms{font-size:12px}
 
 /* top bar: quiet glass with one hairline */
-.top{background:rgba(7,11,19,.7);backdrop-filter:saturate(180%) blur(22px);-webkit-backdrop-filter:saturate(180%) blur(22px);border-bottom:.5px solid var(--hair)}
+.top{background:rgba(7,11,19,.86);backdrop-filter:saturate(180%) blur(22px);-webkit-backdrop-filter:saturate(180%) blur(22px);border-bottom:.5px solid var(--hair)}
 .top b{font:600 17px/1.2 var(--h);letter-spacing:-.015em}.top span{font-size:13px}
+.top{padding-bottom:4px}.top .in{padding-bottom:6px}
+.tsy{display:flex;align-items:center;gap:8px;width:100%;max-width:760px;min-height:32px;margin:0 auto;padding:0;background:none;border:0;color:var(--ink2);text-align:start}.tsy[hidden]{display:none}
+.tsy i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--green)}.tsy.old i{background:var(--yellow)}.top .tsy .tx{flex:1;color:inherit;font-variant-numeric:tabular-nums}.top .tsy .ic{font-size:16px;line-height:1;color:var(--mute)}.tsy.on .ic{animation:spin 1s linear infinite}
+@media(min-width:1000px){.top .in.wide+.tsy{max-width:1140px}}
 /* surfaces: one card, one inset, one pressed state */
 .card,.empty,.lgrp{background:var(--panel);border:0;box-shadow:var(--shadow)}
 
@@ -652,7 +656,7 @@ details.ins{display:block;margin:0;padding:0}.ins summary{display:grid;grid-temp
 window.splashOff = () => { const s = document.getElementById('splash'); if (!s || s.className) return; s.className = 'off'; setTimeout(() => s.remove(), 350); };
 (s => { if (navigator.standalone && innerHeight > innerWidth) s.style.height = screen.height + 'px'; s.onclick = splashOff; setTimeout(splashOff, 6000); })(document.getElementById('splash'));
 </script>
-<header class="top"><div class="in"><b id="tName" data-dd="race" role="button" tabindex="0">Road to Ironman</b><span id="tWeek" role="button" tabindex="0">Loading…</span><span class="cd" id="tCd" data-dd="race" role="button" tabindex="0"></span></div></header>
+<header class="top"><div class="in"><b id="tName" data-dd="race" role="button" tabindex="0">Road to Ironman</b><span id="tWeek" role="button" tabindex="0">Loading…</span><span class="cd" id="tCd" data-dd="race" role="button" tabindex="0"></span></div><button class="tsy" id="tSync" hidden><i></i><span class="tx"></span><span class="ic" aria-hidden="true">↻</span></button></header>
 <div id="dd" hidden></div>
 <main id="app"><p class="sub">Loading training data…</p></main>
 <nav class="tabs" aria-label="Sections"><div class="in">
