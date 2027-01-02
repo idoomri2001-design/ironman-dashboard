@@ -834,7 +834,7 @@ function weekSum(n, T, L, days, dr) {
 // The numbers of a session that fit under its name in a list.
 const UNIT = { metres: 'm', 'per 100 m': '/100 m', 'min/km': '/km', watts: 'W' };
 const KEYFIG = { swim: /^per 100/, run: /^min\/km/, bike: /^watts/ }; // the one number that says how a session went
-const aimOf = (s, k = 2) => (s.status === 'done' ? (F => [...F].sort((a, b) => KEYFIG[s.sport]?.test(b.l) - KEYFIG[s.sport]?.test(a.l)).slice(0, scoreTxt(s) ? 1 : 2))(doneFigs(s).filter(f => !/^(time|of |minutes)/.test(f.l))) : (e => e ? figList(e) : figList(s, adjOf(s)))(easyOf(s))).filter(f => !/^(time|of |minutes)/.test(f.l)).slice(0, k).map(f => { const u = f.l.split(',')[0]; return `${f.l === 'load' ? 'load ' : ''}${f.v}${f.l === 'load' ? '' : ` ${UNIT[u] || u}`}`; }).join(' · ');
+const aimOf = (s, k = 2) => (s.status === 'done' ? (F => [...F].sort((a, b) => KEYFIG[s.sport]?.test(b.l) - KEYFIG[s.sport]?.test(a.l)).slice(0, scoreTxt(s) ? 1 : 2))(doneFigs(s).filter(f => !/^(time|of |minutes)/.test(f.l))) : (e => e ? figList(e) : figList(s, adjOf(s)))(easyOf(s))).filter(f => !/^(time|of |minutes)/.test(f.l)).slice(0, k).map(f => { const u = f.l.split(',')[0]; return `${f.l === 'load' ? 'load ' : ''}${f.v}${f.l === 'load' ? '' : ` ${UNIT[u] || u}`}`.replace(/ /g, '\u00a0'); }).join(' · '); // a number and its unit stay on one line
 const scoreTxt = s => { const g = gradeOf(s), v = s.status === 'done' && !isExtra(s) && VERDICT[g?.verdict]; return v ? `<span style="color:${v[1]}" aria-label="${esc(v[0])}">${VSYM[g.verdict]}${isNum(g.score) ? ` ${esc(g.score)}/10` : ''}</span>` : ''; };
 // A planned session that should have been over two hours ago, and nothing was logged.
 const lateOf = s => (s.status || 'planned') === 'planned' && (s.date < today() || (s.date === today() && !!s.start && Coach.toMin(s.start) + (s.planned_min || 60) < nowMin() - 120));
@@ -866,18 +866,18 @@ function rulesCard(n) {
 }
 // The weekly close-out the coach does, worked out live: is this week strong enough to add volume after it?
 function weekVerdict(K) {
-  const nx = K.next, hrsN = nx && isNum(nx.hours) ? ` (${hh(nx.hours)})` : '', calm = 'var(--yellow)', good = 'var(--green)';
+  const nx = K.next, hrsN = nx && isNum(nx.hours) ? ` (${hh(nx.hours)})` : '', calm = 'var(--yellow)', good = 'var(--green)', even = 'var(--ink)'; // green: everything goes up. Yellow: everything waits. In between it is plain
   const WORD = { run: 'run', bike: 'bike', swim: 'swim' }, join = andList, cap = x => x.replace(/^./, c => c.toUpperCase());
   // What a sport that repeats does next week: the long session it missed, else the same volume.
   const again = L => L.map(sp => { const x = K.sports.find(y => y.sp === sp); return x?.away ? `This week’s ${sp === 'bike' ? 'rides come' : 'swims come'} again` : x?.lost ? `The ${hm(x.lost.planned_min)} long ${sp === 'run' ? 'run' : 'ride'} comes again` : `The ${WORD[sp]} repeats this week’s volume`; }).join('. ') + '.';
-  const part = L => [`${cap(join(L.map(x => WORD[x])))} ${L.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, good, `${again(L)} The other sports follow the plan.`];
+  const part = L => [`${cap(join(L.map(x => WORD[x])))} ${L.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, even, `${again(L)} The other sports follow the plan.`];
   const rep = K.repeat.map(x => x.sp), why = K.call?.why ? ` Reason: ${K.call.why}.` : '', light = `Next week is lighter by plan${hrsN}.`;
   // Once the coach has closed the week, that decision is the headline. The checks stay below it.
   const un = K.ss.filter(s => s.status === 'planned' && !isExtra(s) && s.date < today()); // over, and nobody said how it went
-  const V = K.call ? K.call.go === 'part' ? (P => [`Coach’s decision: ${WORD[K.call.sports[0]] ? join(K.call.sports.map(x => WORD[x])) : ''} ${K.call.sports.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, good, `${nx?.recovery ? light : P[2]}${why}`])(part(K.call.sports))
+  const V = K.call ? K.call.go === 'part' ? (P => [`Coach’s decision: ${WORD[K.call.sports[0]] ? join(K.call.sports.map(x => WORD[x])) : ''} ${K.call.sports.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, even, `${nx?.recovery ? light : P[2]}${why}`])(part(K.call.sports))
       : [K.call.go === 'hold' ? 'Coach’s decision: hold the volume' : K.call.go === 'plan' ? 'Coach’s decision: follow the plan' : 'Coach’s decision: move on', K.call.go === 'hold' ? calm : good, `${nx?.recovery ? light : K.call.go === 'hold' ? 'Repeat this week’s hours before adding more.' : `Next week as planned${hrsN}.`}${why}`]
     : un.length && K.bad.length ? [`${plural(un.length, 'session')} not logged yet`, calm, `Until the coach writes ${un.length > 1 ? 'them they count' : 'it, it counts'} as missed.`]
-    : !K.over ? (K.verdict === 'hold' ? ['Adding volume will wait', calm, 'The checks below already say so. Finish the week calmly.'] : rep.length ? [`${cap(join(rep.map(x => WORD[x])))} will repeat`, good, 'The other sports are still on track to go up.'] : ['On track', good, 'Every check is fine so far.'])
+    : !K.over ? (K.verdict === 'hold' ? ['Adding volume will wait', calm, 'The checks below already say so. Finish the week calmly.'] : rep.length ? [`${cap(join(rep.map(x => WORD[x])))} will repeat`, even, 'The other sports are still on track to go up.'] : ['On track', good, 'Every check is fine so far.'])
     : nx?.recovery ? [K.verdict === 'hold' ? 'Recovery week comes at the right time' : 'Good week. Recovery week is next', K.verdict === 'hold' ? calm : good, `${light} ${K.verdict === 'hold' ? 'After it, repeat this volume before adding more.' : rep.length ? `After it: ${again(rep).replace(/^T/, 't')}` : 'After it the volume can grow.'}`]
       : K.verdict === 'hold' ? ['Hold the volume', calm, 'Repeat this week’s hours before adding more.'] : K.verdict === 'part' ? part(rep) : K.verdict === 'step' ? ['Ready for the next step', good, `Strong week. Next week can go up as planned${hrsN}.`] : ['Follow the plan', good, `Next week as planned${hrsN}.`];
   return { V, would: K.verdict === 'hold' ? 'the volume' : 'the ' + join(rep.map(x => WORD[x])) };
