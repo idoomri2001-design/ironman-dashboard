@@ -2930,7 +2930,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701021333';
+const APP_V = '202701021349';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
