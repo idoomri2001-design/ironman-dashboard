@@ -76,7 +76,7 @@ In the header of every screen: green up to half an hour, yellow up to three hour
 | `config.js` | Addresses of the two scripts and the place for the weather |
 | `sw.js` | Offline copy of the app itself, and the notifications |
 | `server/garmin-feed.gs` | The Garmin script. Its setup is described at the top of the file |
-| `widget/` | The iPhone widget. `phone.js` is pasted once into the Scriptable app and brings `widget.js` and the files above from the site, so the widget follows every release. With `ring` as the widget's Parameter it shows the day as a ring with the calories eaten and burned |
+| `widget/` | The iPhone widget. `phone.js` is pasted once into the Scriptable app and brings `widget.js` and the files above from the site, so the widget follows every release. With `ring` as the widget's Parameter it shows the day as a ring with the calories eaten and burned, on the app's own backdrop |
 | `thoughts/` | Another small site. Not part of the dashboard |
 
 ## The plan
