@@ -150,7 +150,7 @@ function drawLarge(w, S) {
 // Noon on top and midnight at the bottom, as in the app. Full is done, an outline is ahead, the white line is the moment of the last refresh.
 const NIGHT = '#6b78ee', WORD = { green: ['Ready', 'Ready to train', '✓'], yellow: ['With care', 'Train with care', '!'], red: ['Recover', 'Recover today', '✕'] };
 // iOS does not say how big the widget is, only the screen. Sides of small, and width and height of large (medium is as wide as large and as high as small).
-function room() { const z = Device.screenSize(), w = Math.min(z.width, z.height), h = Math.max(z.width, z.height); return w <= 375 ? h < 700 ? [148, 321, 324] : [155, 329, 345] : w < 414 ? [158, 338, 354] : [169, 360, 376]; }
+function room() { const z = Device.screenSize(), w = Math.min(z.width, z.height), h = Math.max(z.width, z.height); return w <= 375 ? h < 700 ? [148, 321, 324] : [155, 329, 345] : w < 402 ? [158, 338, 354] : w < 414 ? [163, 350, 364] : w < 428 ? [169, 360, 376] : [170, 364, 382]; }
 const mix = (a, b, p) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * p + parseInt(b.slice(i, i + 2), 16) * (1 - p)).toString(16).padStart(2, '0')).join('');
 const rows = n => [...Array(n).keys()];
 function fillIn(d, c, draw) { const p = new Path(); draw(p); d.addPath(p); d.setFillColor(c); d.fillPath(); }
@@ -230,8 +230,8 @@ function ringMid(b, S, R) {
 function ringBlock(st, S, R) { const b = st.addStack(); b.size = new Size(R, R); b.backgroundImage = ringImage(S, R); ringMid(b, S, R); }
 // One of the morning's numbers: its mark, its place on the scale, and a tint behind it when it is not good.
 function vital(st, [l, v, f, p], right, w) {
-  const b = st.addStack(), row = (g, fn) => { const q = line(b, { spacing: g }); if (right) q.addSpacer(); fn(q); if (!right) q.addSpacer(); }; b.layoutVertically(); b.setPadding(6, 7, 5, 7); b.cornerRadius = 13; if (f) b.backgroundColor = col(C[f], .15);
-  row(3, q => { if (f) txt(q, WORD[f][2], 11, { bold: true, color: C[f] }); txt(q, l, 11, { color: C.mute }); }); row(0, q => txt(q, v, 19, { semi: true })); gap(b, 1); row(0, q => scaleImg(q, p, f, w - 14, l === 'Bedtime'));
+  const b = st.addStack(), row = (g, fn) => { const q = line(b, { spacing: g }); if (right) q.addSpacer(); fn(q); }; b.layoutVertically(); b.setPadding(6, 7, 5, 7); b.cornerRadius = 13; if (f) b.backgroundColor = col(C[f], .15);
+  row(3, q => { if (f) txt(q, WORD[f][2], 11, { bold: true, color: C[f] }); txt(q, l, 11, { color: C.mute }); }); row(0, q => txt(q, v, 19, { semi: true })); gap(b, 1); scaleImg(line(b), p, f, w - 14, l === 'Bedtime'); // with no spacer beside it: iOS gives each at least 8, and the bar fills its tile
 }
 // Eaten and burned, side by side. The time beside burned is the watch's last sync: the number is as old as that.
 function kcalPair(st, S, W, size, o = {}) {
@@ -283,15 +283,16 @@ function message(w, head, sub) { w.addSpacer(); txt(w, head, 15, { bold: true, l
 async function build(fam, ring = RING) {
   const w = new ListWidget(), lock = /^accessory/.test(fam); w.url = SITE;
   w.refreshAfterDate = new Date(Date.now() + MINUTES * 60000);
-  if (!lock) { const g = new LinearGradient(); g.colors = [col(C.bg2), col(C.bg1)]; g.locations = [0, 1]; w.backgroundGradient = g; w.setPadding(14, 16, 14, 16); }
+  const plain = () => { const g = new LinearGradient(); g.colors = [col(C.bg2), col(C.bg1)]; g.locations = [0, 1]; w.backgroundGradient = g; w.setPadding(14, 16, 14, 16); }; // the ring has a picture behind it, and a gradient would cover it
+  if (!lock && !ring) plain();
   try {
     const got = await loadData();
-    if (got.locked) { w.url = 'scriptable:///run/' + encodeURIComponent(Script.name()); if (lock) txt(w, 'Open Scriptable', 13, { plain: true }); else message(w, 'Password needed', 'Tap here and enter the dashboard password.'); return w; }
+    if (got.locked) { if (!lock) plain(); w.url = 'scriptable:///run/' + encodeURIComponent(Script.name()); if (lock) txt(w, 'Open Scriptable', 13, { plain: true }); else message(w, 'Password needed', 'Tap here and enter the dashboard password.'); return w; }
     const S = summary(got.data, new Date(), got.feed);
     const old = Date.now() - got.at > 3 * 3600000 ? `Offline. Data from ${new Date(got.at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''; S.old = old;
     if (lock) drawLock(w, S, fam); else { (ring ? drawRing : fam === 'small' ? drawSmall : fam === 'medium' ? drawMedium : drawLarge)(w, S, fam);
       if (old && !ring && fam !== 'small') { gap(w, 4); txt(w, old, 11, { color: C.yellow }); } }
-  } catch (e) { console.error(e); if (lock) txt(w, 'No connection', 13, { plain: true }); else message(w, 'Can’t load the data', 'It tries again by itself in a while.'); }
+  } catch (e) { console.error(e); if (!lock) plain(); if (lock) txt(w, 'No connection', 13, { plain: true }); else message(w, 'Can’t load the data', 'It tries again by itself in a while.'); }
   return w;
 }
 
