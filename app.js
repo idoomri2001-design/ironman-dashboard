@@ -147,14 +147,14 @@ function header() {
   syncLine();
 }
 
-// When the watch last synced, on every screen. A tap asks Garmin again. Green up to an hour, yellow up to three, then red. Red too when the script has had no answer from Garmin for six hours: then the watch is not the reason, and the line says so.
+// When the watch last synced, on every screen. A tap asks Garmin again. Green up to half an hour, yellow up to three hours, then red. Red too when the script has had no answer from Garmin for six hours: then the watch is not the reason, and the line says so.
 let syncing = false;
 function syncLine() {
   const el = $('#tSync'), y = String(D?.feed?.sync || ''); if (!el || syncing) return; el.hidden = !/^\d{4}-\d\d-\d\d \d\d:\d\d/.test(y); if (el.hidden) return;
   const d = y.slice(0, 10), h = y.slice(11, 16), t = today(), m = Math.round((pd(t) - pd(d)) / 864e5) * 1440 + nowMin() - Coach.toMin(h);
   const ago = m < 0 ? '' : m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : '', at = d === t ? h : d === ymd(addD(pd(t), -1)) ? `yesterday ${h}` : `${fd(d, { weekday: 'short', day: 'numeric', month: 'short' })}, ${h}`;
   const dead = feedOld() >= 6, say = dead ? ['Garmin is not answering', `last sync ${at}`] : [`Watch synced ${at}`, ago];
-  el.classList.toggle('old', !dead && m > 60 && m <= 180); el.classList.toggle('bad', dead || m > 180); el.querySelector('.tx').textContent = say.filter(Boolean).join(' · '); el.setAttribute('aria-label', `${say.filter(Boolean).join(', ')}. Check again`);
+  el.classList.toggle('old', !dead && m > 30 && m < 180); el.classList.toggle('bad', dead || m >= 180); el.querySelector('.tx').textContent = say.filter(Boolean).join(' · '); el.setAttribute('aria-label', `${say.filter(Boolean).join(', ')}. Check again`);
 }
 async function syncAsk() {
   if (syncing || !API) return; syncing = true; const el = $('#tSync');
@@ -2945,7 +2945,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701021758';
+const APP_V = '202701021800';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
