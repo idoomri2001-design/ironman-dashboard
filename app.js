@@ -2141,7 +2141,7 @@ function nutTargets(x) { const has = t => t && MAC.some(([k]) => isNum(t[k])); i
 // Calories burned up to now, when the coach was asked during the day. It never counts as the day's total: that is kcal_out.
 function burnNow(x) {
   const n = x?.nutrition; if (x?.date !== today() || !isNum(n?.kcal_out_now) || isNum(n.kcal_out)) return null;
-  const at = /^(\d{1,2}):(\d{2})/.exec(n.kcal_out_now_at || ''), old = at && nowMin() - at[1] * 60 - at[2] > 60; return { v: n.kcal_out_now, by: old ? '' : ' so far', old: old ? `${FEED ? 'watch synced' : 'as of'} ${at[0]}` : '' };
+  const at = /^(\d{1,2}):(\d{2})/.exec(n.kcal_out_now_at || ''), old = at && nowMin() - at[1] * 60 - at[2] > 60; return { v: n.kcal_out_now, by: old ? '' : ' so far', at: at ? `${FEED ? 'watch synced' : 'as of'} ${at[0]}` : '' };
 }
 // Two amounts as one bar: green is what they share, the rest is the difference. On an open day the rest is simply still to eat.
 const foodBar = (a, b, col) => { const lo = Math.min(a, b), d = Math.abs(a - b); return a || b ? `<div class="fbr" aria-hidden="true">${lo ? `<i style="flex:${lo}"></i>` : ''}${d ? `<i style="flex:${d};background:${col || 'none'}"></i>` : ''}</div>` : ''; };
@@ -2151,7 +2151,7 @@ function foodNow(x) {
   const n = x?.nutrition || {}, T = nutTargets(x), L = Coach.leftToEat(n, T), P = Coach.foodPlan(n), past = x.date < today(), b = nutBal(n), S = nutState(n), now = burnNow(x);
   if (!L && b == null && !isNum(n.kcal_in)) return '';
   const ate = isNum(n.kcal_in) ? n.kcal_in : past ? null : 0, out = isNum(n.kcal_out) ? n.kcal_out : null, goal = P?.kcal ?? L?.kcal, k = isNum(goal) && ate != null ? Math.round(goal - ate) : null, g = T.balance_kcal;
-  const burn = out != null ? [kc(out), 'kcal burned'] : now ? [kc(now.v), `kcal burned${now.by}`, now.old] : !past && P?.burn != null ? [`~${kc(P.burn)}`, 'kcal to burn, est.'] : ['—', 'kcal burned'];
+  const burn = out != null ? [kc(out), 'kcal burned'] : now ? [kc(now.v), `kcal burned${now.by}`, now.at] : !past && P?.burn != null ? [`~${kc(P.burn)}`, 'kcal to burn, est.'] : ['—', 'kcal burned'];
   const line = b != null ? `<b><i class="dt" style="background:${S.col}"></i>${S.label}</b>, ${kc(Math.abs(b))} kcal ${b < 0 ? 'under' : 'over'} what you burned.${isNum(g) && Math.abs(b - g) > 200 ? ` The plan was ${planSay(g)}.` : ''}${nutAssumed(n) ? ' Food is the coach’s average day, nothing was logged.' : ''}`
     : past ? (ate == null ? 'No food was logged.' : D.feed?.from && x.date >= D.feed.from ? 'What you burned that day comes in when the watch syncs.' : 'No balance, because the burned calories are missing.')
     : k == null ? '' : k > 50 ? `${kc(k)} kcal left of about ${kc(goal)}` : k >= -50 ? `✓ On target, about ${kc(goal)} kcal` : `${kc(-k)} kcal over the plan of ${kc(goal)}`;
