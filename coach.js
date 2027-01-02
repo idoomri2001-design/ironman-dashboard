@@ -268,6 +268,22 @@ const Coach = (() => {
       bed: bt ? (bt >= R.bedtime_after && bt < '12:00' ? 'warn' : 'ok') : null
     };
   }
+  // Where each measure sits on its own scale from worst (0) to best (1), with the limits of the rules at the same places for all four: flag up to .25, watch up to .45, fine above.
+  // The level always decides the stretch, so the place and the colour can never say two things. Sleep takes the worse of hours and score, as the rules do.
+  const SCALE = { bad: [.04, .21], warn: [.29, .41], ok: [.51, .96] };
+  function scalePos(D, m) {
+    const R = ready(D), c = checks(D, m), at = (v, P) => { // P: [value, place] from worst to best, straight lines between them
+      if (!isNum(v)) return null; const up = P[P.length - 1][0] > P[0][0], k = x => up ? x : -x; if (k(v) <= k(P[0][0])) return 0;
+      for (let i = 1; i < P.length; i++) if (k(v) <= k(P[i][0])) return P[i - 1][1] + (v - P[i - 1][0]) / (P[i][0] - P[i - 1][0]) * (P[i][1] - P[i - 1][1]); return 1;
+    };
+    const put = (p, lv, lo) => p == null || !SCALE[lv] ? null : Math.round(Math.max(lo ?? SCALE[lv][0], Math.min(SCALE[lv][1], p)) * 1000) / 1000;
+    const S = R.sleep_score, H = R.sleep_h, two = [at(m.sleep_hours, [[2, 0], [H[0], .25], [H[1], .45], [9, 1]]), at(m.sleep_score, [[30, 0], [S[0], .25], [S[1], .45], [100, 1]])].filter(v => v != null);
+    const B = isNum(m.hrv_base_low) ? m.hrv_base_low : R.hrv_base_low, T = isNum(m.hrv_base_high) && m.hrv_base_high > B ? m.hrv_base_high : B * 1.25, bt = bedMin(m.bedtime), last = bedMin(R.bedtime_after);
+    return {
+      sleep: put(two.length ? Math.min(...two) : null, c.sleep), hrv: put(at(m.hrv_overnight_ms, [[B * .6, 0], [B * .8, .25], [B, .45], [T + 5, 1]]), c.hrv),
+      rhr: put(at(m.rhr_bpm, [[R.rhr_red + 10, 0], [R.rhr_red, .25], [R.rhr_yellow, .45], [R.rhr_yellow - 10, 1]]), c.rhr), bed: put(at(bt, [[last + 180, 0], [last, .45], [last - 180, 1]]), c.bed, c.bed === 'warn' ? SCALE.bad[0] : null)
+    };
+  }
   // The colour the rules give a morning, from Garmin's numbers alone. Only four measures count: sleep, resting HR, HRV, bedtime.
   // Red: two severe, one severe with a warning, or under 5 h of sleep. Yellow: an HRV warning, two warnings, one severe, or a high resting HR two mornings in a row. Green: the rest.
   // Green needs sleep, resting HR and HRV to be there. With one of them missing and nothing wrong, the colour stays open (null).
@@ -1115,7 +1131,7 @@ const Coach = (() => {
     isNum, arr, pd, ymd, addD, shift, dayText, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, balState, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
-    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
+    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, scalePos, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
     WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, tidySession, lapName, MICROS, wrote, unwritten, own, hasMorning, readTopics, readShown, pickRead,
     insights, wrongPace, owed, dataCheck, selfFixed, secOf, segments, rulesList, tellText
   };

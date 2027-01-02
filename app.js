@@ -501,21 +501,17 @@ function doneCard(s) {
 // Four measures decide the colour: sleep, HRV, resting heart rate and bedtime. Garmin's Training Readiness is not used.
 // The thresholds are in coach.js; a rule set in D.readiness_rules overrides them key by key.
 const LV = { ok: ['✓', 'var(--green)', 'OK'], warn: ['!', 'var(--yellow)', 'Watch'], bad: ['✕', 'var(--red)', 'Flag'] };
-// Where last night sits in my own usual range: the lighter stretch is where most of the last four weeks were.
-function usualBar(m, get) {
-  const v = get(m), L = D.daily.filter(x => x.date < m.date && x.date >= ymd(addD(pd(m.date), -28))).map(get).filter(isNum).sort((a, b) => a - b); if (!isNum(v) || L.length < 7) return '';
-  const q = p => L[Math.round((L.length - 1) * p)], lo = Math.min(L[0], v), hi = Math.max(L[L.length - 1], v), X = x => hi > lo ? (x - lo) / (hi - lo) * 100 : 50;
-  return `<i class="ub" aria-hidden="true"><u style="left:${X(q(.15)).toFixed(1)}%;right:${(100 - X(q(.85))).toFixed(1)}%"></u><s style="left:${X(v).toFixed(1)}%"></s></i>`;
-}
+// Where the measure sits between worst (left) and best (right), in the colour of its own level and not of the whole morning.
+const scaleBar = (p, lv, bed) => p == null ? '' : `<i class="ub${bed ? ' two' : ''}" aria-hidden="true"><s style="left:${(p * 100).toFixed(1)}%;--q:${LV[lv][1]}"></s></i>`;
 function vitals(m) {
-  const C = Coach.checks(D, m), { rhr14, bt } = C, hs = String(m.hrv_status || '').toLowerCase(), vs = (v, ref) => { const d = Math.round(v - ref); return d ? `${sgn1(d)} vs usual` : 'as usual'; };
+  const C = Coach.checks(D, m), P = Coach.scalePos(D, m), { rhr14, bt } = C, hs = String(m.hrv_status || '').toLowerCase(), vs = (v, ref) => { const d = Math.round(v - ref); return d ? `${sgn1(d)} vs usual` : 'as usual'; };
   const T = [
-    { l: 'Sleep', v: isNum(m.sleep_hours) ? hh(m.sleep_hours) : null, sub: isNum(m.sleep_score) ? `score ${m.sleep_score}` : '', lv: C.sleep, dd: 'm:sleep_hours', get: x => x.sleep_hours },
-    { l: 'HRV', v: isNum(m.hrv_overnight_ms) ? String(m.hrv_overnight_ms) : null, sub: !isNum(m.hrv_overnight_ms) ? '' : m.hrv_status ? (C.hrv === 'ok' && /unbalanced/.test(hs) ? 'night normal' : hs) : 'ms', lv: C.hrv, dd: 'm:hrv_overnight_ms', get: x => x.hrv_overnight_ms },
-    { l: 'Resting HR', v: isNum(m.rhr_bpm) ? String(m.rhr_bpm) : null, sub: isNum(rhr14) && isNum(m.rhr_bpm) ? vs(m.rhr_bpm, rhr14) : 'bpm', lv: C.rhr, dd: 'm:rhr_bpm', get: x => x.rhr_bpm },
-    { l: 'Bedtime', v: bt || null, sub: C.bed === 'warn' ? 'late' : bt ? 'in time' : '', lv: C.bed, dd: 'sleep', get: x => Coach.bedMin(x.bedtime) }
+    { l: 'Sleep', v: isNum(m.sleep_hours) ? hh(m.sleep_hours) : null, sub: isNum(m.sleep_score) ? `score ${m.sleep_score}` : '', lv: C.sleep, p: P.sleep, dd: 'm:sleep_hours' },
+    { l: 'HRV', v: isNum(m.hrv_overnight_ms) ? String(m.hrv_overnight_ms) : null, sub: !isNum(m.hrv_overnight_ms) ? '' : m.hrv_status ? (C.hrv === 'ok' && /unbalanced/.test(hs) ? 'night normal' : hs) : 'ms', lv: C.hrv, p: P.hrv, dd: 'm:hrv_overnight_ms' },
+    { l: 'Resting HR', v: isNum(m.rhr_bpm) ? String(m.rhr_bpm) : null, sub: isNum(rhr14) && isNum(m.rhr_bpm) ? vs(m.rhr_bpm, rhr14) : 'bpm', lv: C.rhr, p: P.rhr, dd: 'm:rhr_bpm' },
+    { l: 'Bedtime', v: bt || null, sub: C.bed === 'warn' ? 'late' : bt ? 'in time' : '', lv: C.bed, p: P.bed, dd: 'sleep' }
   ];
-  return `<div class="vit">${T.map(c => `<div${ddA(c.dd)}${c.lv === 'warn' || c.lv === 'bad' ? ` class="hit" style="--q:${LV[c.lv][1]}"` : ''} aria-label="${esc(`${c.l} ${c.v ?? 'no data'}${c.sub ? `, ${c.sub}` : ''}${c.lv ? `, ${LV[c.lv][2]}` : ''}`)}"><small>${c.lv === 'warn' || c.lv === 'bad' ? `<i>${LV[c.lv][0]}</i> ` : ''}${esc(c.l)}</small><b>${esc(c.v ?? '—')}</b>${usualBar(m, c.get)}<span>${esc(c.sub)}</span></div>`).join('')}</div>`;
+  return `<div class="vit">${T.map(c => `<div${ddA(c.dd)}${c.lv === 'warn' || c.lv === 'bad' ? ` class="hit" style="--q:${LV[c.lv][1]}"` : ''} aria-label="${esc(`${c.l} ${c.v ?? 'no data'}${c.sub ? `, ${c.sub}` : ''}${c.lv ? `, ${LV[c.lv][2]}` : ''}`)}"><small>${c.lv === 'warn' || c.lv === 'bad' ? `<i>${LV[c.lv][0]}</i> ` : ''}${esc(c.l)}</small><b>${esc(c.v ?? '—')}</b>${scaleBar(c.p, c.lv, c.dd === 'sleep')}<span>${esc(c.sub)}</span></div>`).join('')}</div>`;
 }
 const FLAG_SYM = { green: '✓', yellow: '!', red: '✕' };
 // The score as a ring. The colour is the flag, and the sign under the number says the same without colour.
@@ -2817,7 +2813,7 @@ if (API) {
 // ---------- app updates ----------
 // GitHub lets phones keep old files for 10 minutes. On open and when coming back to the front,
 // check version.txt; if a newer version is out, refetch the page past the cache and reload once.
-const APP_V = '202701012059';
+const APP_V = '202701021155';
 async function checkUpdate() {
   if (!/^https?:/.test(location.protocol)) return;
   try {
