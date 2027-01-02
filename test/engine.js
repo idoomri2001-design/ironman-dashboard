@@ -217,5 +217,32 @@ t('the watch says where it was done: a trainer, the road, a trail, a treadmill, 
   const ride = (d, place) => ({ date: d, start: '08:00', sport: 'bike', type: 'long_ride', title: 'Long ride 90', planned_min: 90, status: 'done', place, actual: { min: 90, km: 40 } }), D = { sessions: [ride('2027-02-01', 'in'), ride('2027-02-08', 'road'), ride('2027-02-15', 'road')] }; assert.deepEqual(plain(C.similar(D, D.sessions[2]).map(s => s.date)), ['2027-02-08']); // a ride on the road is set against rides on the road
 });
 
+// ---------- patterns ----------
+// 150 made-up days: nights, a session on most of them, and food for the last 45. Nothing in them depends on anything else, until f makes it so.
+const life = (seed, f = () => {}) => {
+  let n = seed; const r = () => (n = n * 16807 % 2147483647) / 2147483647, near = (m, d) => m + (r() + r() + r() - 1.5) * 2 * d, D = { plan: { start_date: shift(DAY, -120) }, daily: [], sessions: [] }; for (let i = 0; i < 20; i++) r();
+  for (let i = 0; i < 150; i++) {
+    const d = shift(DAY, i - 149), out = near(2700, 300), x = { i, wd: C.pd(d).getDay(), bed: near(1430, 45), hours: near(7.3, .8), score: near(80, 8), rhr: near(50, 2), out, eaten: out + near(0, 400), train: r() < .7, late: r() < .4, done: r() < .8 }; f(x);
+    D.daily.push({ date: d, bedtime: C.toClock(x.bed), sleep_hours: x.hours, sleep_score: x.score, rhr_bpm: x.rhr, ...(i >= 105 ? { nutrition: { kcal_in: x.eaten, kcal_out: x.out, meals: [{}] } } : {}) }); if (x.train) D.sessions.push({ date: d, start: x.late ? '18:30' : '08:00', sport: 'bike', title: 'Easy ride', planned_min: 60, status: x.done ? 'done' : 'skipped', ...(x.done ? { actual: { min: 60 } } : {}) });
+  }
+  return D;
+}, ask = (D, id) => C.patterns(D, DAY).find(q => q.id === id), clear = D => C.patterns(D, DAY).filter(q => q.state === 'clear').map(q => q.id);
+t('numbers with nothing in them: ten questions, and almost never an answer', () => { const L = Array.from({ length: 30 }, (_, i) => clear(life(i + 1))); assert.equal(C.patterns(life(1), DAY).length, 10); assert.ok(L.filter(x => x.length).length <= 3, L.filter(x => x.length).join(' ')); });
+t('a real link is found, with its size', () => {
+  const sizes = Array.from({ length: 12 }, (_, i) => ask(life(i + 1, x => { x.hours -= (x.bed - 1430) / 60 * .5; }), 'late')); assert.ok(sizes.filter(q => q.state === 'clear').length >= 11); assert.ok(Math.abs(C.avg(sizes.map(q => q.gap)) + .5) < .08, sizes.map(q => q.gap.toFixed(2)).join());
+  const q = sizes.find(q => q.state === 'clear'); assert.match(q.title, /^An hour later to bed costs you \d\d min of sleep$/); assert.match(q.text, /^In bed by 2\d:\d[05] you slept \d:\d\d, after \d\d:\d[05] \d:\d\d\.$/); assert.ok(q.lo.v > q.hi.v && q.lo.x < q.hi.x);
+  const w = ask(life(4, x => { if (x.wd === 0) x.hours -= 1.2; }), 'night'); assert.equal(w.state, 'clear'); assert.equal(w.title, 'Saturday night is your shortest'); // the night that ends on Sunday
+  const k = ask(life(4, x => { if (x.wd === 3) x.done = x.i % 3 === 0; else x.done = true; }), 'skip'); assert.equal(k.state, 'clear'); assert.equal(k.title, 'Wednesday is where sessions get lost'); assert.match(k.text, /^\d+ of \d+ done, \d+ of \d+ on the other days\.$/);
+  const e = ask(life(4, x => { x.eaten = 2700 + (x.eaten - x.out) * .5; }), 'food'); assert.equal(e.state, 'clear'); assert.match(e.title, /You don’t eat more|you eat back \d+$/); const o = ask(life(4, x => { x.eaten = x.out; }), 'food'); assert.equal(o.state, 'small'); // the food follows the burn: nothing to say
+});
+t('a slow change is not a pattern: bedtimes move later and nights get shorter over the months, each for its own reason', () => {
+  const D = life(5, x => { x.bed += x.i * .9; x.hours -= x.i * .012; }), q = ask(D, 'late'), X = D.daily.map(x => C.bedMin(x.bedtime)), Y = D.daily.map(x => x.sleep_hours), mx = C.avg(X), my = C.avg(Y), dot = (A, a, B, b) => A.reduce((s, v, i) => s + (v - a) * (B[i] - b), 0);
+  assert.ok(dot(X, mx, Y, my) / Math.sqrt(dot(X, mx, X, mx) * dot(Y, my, Y, my)) < -.3); assert.notEqual(q.state, 'clear');
+});
+t('too few days are not asked, a difference too small to matter is not shown, and a night awake is not a late bedtime', () => {
+  const D = life(6); D.daily = D.daily.slice(-25); const q = ask(D, 'late'); assert.equal(q.state, 'few'); assert.equal(q.title, undefined); const s = ask(life(6, x => { x.hours = 7.5 - (x.bed - 1430) / 60 * .05; }), 'late'); assert.ok(s.p < .01); assert.equal(s.state, 'small');
+  const A = life(7), B = life(7); B.daily[80].bedtime = '08:10'; B.daily[80].sleep_hours = 2; assert.equal(ask(B, 'late').n, ask(A, 'late').n - 1); assert.deepEqual(plain(C.patterns(A, DAY)), plain(C.patterns(life(7), DAY))); assert.deepEqual(C.patterns({ daily: [], sessions: [] }, DAY).map(q => q.state).join(), Array(10).fill('few').join());
+});
+
 { const a = performance.now(); for (let i = 0; i < 20; i++) load(raw()); const ms = (performance.now() - a) / 20; t('reading everything stays quick', () => assert.ok(ms < 120, `${ms.toFixed(0)} ms`)); }
 console.log(`${good} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

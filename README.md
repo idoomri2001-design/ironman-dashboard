@@ -49,6 +49,18 @@ the phone, sw.js              fetches the data, reads it with Feed.read, writes 
 - What came in while the app was open on the screen is not told.
 - Nothing about you passes through Apple or Google: the push has no content. An iPhone takes the permission away from a site that gets a push and shows nothing, so there is always a word, also without a connection.
 
+### The day as a ring
+
+Today opens with a clock of 24 hours: noon on top, midnight at the bottom, a white line for now. Full is done, an outline is ahead. Until 16:00 it holds last night, from then on the coming one and when to be in bed (`dayDial` in `app.js`).
+
+### Patterns
+
+`Coach.patterns` puts ten fixed questions to the athlete's own days: does a later bedtime cost sleep, does the food follow the burn, which weekday loses sessions. An answer stands on Progress only with enough days, a difference big enough to matter, and little chance of an accident: the results are dealt out again 2,000 times inside the same four weeks, and because ten questions are asked at once each of them has to be rarer (Benjamini and Hochberg, 10%). The others are listed as "no clear answer yet". A new question needs its own line for "big enough to matter" before anyone looks at the numbers.
+
+### The watch's last sync
+
+In the header of every screen: green up to half an hour, yellow up to three hours, then red, and red as well when Garmin has not answered for six hours. A tap asks Garmin again. On a phone a yellow or red line opens Garmin Connect, because that is what syncs the watch. Back in the app Garmin is asked by itself until the new sync is in, a few times at most (`syncWait` in `app.js`).
+
 ## Files
 
 | File | What is in it |

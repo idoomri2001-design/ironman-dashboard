@@ -957,6 +957,71 @@ const Coach = (() => {
     return out.sort((a, b) => b.w - a.w);
   }
 
+  // ---------- patterns ----------
+  // Ten questions, put again to your own days whenever there are new ones. The list is fixed: whoever keeps thinking up questions finds something in any numbers.
+  // A pattern is shown only when there are enough days, the difference is big enough to matter, and chance makes one as strong so rarely that it still counts after ten questions.
+  // Chance is not looked up, it is tried: the results are dealt out again at random, 2000 times, and the app counts how often a link as strong turns up.
+  // They are dealt out only inside the same four weeks. Seasons, fitness and work change slowly, and would otherwise pass for a pattern.
+  const ASK = { days: 182, block: 28, deals: 2000, wrong: .1 }, DEALT = new Map(); // wrong: of the patterns on screen, about one in ten may still be chance
+  // R: [{ d, x, y }], the day, what was different about it, and how it went. slope: how much y moves with each step of x. With worst, x is a weekday, and the question is which one goes worst.
+  function deal(R, worst) {
+    const key = JSON.stringify([!!worst, R.map(r => [r.d, r.x, r.y])]), had = DEALT.get(key); if (had) return had;
+    const B = {}, n = Array(7).fill(0); for (const r of R) { (B[Math.floor(Date.parse(r.d) / 864e5 / ASK.block)] ||= []).push(r); if (worst) n[r.x]++; }
+    const G = Object.values(B).map(b => { const mx = worst ? 0 : avg(b.map(r => r.x)), my = avg(b.map(r => r.y)); return { x: Float64Array.from(b, r => r.x - mx), y: Float64Array.from(b, r => r.y - my) }; });
+    const sum = () => { let s = 0; for (const { x, y } of G) for (let i = 0; i < x.length; i++) s += x[i] * y[i]; return [s]; };
+    const sums = () => { const S = [0, 0, 0, 0, 0, 0, 0]; for (const { x, y } of G) for (let i = 0; i < x.length; i++) S[x[i]] -= y[i]; return S.map((s, k) => n[k] > 3 && n[k] < R.length ? s / Math.sqrt(n[k] * (1 - n[k] / R.length)) : -Infinity); };
+    const force = worst ? () => Math.max(...sums()) : () => Math.abs(sum()[0]), real = worst ? sums() : sum(), strong = force() - 1e-9; let seed = 7, hits = 0; // the same seed every time, so the same days always give the same answer
+    const mix = y => { for (let a = y.length - 1; a > 0; a--) { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; const b = (seed >>> 0) % (a + 1), v = y[a]; y[a] = y[b]; y[b] = v; } };
+    for (let i = 0; i < ASK.deals; i++) { for (const g of G) mix(g.y); if (force() >= strong) hits++; }
+    const xx = worst ? 0 : G.reduce((s, g) => s + g.x.reduce((q, v) => q + v * v, 0), 0), out = { hits, p: (hits + 1) / (ASK.deals + 1), slope: xx ? real[0] / xx : 0, k: worst ? real.indexOf(Math.max(...real)) : null };
+    if (DEALT.size > 60) DEALT.clear(); DEALT.set(key, out); return out;
+  }
+  const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  // kind: 'line' compares the lowest third of x with the highest, 'two' the days without (0) and with (1), 'worst' one weekday with the other six.
+  // state: few (not enough days yet), small (no difference that matters), chance (could still be chance), clear.
+  function patterns(D, t) {
+    const from = shift(t, 1 - ASK.days), S = arr(D.sessions).filter(s => s.date <= t), first = S[0]?.date || t, days = arr(D.daily).filter(x => x.date >= from && x.date <= t), by = Object.fromEntries(days.map(x => [x.date, x])), did = {}, r0 = Math.round;
+    for (const s of S) if (isDone(s)) { const o = did[s.date] ||= { min: 0, end: 0 }, a = toMin(s.start), m = sesMin(s) || 0; o.min += m; if (a != null) o.end = Math.max(o.end, a + m); }
+    const eve = x => did[shift(x.date, -1)] || { min: 0, end: 0 }, after = days.filter(x => x.date > first), rows = (L, x, y) => L.map(q => ({ d: q.date, x: x(q), y: y(q) })).filter(r => isNum(r.x) && isNum(r.y));
+    const plan = S.filter(s => s.date >= (D.plan?.start_date || from) && s.date >= from && !isExtra(s) && !s.unplanned && !s.adopted && (s.status === 'done' || s.status === 'skipped')), ok = s => s.status === 'done' ? 1 : 0, wd = x => pd(x.date).getDay();
+    const fed = x => { const n = x.nutrition; return isNum(n?.kcal_in) && isNum(n.kcal_out) && arr(n.meals).length ? n.kcal_in - n.kcal_out - (isNum(n.targets?.balance_kcal) ? n.targets.balance_kcal : 0) : null; };
+    const pts = v => `${r0(v)}`, h = v => hm(v * 60), clock = v => toClock(Math.round(v * 12) * 5), of = q => `${r0(q.v * q.n)} of ${q.n}`, end = v => `${Math.abs(r0(v))} kcal ${v < 0 ? 'under' : 'over'}`, ses = n => plural(n, 'day');
+    const Q = [
+      // A night that starts after 04:00 is a night awake, not a late bedtime.
+      { id: 'late', kind: 'line', q: 'Does a later bedtime cost you sleep?', need: 30, big: 1 / 6, R: rows(days, x => { const b = bedMin(x.bedtime); return b >= 1200 && b <= 1680 ? b / 60 : null; }, x => x.sleep_hours),
+        say: (g, lo, hi) => [g < 0 ? `An hour later to bed costs you ${r0(-g * 60)} min of sleep` : 'You sleep longer when you go to bed later', `In bed by ${clock(lo.x)} you slept ${h(lo.v)}, after ${clock(hi.x)} ${h(hi.v)}.`, g < 0 ? 'Getting up later makes up only part of it. From 16:00 the ring on Today shows when to be in bed.' : ''] },
+      { id: 'night', kind: 'worst', q: 'Is one night of the week shorter than the rest?', need: 42, big: 1 / 3, R: rows(days, wd, x => x.sleep_hours),
+        say: (g, lo, hi, k) => [`${DAYS[(k + 6) % 7]} night is your shortest`, `${h(lo.v)} of sleep, against ${h(hi.v)} on the other nights.`, `Keep ${DAYS[k]} easy, or go to bed earlier the evening before.`] },
+      { id: 'train', kind: 'two', q: 'Do you sleep better after a training day?', need: 12, big: 5, R: rows(after, x => eve(x).min >= 20 ? 1 : 0, x => x.sleep_score),
+        say: (g, lo, hi) => [`You sleep ${g > 0 ? 'better' : 'worse'} after a training day`, `Sleep score ${pts(hi.v)} after ${ses(hi.n)} with training, ${pts(lo.v)} after ${lo.n} without.`, g > 0 ? 'One more reason to keep the short sessions.' : 'Finish earlier where you can, and eat enough after it.'] },
+      { id: 'evening', kind: 'two', q: 'Does training after 19:00 cost you sleep?', need: 12, big: 5, R: rows(after.filter(x => eve(x).min >= 20 && eve(x).end), x => eve(x).end > 1140 ? 1 : 0, x => x.sleep_score),
+        say: (g, lo, hi) => [g < 0 ? 'Training after 19:00 costs you sleep' : 'You sleep better when you train in the evening', `Sleep score ${pts(hi.v)} after ${plural(hi.n, 'evening')} like that, ${pts(lo.v)} when you finished earlier.`, g < 0 ? 'Put the hard ones earlier in the day, and keep the late ones easy.' : ''] },
+      { id: 'short', kind: 'line', q: 'Does a short night raise your resting heart rate?', need: 30, big: 1, R: rows(days, x => x.sleep_hours, x => x.rhr_bpm),
+        say: (g, lo, hi) => [`An hour less sleep ${g < 0 ? 'raises' : 'lowers'} your resting heart rate by ${r1(Math.abs(g))} bpm`, `${r1(lo.v)} bpm after your shortest nights, ${r1(hi.v)} after the longest.`, g < 0 ? 'Keep the day after a short night easy.' : ''] },
+      { id: 'big', kind: 'line', q: 'Does a long training day raise your next resting heart rate?', need: 30, big: 1.5, R: rows(after, x => eve(x).min / 60, x => x.rhr_bpm),
+        say: (g, lo, hi) => [`An hour of training ${g > 0 ? 'raises' : 'lowers'} your next resting heart rate by ${r1(Math.abs(g))} bpm`, `${r1(hi.v)} bpm after your longest training days, ${r1(lo.v)} after the quietest.`, g > 0 ? 'The day after a long one is for easy work.' : ''] },
+      // Only closed days with meals: a day nobody logged has a guess for an answer.
+      { id: 'food', kind: 'line', q: 'Does your food fall behind on the days you burn most?', need: 20, big: 50, R: rows(days.filter(x => x.date < t), x => x.nutrition?.kcal_out / 100, fed),
+        say: (g, lo, hi) => [g <= -100 ? 'You don’t eat more on the days you burn more' : g < 0 ? `Of every extra 100 kcal you burn, you eat back ${r0(100 + g)}` : 'You eat more than you burn on your big days', `The days you burned most ended ${end(hi.v)} your target, the quietest ${end(lo.v)}.`, g >= 0 ? 'Nothing to add on the big days.' : lo.v > 50 ? 'Move some food from the quiet days to the big ones, mostly carbs.' : 'Eat more on the big days, mostly carbs.'] },
+      { id: 'skip', kind: 'worst', q: 'Does one weekday lose more sessions?', need: 40, big: .25, share: true, R: rows(plan, wd, ok),
+        say: (g, lo, hi, k) => [`${DAYS[k]} is where sessions get lost`, `${of(lo)} done, ${of(hi)} on the other days.`, 'Put the session that counts most on another day.'] },
+      { id: 'hour', kind: 'two', q: 'Does the time of day decide what gets done?', need: 12, big: .2, share: true, R: rows(plan, s => { const a = toMin(s.start); return a == null ? null : a >= 960 ? 1 : 0; }, ok),
+        say: (g, lo, hi) => [`Sessions ${g > 0 ? 'from 16:00 on' : 'before 16:00'} get done more often`, `${of(hi)} done from 16:00 on, ${of(lo)} before.`, `Where you can choose, put the ones that count ${g > 0 ? 'later' : 'earlier'} in the day.`] },
+      { id: 'pace', kind: 'line', q: 'Do you run better after a longer night?', need: 20, big: 1, R: rows(S.filter(s => s.date >= from && s.sport === 'run' && by[s.date]), s => by[s.date].sleep_hours, s => { const v = atHr(D, s); return isNum(v) && v > 0 ? -100 * Math.log(v) : null; }),
+        say: (g, lo, hi) => { const p = q => `${mss(Math.exp(-q.v / 100))} /km`; return [`An hour more sleep makes your easy runs ${r1(Math.abs(g))}% ${g > 0 ? 'faster' : 'slower'}`, `${p(hi)} at ${STEADY.run.hr} bpm after your longest nights, ${p(lo)} after the shortest.`, g > 0 ? 'Before a test or a key run the night counts as training.' : '']; } }
+    ];
+    const pack = L => ({ n: L.length, v: avg(L.map(r => r.y)) }), out = Q.map(({ say, ...q }) => {
+      const { R, kind } = q, g = [0, 1].map(k => R.filter(r => r.x === k)), have = kind === 'two' ? Math.min(g[0].length, g[1].length) : R.length; if (have < q.need) return { ...q, n: R.length, have, state: 'few' };
+      const a = deal(R, kind === 'worst'), up = [...R].sort((p, r) => p.x - r.x), n = Math.floor(R.length / 3), [lo, hi] = kind === 'line' ? [{ ...pack(up.slice(0, n)), x: up[n - 1].x }, { ...pack(up.slice(-n)), x: up[R.length - n].x }] : kind === 'two' ? g.map(pack) : [R.filter(r => r.x === a.k), R.filter(r => r.x !== a.k)].map(pack);
+      const gap = kind === 'worst' ? lo.v - hi.v : a.slope, same = kind === 'worst' ? gap < 0 : gap * (hi.v - lo.v) > 0, [title, text, act] = say(gap, lo, hi, a.k); // same: the plain averages point the same way as the link inside the same four weeks
+      return { ...q, n: R.length, have, lo, hi, gap, k: a.k, p: a.p, hits: a.hits, title, text, act, state: same && Math.abs(gap) >= q.big ? 'chance' : 'small' };
+    });
+    // The rarest first, and each next one has to be less rare than its share: Benjamini and Hochberg's way to ask many questions honestly.
+    const P = out.filter(q => q.p).map(q => q.p).sort((a, b) => a - b), cut = P.reduce((m, p, i) => p <= ASK.wrong * (i + 1) / P.length ? p : m, 0);
+    for (const q of out) if (q.state === 'chance' && q.p <= cut) q.state = 'clear';
+    const ORDER = ['clear', 'chance', 'small', 'few']; return out.sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state)); // inside each group the order of the questions, so nothing jumps from day to day
+  }
+
   // ---------- data check ----------
   // Slips in the data that make the app show something wrong. Each one can go to the coach as a fix request.
   const HARD = /\bmax\b|all.?out|time trial|\bTT\b/i;
@@ -1172,6 +1237,6 @@ const Coach = (() => {
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, trail, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
     testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, scalePos, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, advice, answerOf, nowOf, settle, aheadMin, ifToday, ownChoice, bedMin, bedStats, tonight,
     WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, lostSay, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, tidySession, lapName, MICROS, wrote, unwritten, own, hasMorning, readTopics, readShown, pickRead,
-    insights, wrongPace, owed, dataCheck, selfFixed, secOf, segments, rulesList, tellText
+    insights, DAYS, ASK, patterns, wrongPace, owed, dataCheck, selfFixed, secOf, segments, rulesList, tellText
   };
 })();
