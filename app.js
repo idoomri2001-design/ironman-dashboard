@@ -2847,7 +2847,7 @@ function showLogin(msg) {
   SRC = 'login'; NOTE = '';
   $('#tWeek').textContent = ''; $('#tCd').textContent = '';
   document.body.classList.add('login');
-  $('#app').innerHTML = `<div class="lgh"><img src="icons/icon-180.png?v=3" alt=""><h1>Road to Ironman</h1><p>Sign in to open your dashboard.</p></div><form id="login" class="card" autocomplete="on">
+  $('#app').innerHTML = `<div class="lgh"><img src="icons/icon-180.png?v=4" alt=""><h1>Road to Ironman</h1><p>Sign in to open your dashboard.</p></div><form id="login" class="card" autocomplete="on">
     <label class="k" for="pw">Password</label>
     <input id="pw" name="password" type="password" autocomplete="current-password" required style="width:100%;margin:8px 0 12px;min-height:46px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);padding:0 12px;font-size:16px">
     <button class="btn" type="submit" style="width:100%">Open dashboard</button>

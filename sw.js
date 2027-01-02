@@ -3,7 +3,7 @@
 // bump.sh stamps V. One version = one cache, filled in one go, so the saved page and its scripts always belong together.
 const V = '202701022003';
 const CACHE = 'im-' + V, WAIT = 2500; // ms to wait for the network before showing the saved page
-const FILES = [`config.js?v=${V}`, `sample.js?v=${V}`, `coach.js?v=${V}`, `plan.js?v=${V}`, `feed.js?v=${V}`, `notes.js?v=${V}`, `reads.js?v=${V}`, `app.js?v=${V}`, 'manifest.webmanifest', 'icons/icon-32.png?v=3', 'icons/icon-180.png?v=3', 'icons/icon-512.png?v=3'];
+const FILES = [`config.js?v=${V}`, `sample.js?v=${V}`, `coach.js?v=${V}`, `plan.js?v=${V}`, `feed.js?v=${V}`, `notes.js?v=${V}`, `reads.js?v=${V}`, `app.js?v=${V}`, 'manifest.webmanifest', 'icons/icon-32.png?v=4', 'icons/icon-180.png?v=4', 'icons/icon-512.png?v=4'];
 
 // After a stuck deploy a server can answer "200 OK" with an empty file. That is a white screen, so it counts as no answer.
 const full = async x => x.ok && (await x.clone().blob()).size ? x : null;
@@ -74,7 +74,7 @@ async function news() {
 let last = null, turn = Promise.resolve();
 async function pushed() {
   const L = await Promise.race([news().catch(() => []), new Promise(ok => setTimeout(() => ok([]), 22000))]), again = !L.length && last && Date.now() - last.at < HOUR / 6;
-  for (const n of L.length ? L : [again ? last.n : ANY]) { await self.registration.showNotification(n.title, { body: n.body, tag: n.tag || 'any', icon: 'icons/icon-180.png?v=3', silent: again || undefined, data: { open: n.open } }); last = { n, at: Date.now() }; }
+  for (const n of L.length ? L : [again ? last.n : ANY]) { await self.registration.showNotification(n.title, { body: n.body, tag: n.tag || 'any', icon: 'icons/icon-180.png?v=4', silent: again || undefined, data: { open: n.open } }); last = { n, at: Date.now() }; }
 }
 self.addEventListener('push', e => e.waitUntil(turn = turn.then(pushed, pushed)));
 self.addEventListener('notificationclick', e => {
