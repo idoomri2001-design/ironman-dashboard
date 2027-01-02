@@ -2869,7 +2869,7 @@ async function phoneTap(do_) {
 // Before the button is there it is known whether the script can do it at all.
 async function phoneAsk() { if (PH.key || Date.now() - (PH.asked || 0) < 2e4) return; PH.asked = Date.now(); try { PH.key = (await askScript(FURL, { action: 'phone' })).key || null; PH.old = false; } catch (e) { PH.old = e?.message === 'unknown_action'; } if (DDS[DDS.length - 1] === 'phone') ddDraw(true); }
 function ddPhone() {
-  const on = phoneOn(), head = ddH('Notifications', 'At most three or four a day, and only when there is something to say.'), note = (t, c = '') => `<p class="phn ${c}">${t}</p>`, K = Object.entries(Notes.KINDS);
+  const on = phoneOn(), head = ddH('Notifications', 'Up to four on a usual day, and only when there is something to say.'), note = (t, c = '') => `<p class="phn ${c}">${t}</p>`, K = Object.entries(Notes.KINDS);
   if (!phoneCan()) return head + note(/iPhone|iPad/.test(navigator.userAgent) ? 'Open the app from its icon on the Home Screen. On an iPhone, notifications work only there.' : 'This browser can’t get notifications.');
   if (!on && !PH.key) phoneAsk();
   const blocked = Notification.permission === 'denied', msg = PH.msg ? note(esc(PH.msg), PH.err ? 'bad' : 'good') : '';
