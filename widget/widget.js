@@ -183,9 +183,10 @@ function kcalPair(st, S, W, size, o = {}) {
   one(kc(K.eaten), ICO.eat, C.green, o.mid ? 'eaten' : 'kcal eaten');
   one(K.burned == null ? '–' : (K.est ? '~' : '') + kc(K.burned), ICO.burn, C.bike, K.est ? 'to burn' : o.mid ? 'burned' : 'kcal burned', K.est ? null : o.mid ? '' : K.at ? `synced ${K.at}` : '');
 }
-function leftLine(st, S, W) {
+// What was eaten against the day's target, never what is left.
+function eatenLine(st, S, W) {
   const f = S.food, K = S.kcal; if (K.over) { const b = Math.round(K.eaten - K.burned); return txt(st, Math.abs(b) < 50 ? 'As much as you burned' : `${kc(Math.abs(b))} kcal ${b < 0 ? 'under' : 'over'} what you burned`, 11, { color: C.mute }); }
-  if (!f) return; bar(st, f.share, W, f.left >= 0 ? C.tint : C.yellow); gap(st, 4); txt(st, f.left >= 0 ? `${kc(f.left)} left of about ${kc(f.goal)}` : `${kc(-f.left)} over the plan of ${kc(f.goal)}`, 11, { color: C.mute });
+  if (!f) return; bar(st, f.share, W, f.left >= 0 ? C.tint : C.yellow); gap(st, 4); txt(st, `${kc(f.eaten)} eaten of about ${kc(f.goal)}`, 11, { color: C.mute });
 }
 // What is next: today's session, from 16:00 the night, else the next session.
 function nextLine(st, S) {
@@ -198,13 +199,13 @@ function drawRing(w, S, fam) {
   if (fam === 'small') { w.setPadding(11, 10, 11, 10); mid(w, r => ringBlock(r, S, s - 62)); w.addSpacer(); return kcalPair(w, S, s - 20, 15, { mid: true }); }
   if (fam === 'medium') {
     w.setPadding(13, 14, 13, 14); const R = s - 26, L = W - 28 - R - 16, r = w.addStack(); r.centerAlignContent(); ringBlock(r, S, R); r.addSpacer(16);
-    const c = r.addStack(); c.layoutVertically(); c.size = new Size(L, R); kcalPair(c, S, L, 20); gap(c, 7); leftLine(c, S, L); c.addSpacer(); return nextLine(c, S);
+    const c = r.addStack(); c.layoutVertically(); c.size = new Size(L, R); kcalPair(c, S, L, 20); gap(c, 7); eatenLine(c, S, L); c.addSpacer(); return nextLine(c, S);
   }
   const side = 64, R = Math.min(W - 32 - 2 * side, H - 168), r = w.addStack(), V = (i, right) => {
     const c = r.addStack(); c.layoutVertically(); c.size = new Size(side, R); [i, i + 2].forEach((n, j) => { if (j) c.addSpacer(); const [l, v, f] = S.vit[n]; for (const [a, z, o] of [[(f ? WORD[f][2] + ' ' : '') + l, 11, { color: f ? C[f] : C.mute }], [v, 18, { bold: true, color: f ? C[f] : C.ink }]]) { const q = line(c); if (right) q.addSpacer(); txt(q, a, z, o); if (!right) q.addSpacer(); } });
   };
   w.setPadding(14, 16, 14, 16); V(0); r.addSpacer(); ringBlock(r, S, R); r.addSpacer(); V(1, true); w.addSpacer();
-  kcalPair(w, S, W - 32, 22); gap(w, 7); leftLine(w, S, W - 32); w.addSpacer(); nextLine(w, S);
+  kcalPair(w, S, W - 32, 22); gap(w, 7); eatenLine(w, S, W - 32); w.addSpacer(); nextLine(w, S);
 }
 // Lock Screen: iOS draws these in one colour.
 function drawLock(w, S, fam) {
