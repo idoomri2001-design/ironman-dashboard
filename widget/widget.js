@@ -53,9 +53,9 @@ function summary(D, now, feed) {
   const n = m?.nutrition, L = n ? Coach.leftToEat(n) : null, P = n ? Coach.foodPlan(n) : null, pr = L?.macros.find(x => x.k === 'protein_g');
   const food = L && num(L.kcal) && L.kcal > 0 ? { eaten: num(n.kcal_in) ? n.kcal_in : 0, goal: L.kcal, left: L.kcalLeft, protein: pr ? `${Math.round(pr.v)} of ${Math.round(pr.t)} g protein` : null, share: Math.max(0, Math.min(1, (num(n.kcal_in) ? n.kcal_in : 0) / L.kcal)) } : null;
   // The ring, and both sides of the calories. Burned: the day's total, else what the watch has sent so far with its time, else what the day should come to.
-  const g = Coach.dayRing(D, t, now), lv = g.x ? Coach.checks(D, g.x) : {}, bt = g.x ? lv.bt : null, P0 = g.x ? Coach.scalePos(D, g.x) : {}, tone = k => lv[k] === 'bad' ? 'red' : lv[k] === 'warn' ? 'yellow' : null, v = (x, f = String) => num(x) ? f(x) : '–';
+  const g = Coach.dayRing(D, t, now), lv = g.x ? Coach.checks(D, g.x) : {}, bt = g.x ? lv.bt : null, P0 = g.x ? Coach.scalePos(D, g.x) : {}, tone = k => lv[k] === 'bad' ? 'red' : lv[k] === 'warn' ? 'yellow' : lv[k] === 'ok' ? 'green' : null, v = (x, f = String) => num(x) ? f(x) : '–';
   const kcal = { eaten: num(n?.kcal_in) ? n.kcal_in : 0, ...(num(n?.kcal_out) ? { burned: n.kcal_out, over: true } : num(n?.kcal_out_now) ? { burned: n.kcal_out_now, at: /^\d{1,2}:\d{2}/.exec(n.kcal_out_now_at || '')?.[0] || '' } : { burned: P?.burn ?? null, est: true }) };
-  const vit = [['Sleep', v(g.x?.sleep_hours, h => Coach.hm(h * 60)), tone('sleep'), P0.sleep], ['HRV', v(g.x?.hrv_overnight_ms), tone('hrv'), P0.hrv], ['Resting HR', v(g.x?.rhr_bpm), tone('rhr'), P0.rhr], ['Bedtime', bt || '–', tone('bed'), P0.bed]];
+  const vit = [['Sleep', v(g.x?.sleep_hours, h => Coach.hm(h * 60)), tone('sleep'), P0.sleep], ['HRV', v(g.x?.hrv_overnight_ms), tone('hrv'), P0.hrv], ['Resting HR', v(g.x?.rhr_bpm), tone('rhr'), P0.rhr], ['Bedtime', bt || '–', bt ? tone('bed') : null, P0.bed]];
   const w = D.weeks.find(x => x.start <= t && t <= x.end), W = w ? Coach.weekTotals(D, w.week) : null;
   return { t, flag: m && FLAG[m.readiness_flag] ? m.readiness_flag : null, score: m && num(m.readiness_score) ? Math.round(m.readiness_score) : null,
     today, next, hero: today.find(x => !x.done) || next[0] || null, food, ring: g, kcal, vit,
@@ -228,10 +228,10 @@ function ringMid(b, S, R) {
   mid(b, r => txt(r, left ? R < 120 ? 'left' : 'if you sleep now' : !w ? R < 120 ? 'No data' : 'No morning yet' : `${w[2]} ${w[R > 160 ? 1 : 0]}`, Math.max(9, R * .066), { semi: true, color: w ? C[S.flag] : C.mute })); b.addSpacer();
 }
 function ringBlock(st, S, R) { const b = st.addStack(); b.size = new Size(R, R); b.backgroundImage = ringImage(S, R); ringMid(b, S, R); }
-// One of the morning's numbers: its mark, its place on the scale, and a tint behind it when it is not good.
+// One of the morning's numbers: its mark, its place on the scale, and a tint behind it in its colour.
 function vital(st, [l, v, f, p], right, w) {
-  const b = st.addStack(), row = (g, fn) => { const q = line(b, { spacing: g }); if (right) q.addSpacer(); fn(q); }; b.layoutVertically(); b.setPadding(6, 7, 5, 7); b.cornerRadius = 13; if (f) b.backgroundColor = col(C[f], .15);
-  row(3, q => { if (f) txt(q, WORD[f][2], 11, { bold: true, color: C[f] }); txt(q, l, 11, { color: C.mute }); }); row(0, q => txt(q, v, 19, { semi: true })); gap(b, 1); scaleImg(line(b), p, f, w - 14, l === 'Bedtime'); // with no spacer beside it: iOS gives each at least 8, and the bar fills its tile
+  const b = st.addStack(), row = (g, fn) => { const q = line(b, { spacing: g }); if (right) q.addSpacer(); fn(q); }; b.layoutVertically(); b.setPadding(6, 7, 5, 7); b.cornerRadius = 13; if (f) b.backgroundColor = col(C[f], f === 'green' ? .11 : .15);
+  row(3, q => { if (f && f !== 'green') txt(q, WORD[f][2], 11, { bold: true, color: C[f] }); txt(q, l, 11, { color: C.mute }); }); row(0, q => txt(q, v, 19, { semi: true })); gap(b, 1); scaleImg(line(b), p, f, w - 14, l === 'Bedtime'); // with no spacer beside it: iOS gives each at least 8, and the bar fills its tile
 }
 // Eaten and burned, side by side. The time beside burned is the watch's last sync: the number is as old as that.
 function kcalPair(st, S, W, size, o = {}) {

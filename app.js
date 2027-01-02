@@ -536,7 +536,7 @@ function vitals(m) {
     { l: 'Resting HR', v: isNum(m.rhr_bpm) ? String(m.rhr_bpm) : null, sub: isNum(rhr14) && isNum(m.rhr_bpm) ? vs(m.rhr_bpm, rhr14) : 'bpm', lv: C.rhr, p: P.rhr, dd: 'm:rhr_bpm' },
     { l: 'Bedtime', v: bt || null, sub: C.bed === 'warn' ? 'late' : bt ? 'in time' : '', lv: C.bed, p: P.bed, dd: 'sleep' }
   ];
-  return `<div class="vit">${T.map(c => `<div${ddA(c.dd)}${c.lv === 'warn' || c.lv === 'bad' ? ` class="hit" style="--q:${LV[c.lv][1]}"` : ''} aria-label="${esc(`${c.l} ${c.v ?? 'no data'}${c.sub ? `, ${c.sub}` : ''}${c.lv ? `, ${LV[c.lv][2]}` : ''}`)}"><small>${c.lv === 'warn' || c.lv === 'bad' ? `<i>${LV[c.lv][0]}</i> ` : ''}${esc(c.l)}</small><b>${esc(c.v ?? '—')}</b>${scaleBar(c.p, c.lv, c.dd === 'sleep')}<span>${esc(c.sub)}</span></div>`).join('')}</div>`;
+  return `<div class="vit">${T.map(c => `<div${ddA(c.dd)}${LV[c.lv] && c.v != null ? ` class="hit${c.lv === 'ok' ? ' ok' : ''}" style="--q:${LV[c.lv][1]}"` : ''} aria-label="${esc(`${c.l} ${c.v ?? 'no data'}${c.sub ? `, ${c.sub}` : ''}${c.lv ? `, ${LV[c.lv][2]}` : ''}`)}"><small>${c.lv === 'warn' || c.lv === 'bad' ? `<i>${LV[c.lv][0]}</i> ` : ''}${esc(c.l)}</small><b>${esc(c.v ?? '—')}</b>${scaleBar(c.p, c.lv, c.dd === 'sleep')}<span>${esc(c.sub)}</span></div>`).join('')}</div>`;
 }
 const FLAG_SYM = { green: '✓', yellow: '!', red: '✕' };
 // Two weeks of mornings: height = score, colour = flag, and a sign under each one that was not green.
