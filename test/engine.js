@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
 const ROOT = path.join(__dirname, '..'), DAY = '2027-03-02'; // a Tuesday; the sample is always in its tenth week
 const ctx = { window: {}, console, Intl }; vm.createContext(ctx);
-vm.runInContext(['sample.js', 'coach.js', 'plan.js', 'feed.js'].map(f => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n') + ';Object.assign(this, { Coach, Plan, Feed });', ctx);
+vm.runInContext(['sample.js', 'coach.js', 'plan.js', 'feed.js', 'notes.js'].map(f => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n') + ';Object.assign(this, { Coach, Plan, Feed, Notes });', ctx);
 const { Coach: C, Plan: P, Feed: F } = ctx, { shift, isExtra } = C, plain = x => JSON.parse(JSON.stringify(x));
 let good = 0, bad = 0; const t = (what, f) => { try { f(); good++; } catch (e) { bad++; console.log(`FAIL ${what}\n     ${String(e.stack).split('\n').slice(0, 6).join('\n     ')}`); } };
 

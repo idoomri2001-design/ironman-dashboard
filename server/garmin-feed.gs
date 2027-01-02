@@ -5,6 +5,7 @@
  * It only reads from Garmin. In the Sheet it writes to its own tabs (g_days, g_acts) and never touches the coach's tabs.
  * Every night it also saves a copy of the coach's tabs in a second file, one set for each day of the week.
  * And when one bad cell stops the script that usually reads the Sheet, this one reads the rest and says which row is broken.
+ * When you turn on notifications in the dashboard, it also wakes your phone when something new came in.
  *
  * Setup, once:
  *  1. Garmin Connect on a computer: Settings > Personal API Key > create a key and copy it.
@@ -31,6 +32,7 @@ function check() {
   try { token_(true); say.push('OK  Garmin accepts the key'); const d = day_(today_()); say.push(`OK  Today from Garmin: ${JSON.stringify(d)}`); const a = list_(0, 3); say.push(`OK  Last workouts: ${a.map(x => `${x.startTimeLocal} ${x.activityName || x.activityType.typeKey}`).join(' | ') || 'none'}`); }
   catch (e) { say.push(`PROBLEM  Garmin: ${e.message}`); }
   say.push(`${ScriptApp.getProjectTriggers().length ? 'OK' : 'NOT YET'}  Timer: run "start"`);
+  try { pass_('https://example.com', signer_()); say.push(`OK  Notifications: ${phones_().length} phones${prop_('PUSH_LAST') ? `, the last one: ${prop_('PUSH_LAST')}` : ''}`); } catch (e) { say.push('PROBLEM  Notifications: ' + e.message); }
   Logger.log(say.join('\n')); return say;
 }
 function start() {
@@ -149,7 +151,7 @@ function save_(name, R, id, start, what, o) { const json = JSON.stringify(o), ol
 function once_(name) { const R = rows_(name), seen = new Set(), t = tab_(name), L = R.filter(r => seen.has(r.id) || !seen.add(r.id)); for (const r of L.reverse()) t.deleteRow(r.row); return L.length ? rows_(name) : R; }
 
 // Every 15 minutes: today, yesterday until its calories are final, new workouts, and a few older ones until the last weeks are complete.
-function pull() { return round_(false); }
+function pull() { const r = round_(false); told_(false); return r; }
 // quick: only what may have changed in the last minutes, for someone who is waiting at the screen.
 function round_(quick) {
   const lock = LockService.getScriptLock(); if (!lock.tryLock(1000)) return 'busy'; const began = Date.now(), t = today_(), log = [];
@@ -177,18 +179,20 @@ function round_(quick) {
 // ---------- what the dashboard asks for ----------
 // {action: 'feed', password, since, now}: the days and workouts that were read after "since", or all of them. now: read Garmin first.
 // {action: 'read', password}: the coach's tabs as they are now, without the rows that can't be read.
+// {action: 'phone', password, ...}: notifications, see phone_.
 function doPost(e) {
   const out = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON), c = CacheService.getScriptCache(), bad = Number(c.get('wrong') || 0);
   let q = {}; try { q = JSON.parse(e.postData.contents); } catch (err) { return out({ ok: false, error: 'bad_request' }); }
   if (bad >= 20) return out({ ok: false, error: 'try_later' }); // twenty wrong passwords in ten minutes: closed for a while
   if (!prop_('PASSWORD') || q.password !== prop_('PASSWORD')) { c.put('wrong', String(bad + 1), 600); return out({ ok: false, error: 'unauthorized' }); }
   if (q.action === 'read') return out(read_());
+  if (q.action === 'phone') return out(phone_(q));
   if (q.action !== 'feed') return out({ ok: false, error: 'unknown_action' });
   // now: ask Garmin first, at most once a minute. If a round is running already, or Garmin does not answer, what is here is sent.
-  if (q.now && !c.get('asked')) { c.put('asked', '1', 60); round_(true); }
+  if (q.now && !c.get('asked')) { c.put('asked', '1', 60); round_(true); told_(true); }
   // Three minutes of overlap, so a row that is being written at this moment is not missed. Sending one twice does no harm.
   const last = Date.parse(q.since || ''), since = isNaN(last) ? '' : new Date(last - 180000).toISOString(), pick = n => rows_(n).filter(r => r.o && r.at > since).map(r => { const o = { ...r.o }; delete o.sign; delete o.tries; delete o.why; return o; });
-  const err = prop_('LAST_ERROR'); return out({ ok: true, at: new Date().toISOString(), from: prop_('FROM'), last: prop_('LAST_OK'), ...(err ? { problem: err.slice(25) } : {}), days: pick(DAY_TAB), acts: pick(ACT_TAB), broken: JSON.parse(prop_('BROKEN') || '[]') });
+  const err = prop_('LAST_ERROR'); return out({ ok: true, at: new Date().toISOString(), from: prop_('FROM'), last: prop_('LAST_OK'), ...(err ? { problem: err.slice(25) } : {}), days: pick(DAY_TAB), acts: pick(ACT_TAB), broken: JSON.parse(prop_('BROKEN') || '[]'), pings: kept_('TOLD', {}).pings || [] });
 }
 const doGet = () => ContentService.createTextOutput('This address serves the training dashboard.');
 
@@ -211,6 +215,86 @@ function read_() {
   const { got, bad } = tabs_(); put_('BROKEN', JSON.stringify(bad)); if (!got.meta) return { ok: false, error: 'meta_broken', broken: bad };
   return { ok: true, data: { ...got.meta, sessions: got.sessions, daily: got.daily }, updates: [], broken: bad };
 }
+
+// ---------- notifications ----------
+// Four kinds: morning (the night came in), done (a workout came in), evening (21:00, what is open and what tomorrow brings) and data (the watch or Garmin went quiet, or a cell in the Sheet is broken).
+// What is sent to the phone is empty. The phone then reads from here what happened ("pings") and writes the words by itself, so nothing about you passes through Apple or Google.
+const KINDS = ['morning', 'done', 'evening', 'data'], PUSH_TO = /^https:\/\/([a-z0-9-]+\.)*(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)\//;
+const REAL = /run|cycl|bik|ride|swim|strength|climb|boulder|hik|mountain|yoga|pilates|mobility/, NOT_REAL = /^(multi_sport|e_bike|transition)/; // the workouts the dashboard shows
+const kept_ = (k, or) => { try { return JSON.parse(prop_(k)) || or; } catch (e) { return or; } }, phones_ = () => kept_('PHONES', []);
+
+// {}: the key a phone signs up with. on, kinds, site: this phone wants these kinds. off: no more. test: send it one now.
+function phone_(q) {
+  const had = phones_();
+  if (q.on) {
+    if (typeof q.on !== 'string' || q.on.length > 1000 || !PUSH_TO.test(q.on)) return { ok: false, error: 'address' };
+    if (/^https:\/\/[\w./-]{4,200}$/.test(q.site || '')) put_('PUSH_SITE', q.site);
+    put_('PHONES', JSON.stringify([{ to: q.on, kinds: KINDS.filter(k => [].concat(q.kinds || []).indexOf(k) >= 0) }].concat(had.filter(p => p.to !== q.on)).slice(0, 4)));
+    if (!had.length) told_(true); return { ok: true }; // what is here already is no news
+  }
+  if (q.off) { put_('PHONES', JSON.stringify(had.filter(p => p.to !== q.off))); return { ok: true }; }
+  if (q.test) return push_(had.filter(p => p.to === q.test)) ? { ok: true } : { ok: false, error: 'not_sent' };
+  return { ok: true, key: signer_().pub };
+}
+// After each round. quiet: you are looking at the dashboard at this moment, so what came in is only noted. It must never stop the reading.
+function told_(quiet) { try { if (phones_().length) tell_(quiet); } catch (e) { put_('PUSH_LAST', `${new Date().toISOString()} problem: ${e.message}`); } }
+function tell_(quiet) {
+  const lock = LockService.getScriptLock(), send = []; if (!lock.tryLock(5000)) return;
+  try {
+    const t = today_(), hm = fmt_(new Date(), 'HH:mm'), T = kept_('TOLD', {}), row = rows_(DAY_TAB).find(r => r.id === t), d = (row && row.o) || {}, by = (a, b) => hm >= a && hm < b;
+    const say = (kind, id) => { if (!quiet) send.push({ kind, id, at: Date.now() + send.length }); };
+    if (T.day !== t) Object.assign(T, { day: t, morning: false, half: false, sync: false, evening: false, garmin: false });
+    // The night can come in two parts. Without its HRV it waits for one more round.
+    if (!T.morning && d.sleep_hours) { if (d.hrv_overnight_ms || T.half) { T.morning = true; if (by('04:00', '13:00')) say('morning'); } else if (!quiet) T.half = true; }
+    const acts = rows_(ACT_TAB).filter(r => r.o && r.o.date >= shift_(t, -1)), known = T.acts || [];
+    if (by('05:00', '23:45')) for (const r of acts) if (known.indexOf(r.id) < 0 && r.o.sec >= 600 && REAL.test(r.o.type) && !NOT_REAL.test(r.o.type)) say('done', r.id);
+    T.acts = acts.map(r => r.id);
+    if (!quiet) {
+      const ago = Date.now() - (Date.parse(prop_('LAST_OK') || '') || 0), cells = prop_('BROKEN') || '[]';
+      if (!T.sync && !d.sleep_hours && by('10:30', '13:00') && ago < 36e5 && String(d.sync_local || '') < `${t} 05:00`) { T.sync = true; say('data', 'sync'); }
+      if (!T.garmin && by('08:00', '22:00') && ago > 6 * 36e5) { T.garmin = true; say('data', 'garmin'); }
+      // A cell can be broken for a moment, while it is being written. Only one that is still broken a round later counts.
+      if (cells !== T.cells) { T.cells = cells; T.cell = false; } else if (cells !== '[]' && !T.cell && by('08:00', '22:00')) { T.cell = true; say('data', 'sheet'); }
+      if (!T.evening && hm >= '21:00') { T.evening = true; if (by('21:00', '22:45') && evening_(t)) say('evening'); }
+    }
+    T.pings = (T.pings || []).concat(send).slice(-8); put_('TOLD', JSON.stringify(T)); SpreadsheetApp.flush();
+  } finally { lock.releaseLock(); }
+  // One wake-up for everything that is new: the phone reads the list and shows each of them.
+  if (send.length) push_(phones_().filter(p => send.some(x => p.kinds.indexOf(x.kind) >= 0)), send[send.length - 1].kind);
+}
+// Is there anything to say tonight? A session of today that is still open, one tomorrow, the end of the week, or a plan that ends here.
+function evening_(t) { const L = tabs_().got.sessions.filter(Boolean), open = d => L.some(s => s.date === d && (s.status || 'planned') === 'planned'); return open(t) || open(shift_(t, 1)) || new Date(`${t}T12:00:00Z`).getUTCDay() === 6 || !L.some(s => s.date > t); }
+
+// An empty push, signed with a key of our own (VAPID, RFC 8292). The key is made once and stays in Script Properties.
+function push_(list, kind) {
+  if (!list.length) return 0;
+  const key = signer_(), codes = UrlFetchApp.fetchAll(list.map(p => ({ url: p.to, method: 'post', payload: '', muteHttpExceptions: true, followRedirects: false, headers: { Authorization: `vapid t=${pass_(p.to.match(/^https:\/\/[^/]+/)[0], key)}, k=${key.pub}`, TTL: kind === 'evening' ? '10800' : '21600', Urgency: 'high' } }))).map(r => r.getResponseCode());
+  const gone = list.filter((p, i) => codes[i] === 404 || codes[i] === 410).map(p => p.to); if (gone.length) put_('PHONES', JSON.stringify(phones_().filter(p => gone.indexOf(p.to) < 0))); // the phone took its address back
+  put_('PUSH_LAST', `${new Date().toISOString()} ${kind || 'test'} ${codes.join(' ')}`); return codes.filter(c => c >= 200 && c < 300).length;
+}
+const web_ = x => (typeof x === 'string' ? Utilities.base64EncodeWebSafe(x, Utilities.Charset.UTF_8) : Utilities.base64EncodeWebSafe(x)).replace(/=+$/, '');
+const sha_ = s => Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8);
+function signer_() {
+  if (!prop_('PUSH_KEY')) { const d = EC.random(), Q = EC.mul(d, EC.G); put_('PUSH_PUB', web_([4].concat(EC.bytes(Q[0]), EC.bytes(Q[1])))); put_('PUSH_KEY', EC.hex(d)); }
+  return { d: prop_('PUSH_KEY'), pub: prop_('PUSH_PUB') };
+}
+function pass_(to, key) {
+  const said = `${web_(JSON.stringify({ typ: 'JWT', alg: 'ES256' }))}.${web_(JSON.stringify({ aud: to, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: prop_('PUSH_SITE') || 'https://example.com/' }))}`;
+  return `${said}.${web_(EC.sign(sha_(said), EC.big(key.d)))}`;
+}
+// ECDSA on the P-256 curve. Apps Script has no signature of this kind of its own.
+const EC = (() => {
+  const B = BigInt, Z = B(0), O = B(1), T2 = B(2), T3 = B(3), p = B('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff'), n = B('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+  const G = [B('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'), B('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')], mod = (a, m) => { const r = a % m; return r < Z ? r + m : r; };
+  const inv = (a, m) => { let r0 = mod(a, m), r1 = m, s0 = O, s1 = Z; while (r1 !== Z) { const q = r0 / r1; [r0, r1, s0, s1] = [r1, r0 - q * r1, s1, s0 - q * s1]; } return mod(s0, m); };
+  const on = (P, l, x2) => { const x = mod(l * l - P[0] - x2, p); return [x, mod(l * (P[0] - x) - P[1], p)]; }, dbl = P => !P || P[1] === Z ? null : on(P, mod((T3 * P[0] * P[0] - T3) * inv(T2 * P[1], p), p), P[0]);
+  const add = (P, Q) => !P ? Q : !Q ? P : P[0] === Q[0] ? (mod(P[1] + Q[1], p) === Z ? null : dbl(P)) : on(P, mod((Q[1] - P[1]) * inv(mod(Q[0] - P[0], p), p), p), Q[0]);
+  const mul = (k, P) => { let R = null, A = P; while (k > Z) { if (k & O) R = add(R, A); A = dbl(A); k = k >> O; } return R; };
+  const hex = x => x.toString(16).padStart(64, '0'), big = h => B(`0x${h}`), from = a => big(a.map(b => ((b & 255) + 256).toString(16).slice(1)).join('')), bytes = x => hex(x).match(/../g).map(h => { const v = parseInt(h, 16); return v > 127 ? v - 256 : v; });
+  const random = () => { for (;;) { const k = from(sha_([Utilities.getUuid(), Utilities.getUuid(), Utilities.getUuid(), Date.now(), Math.random()].join('|'))); if (k > Z && k < n) return k; } }; // the random part comes from Java's secure random, inside getUuid
+  const sign = (hash, d) => { for (;;) { const k = random(), r = mod(mul(k, G)[0], n), s = mod(inv(k, n) * (from(hash) + r * d), n); if (r !== Z && s !== Z) return bytes(r).concat(bytes(s)); } };
+  return { G, mul, sign, random, hex, big, bytes };
+})();
 
 // ---------- the nightly copy ----------
 // Seven sets in a second file, one for each day of the week, so a bad edit can be undone for a whole week.

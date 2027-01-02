@@ -36,6 +36,19 @@ Garmin goes before the coach on everything the watch measures. When a number is 
 - A day: the morning's numbers, `readiness_flag`, `kcal_in`, `kcal_out`, the macros, and `target_kcal`, `target_protein_g`, `target_carbs_g`, `target_fat_g`.
 - Without `why`, or with a number that can't be, it is not used and the app asks the coach to put it right. Taking `force` away brings Garmin's number back. The app shows every forced number next to the one it replaced.
 
+### Notifications
+
+Turned on in the app under Plan, Notifications. On an iPhone they work only in the app that was opened from the Home Screen.
+
+```
+Garmin script, every 15 min   something new?  ->  an empty push, signed with its own key (VAPID)
+the phone, sw.js              fetches the data, reads it with Feed.read, writes the words with Notes.say, shows them
+```
+
+- `morning`: the night came in. `done`: a workout came in. `evening`: 21:00, only with something open, a session tomorrow, the end of a week or of the plan. `data`: the watch or Garmin went quiet, or a cell in the Sheet stays broken. When: `tell_` in `server/garmin-feed.gs`. What: `SAY` in `notes.js`.
+- What came in while the app was open on the screen is not told.
+- Nothing about you passes through Apple or Google: the push has no content. An iPhone takes the permission away from a site that gets a push and shows nothing, so there is always a word, also without a connection.
+
 ## Files
 
 | File | What is in it |
@@ -45,10 +58,11 @@ Garmin goes before the coach on everything the watch measures. When a number is 
 | `coach.js` | Pure functions: reading the data, zones, rules of the morning and of the week, trends, messages to the coach |
 | `plan.js` | Pure functions: the library of sessions, the week builder and its limits, the check of a week, days off, weeks without a bike or a pool, the season |
 | `feed.js` | Pure functions: Garmin's numbers joined to the plan |
+| `notes.js` | Pure functions: the words of the notifications, and what the app says in the same words (rain, how a week ended) |
 | `reads.js` | The short articles |
 | `sample.js` | A made-up season, shown while there are no data. The tests run on it |
 | `config.js` | Addresses of the two scripts and the place for the weather |
-| `sw.js` | Offline copy of the app itself |
+| `sw.js` | Offline copy of the app itself, and the notifications |
 | `server/garmin-feed.gs` | The Garmin script. Its setup is described at the top of the file |
 | `widget/` | The iPhone widget. `phone.js` is pasted once into the Scriptable app and brings `widget.js` and the files above from the site, so the widget follows every release |
 | `thoughts/` | Another small site. Not part of the dashboard |
@@ -73,6 +87,7 @@ Garmin goes before the coach on everything the watch measures. When a number is 
 node test/engine.js                              rules, drafts, repairs, Garmin. No browser
 node test/widget.js                              the widget in a pretend Scriptable. No browser
 NODE_PATH=$(npm root -g) node test/site.js       every screen and sheet at three widths. Needs Playwright
+NODE_PATH=$(npm root -g) node test/notes.js      notifications, from the script to a real push. Needs Playwright
 ./bump.sh                                        a new version stamp, once before each release
 ```
 

@@ -7,7 +7,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const SPORTS = ['swim', 'bike', 'run', 'rings', 'hike', 'climb', 'mobility']; // old 'strength' sessions are shown as rings (one "Strength" sport)
 const STATUS = ['planned', 'done', 'skipped', 'moved'];
 const FLAGS = ['green', 'yellow', 'red'];
-const SPORT_WORD = { swim: 'Swim', bike: 'Bike', run: 'Run', strength: 'Strength', rings: 'Strength', hike: 'Hiking', climb: 'Climbing', mobility: 'Mobility' };
+const SPORT_WORD = Notes.SPORT;
 const SPORT_ALL = { swim: 'swims', bike: 'rides', run: 'runs', strength: 'strength', rings: 'strength', hike: 'hikes', climb: 'climbing', mobility: 'mobility' };
 const SPORT_NAME = SPORT_WORD; // the word alone: charts, legends and sentences. Where it is drawn, spIc() puts the sport's icon in front.
 // Icons for the sports (24×24, in the sport's colour), so every phone shows the same marks.
@@ -70,9 +70,6 @@ const HEAT = {
   hot: 27,                // feels-like °C at or above this = hot
   hrUp: 3,                // bpm above my usual for that sport = "higher HR"
   paceDown: 0.03,         // 3% slower than my usual = "slower pace"
-  indoor: /indoor|trainer|turbo|zwift|treadmill|pool|gym|rollers/i,
-  openWater: /open.?water|sea|lake|ocean/i,
-  outRide: /outdoor|outside|mountain|\bmtb\b|gravel|road (?:ride|bike|cycling)/i,
 };
 
 // ---------- state ----------
@@ -95,6 +92,7 @@ let normed = ''; // the day it was last done
 function norm() {
   normed = today(); metaLen = JSON.stringify({ ...D, sessions: 0, daily: 0 }).length;
   heard = Feed.read(D, normed, { feed: FEED, off: offMarks(), without: awayMarks(), answers: answers(), now: nowMin() });
+  phoneNote();
 }
 // Work it all out again from what the coach wrote, after something on this phone changed.
 let RAW = null; // what the coach wrote, as it came last. The copy on the phone can be older, when there was no room to save
@@ -483,7 +481,7 @@ function plannedView(s, card) {
   return e ? wkView(e, card) + fold : off ? fold : v;
 }
 // ---------- a session on the Today screen ----------
-const andList = L => L.length < 2 ? L.join('') : `${L.slice(0, -1).join(', ')} and ${L[L.length - 1]}`;
+const { andList } = Notes;
 const eyebrow = s => [s.start ? (s.end && s.status === 'done' && !isStrength(s) ? `${s.start}–${s.end}` : s.start) : '', isKey(s) ? 'Key session' : isQ(s) ? 'Quality' : isExtra(s) ? 'Extra' : '', lateOf(s) && !s.now ? 'not logged yet' : ''].filter(Boolean).join(' · ');
 const cardTop = (s, right) => `<div class="htp"><div><small>${esc(eyebrow(s) || SPORT_WORD[s.sport] || '')}${right || ''}</small><b>${esc(titleOf(s))}</b></div>${spIc(s.sport, 1)}</div>`;
 // What is ahead: the numbers to carry into it, its shape, and the steps. A session that is off today keeps only its name, the reason and the choice.
@@ -545,7 +543,7 @@ const safe = (name, fn) => { try { return fn() || ''; } catch (e) { console.erro
 const keep = { get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 // "Run threshold 3x8 (quality)" -> "Run threshold 3x8": the star already says it is a key session.
 // "Long run 80" with 80 planned minutes -> "Long run": the time is always written beside it.
-const titleOf = s => (s.title || '').replace(/\s*\((?:quality|extra)\)/i, '').replace(/\s+(\d+)(?:\s*min)?\s*$/i, (m, n) => +n === s.planned_min || (s.sport === 'swim' && +n >= 400) ? '' : m).trim() || SPORT_WORD[s.sport] || 'Session';
+const titleOf = Notes.title;
 // A session's title with its sport's icon in front (HTML, already escaped).
 const icoTitle = s => `${spIc(s.sport, 1)}${esc(titleOf(s))}`;
 const star = s => isKey(s) ? '&nbsp;<i class="ks" role="img" aria-label="Key session">★</i>' : '';
@@ -865,23 +863,7 @@ function rulesCard(n) {
   return `<section class="card rlc"><b>${plural(L.length, 'thing')} in this week ${L.length > 1 ? 'break' : 'breaks'} our rules</b><ul class="fct">${L.map(x => `<li class="n"${x.id ? ddA('s:' + x.id) : ''}><i aria-hidden="true">!</i>${esc(x.text)}</li>`).join('')}</ul><button class="btn ghost"${ddA('tell:fix').replace(' role="button" tabindex="0"', '')}>${told ? `✓ Asked ${esc(told)}` : 'Ask the coach to fix it'}</button></section>`;
 }
 // The weekly close-out the coach does, worked out live: is this week strong enough to add volume after it?
-function weekVerdict(K) {
-  const nx = K.next, hrsN = nx && isNum(nx.hours) ? ` (${hh(nx.hours)})` : '', calm = 'var(--yellow)', good = 'var(--green)', even = 'var(--ink)'; // green: everything goes up. Yellow: everything waits. In between it is plain
-  const WORD = { run: 'run', bike: 'bike', swim: 'swim' }, join = andList, cap = x => x.replace(/^./, c => c.toUpperCase());
-  // What a sport that repeats does next week: the long session it missed, else the same volume.
-  const again = L => L.map(sp => { const x = K.sports.find(y => y.sp === sp); return x?.away ? `This week’s ${sp === 'bike' ? 'rides come' : 'swims come'} again` : x?.lost ? `The ${hm(x.lost.planned_min)} long ${sp === 'run' ? 'run' : 'ride'} comes again` : `The ${WORD[sp]} repeats this week’s volume`; }).join('. ') + '.';
-  const part = L => [`${cap(join(L.map(x => WORD[x])))} ${L.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, even, `${again(L)} The other sports follow the plan.`];
-  const rep = K.repeat.map(x => x.sp), why = K.call?.why ? ` Reason: ${K.call.why}.` : '', light = `Next week is lighter by plan${hrsN}.`;
-  // Once the coach has closed the week, that decision is the headline. The checks stay below it.
-  const un = K.ss.filter(s => s.status === 'planned' && !isExtra(s) && s.date < today()); // over, and nobody said how it went
-  const V = K.call ? K.call.go === 'part' ? (P => [`Coach’s decision: ${WORD[K.call.sports[0]] ? join(K.call.sports.map(x => WORD[x])) : ''} ${K.call.sports.length > 1 ? 'repeat' : 'repeats'}, the rest goes up`, even, `${nx?.recovery ? light : P[2]}${why}`])(part(K.call.sports))
-      : [K.call.go === 'hold' ? 'Coach’s decision: hold the volume' : K.call.go === 'plan' ? 'Coach’s decision: follow the plan' : 'Coach’s decision: move on', K.call.go === 'hold' ? calm : good, `${nx?.recovery ? light : K.call.go === 'hold' ? 'Repeat this week’s hours before adding more.' : `Next week as planned${hrsN}.`}${why}`]
-    : un.length && K.bad.length ? [`${plural(un.length, 'session')} not logged yet`, calm, `Until the coach writes ${un.length > 1 ? 'them they count' : 'it, it counts'} as missed.`]
-    : !K.over ? (K.verdict === 'hold' ? ['Adding volume will wait', calm, 'The checks below already say so. Finish the week calmly.'] : rep.length ? [`${cap(join(rep.map(x => WORD[x])))} will repeat`, even, 'The other sports are still on track to go up.'] : ['On track', good, 'Every check is fine so far.'])
-    : nx?.recovery ? [K.verdict === 'hold' ? 'Recovery week comes at the right time' : 'Good week. Recovery week is next', K.verdict === 'hold' ? calm : good, `${light} ${K.verdict === 'hold' ? 'After it, repeat this volume before adding more.' : rep.length ? `After it: ${again(rep).replace(/^T/, 't')}` : 'After it the volume can grow.'}`]
-      : K.verdict === 'hold' ? ['Hold the volume', calm, 'Repeat this week’s hours before adding more.'] : K.verdict === 'part' ? part(rep) : K.verdict === 'step' ? ['Ready for the next step', good, `Strong week. Next week can go up as planned${hrsN}.`] : ['Follow the plan', good, `Next week as planned${hrsN}.`];
-  return { V, would: K.verdict === 'hold' ? 'the volume' : 'the ' + join(rep.map(x => WORD[x])) };
-}
+const weekVerdict = K => Notes.week(K, today());
 // The first two days of a week: how the last one ended and what this one does with it.
 function lastWeekRow() {
   const n = curWeekNo(), [a] = weekRange(n), t = today(), K = a && n > 1 && t <= ymd(addD(pd(a), 1)) ? Coach.weekCheck(D, n - 1, t) : null; if (!K?.rows.length) return '';
@@ -993,7 +975,7 @@ function scrPlan() {
   return `<h1>Season plan</h1><p class="sub pls">${esc(`${plural(W.length, 'week')}, ${d(D.plan?.start_date || W[0].start)} to ${d(D.plan?.horizon_end || W[W.length - 1].end)}`)}</p>
   ${safe('season', seasonCard)}${now ? safe('phase', () => phaseNow(now, cur, mxH)) : ''}${safe('road', () => roadCard(cur))}
   ${rest.length ? `<h2>${now ? 'The other phases' : 'Phases'}</h2><div class="lgrp phs">${rest.map(p => safe('phase', () => phaseFold(p, cur, mxH))).join('')}</div>` : ''}${lone.length ? `<h2>Weeks</h2><div class="card pwl">${lone.map(w => weekRow(w, cur, mxH)).join('')}</div>` : ''}
-  <h2>More</h2><div class="lgrp"><button class="lrow" data-dd="basis">Why it is built like this</button><a class="lrow" href="#tests">Zones and tests</a><a class="lrow" href="#rules">The rules we agreed</a><a class="lrow" href="#history">History and records</a><a class="lrow" href="#reads">All reads</a><a class="lrow" href="#log">Coach and data${nW && nW !== '0' ? `<span class="bdg">${nW}</span>` : ''}</a></div>`;
+  <h2>More</h2><div class="lgrp"><button class="lrow" data-dd="basis">Why it is built like this</button><a class="lrow" href="#tests">Zones and tests</a><a class="lrow" href="#rules">The rules we agreed</a><a class="lrow" href="#history">History and records</a><a class="lrow" href="#reads">All reads</a>${API && FURL ? `<button class="lrow" data-dd="phone">Notifications<span class="lst">${phoneOn() ? 'On' : 'Off'}</span></button>` : ''}<a class="lrow" href="#log">Coach and data${nW && nW !== '0' ? `<span class="lst">${nW}</span>` : ''}</a></div>`;
 }
 // ---------- charts ----------
 function niceTicks(lo, hi, n = 4) {
@@ -1321,7 +1303,7 @@ const LOC = Object.assign({ lat: 32.08, lon: 34.78, name: 'Tel Aviv' }, window.I
 const WX = {}, WXK = d => `im_wx:${LOC.lat},${LOC.lon}:${d}`;
 let wxBusy = false, wxFail = 0, wxAt = 0; const wxTried = new Set(); // the last time nobody answered, and the last forecast
 // The watch says where a session was done. Before that, and without it: rides are on the indoor trainer unless the title or the coach's text says otherwise, runs are outside unless they were on a treadmill.
-const isOutdoor = s => s.place ? !['in', 'pool'].includes(s.place) : s.sport === 'bike' ? HEAT.outRide.test(`${s.title || ''} ${s.description || ''}`) : s.sport === 'run' ? !HEAT.indoor.test(s.title || '') && !Coach.indoorRun(s) : s.sport === 'swim' && HEAT.openWater.test(s.title || '');
+const isOutdoor = Notes.outdoor;
 function garminWx(s) {
   const a = s.actual || {}, t = [a.temp_c, a.avg_temperature, a.temperature, a.temp].find(isNum);
   if (!isNum(t)) return null;
@@ -1338,16 +1320,9 @@ function wxFor(s) {
   return isNum(w.a?.[k]) ? { t: w.t[k], h: w.h[k], a: w.a[k], hour: k, src: `Open-Meteo, ${LOC.name}` } : null;
 }
 // Rain and wind while a session ahead lasts, as the forecast has them, and the nearest hour of that day on which it would stay dry.
-const WET = { chance: 50, mm: .2, sure: 70, dry: 30, dryMm: .1, near: 300, from: 6, to: 21, wind: 35 }; // chance in %, millimetres in all, near in minutes, wind in km/h
-function wetFor(s) {
-  const w = s.status === 'planned' && s.date >= today() && s.start && isOutdoor(s) && !isOff(s) ? WX[s.date] : null, at = Coach.toMin(s.start); if (!w?.p || at == null) return null;
-  const len = s.now?.min || s.planned_min || 60, span = m => Array.from({ length: Math.ceil((m + len) / 60) - Math.floor(m / 60) }, (_, i) => Math.floor(m / 60) + i).filter(h => h < 24), top = (k, m) => Math.max(0, ...span(m).map(h => w[k]?.[h]).filter(isNum)), mm = m => span(m).reduce((a, h) => a + (w.r?.[h] || 0), 0);
-  const p = top('p', at), wind = Math.round(top('w', at)), rain = (p >= WET.chance && mm(at) >= WET.mm) || p >= WET.sure; if (!rain && wind < WET.wind) return null;
-  const now = s.date === today() ? nowMin() : 0, dry = !rain ? null : Array.from({ length: WET.to - WET.from + 1 }, (_, i) => (WET.from + i) * 60).filter(m => m >= now && Math.abs(m - at) <= WET.near && top('p', m) <= WET.dry && mm(m) <= WET.dryMm).sort((a, b) => Math.abs(a - at) - Math.abs(b - at))[0];
-  return { rain, p: Math.round(p / 10) * 10, wind: wind >= WET.wind ? wind : null, dry: dry == null ? null : `${String(dry / 60).padStart(2, '0')}:00` };
-}
+const wetFor = s => isOff(s) ? null : Notes.wet(s, WX[s.date], today(), nowMin());
 const RAIN = '<path d="M7 15.5a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1.2 3.5 3.5 0 0 1-.2 6.8M8.5 18l-.8 2.5M12.5 17l-1.1 3.5M16.5 18l-.8 2.5"/>', WIND = '<path d="M3 9h10.5a2.5 2.5 0 1 0-2.4-3.2M3 13h15a2.5 2.5 0 1 1-2.4 3.2M3 17h7"/>';
-const wetSay = s => { const q = wetFor(s); return !q ? '' : [q.rain ? `Rain likely at ${s.start}, ${q.p}%.${q.dry ? ` It looks dry at ${q.dry}.` : ''}` : '', q.wind ? `${q.rain ? 'And windy' : 'Windy'}: ${q.wind} km/h.` : ''].filter(Boolean).join(' '); };
+const wetSay = s => Notes.wetSay(s, wetFor(s));
 const wetLine = s => { const q = wetFor(s); return q ? `<p class="wet">${ico(q.rain ? RAIN : WIND, 'var(--swim)', 20)}<span>${esc(wetSay(s))}</span></p>` : ''; };
 // Fetch whatever outdoor session days are missing: one request for the last ~3 months + next week, one for older days. A forecast is good for two hours. When nobody answers, a quarter of an hour passes before the next try.
 async function ensureWx() {
@@ -1862,7 +1837,7 @@ function ddDraw(keep) {
 }
 function ddBody(key) {
   const i = key.indexOf(':'), t = i < 0 ? key : key.slice(0, i), a = i < 0 ? '' : key.slice(i + 1);
-  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat, sleep: ddSleep, steady: ddSteady, eff: ddEff, effort: ddEffort, tell: ddTell, meal: ddMeal, read: ddRead, basis: ddBasis }[t];
+  const F = { m: ddMetric, day: ddDay, s: ddSes, sm: ddSesMetric, sp: ddSport, wk: ddWeek, vol: ddVol, ph: ddPhase, z: ddZone, test: ddTest, race: ddRace, fit: ddForm, pred: ddPred, heat: ddHeat, sleep: ddSleep, steady: ddSteady, eff: ddEff, effort: ddEffort, tell: ddTell, meal: ddMeal, read: ddRead, basis: ddBasis, phone: ddPhone }[t];
   return F ? F(a) : '<div class="empty">Nothing to show.</div>';
 }
 const ddc = (fn, h = 180) => { const id = 'ddc' + ddCharts.length; ddCharts.push([id, fn]); return `<div class="fig" id="${id}" style="height:${h}px"><svg></svg></div>`; };
@@ -2637,6 +2612,7 @@ function render() {
   mount(charts, ROs, root);
   ensureWx();
   if (DDS.length) ddDraw(true); // new data: refresh the open detail in place
+  goNow();
 }
 // Opens a week, or a day of food, on its own screen. From inside a sheet the sheet closes first, so Back does not run into it.
 const fromSheet = go => { if (!DDS.length) return go(); window.addEventListener('popstate', go, { once: true }); ddClose(); };
@@ -2713,6 +2689,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.ddgo) return ddGo(t.dataset.ddgo);
   if (t.dataset.off) { offSet(t.dataset.off); render(); return; }
   if (t.dataset.away) { const [n, k] = t.dataset.away.split(':'); awaySet(+n, k); render(); return; }
+  if (t.dataset.ph) return phoneTap(t.dataset.ph);
   if (t.dataset.own) { const v = t.dataset.own, i = v.indexOf(':'), at = t.closest('#dd') ? '#dd' : '#app'; ownPick(v.slice(i + 1), v.slice(0, i)); render(); document.querySelector(`${at} [data-own="${CSS.escape(v)}"]`)?.focus({ preventScroll: true }); return; }
   if (t.dataset.rdone) { const id = t.dataset.rdone; readSet(id, !readLog().read[id]); render(); }
   else if (t.dataset.hm) { HS.m = t.dataset.hm; render(); }
@@ -2766,7 +2743,7 @@ async function feedLoad1(now) {
     if (news && ['api', 'cache'].includes(SRC)) redraw(true);
   } catch {} finally { clearTimeout(to); }
 }
-const forget = () => { for (const k of [PWK, CK, CKT, FK]) localStorage.removeItem(k); FEED = RAW = null; };
+const forget = () => { for (const k of [PWK, CK, CKT, FK]) localStorage.removeItem(k); FEED = RAW = null; phoneGone(); };
 let lastLoad = 0, loading = false, inflight = null;
 const sinceTxt = t => { const s = Math.round((Date.now() - t) / 1000); return s < 45 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleString('en-GB', { ...(ymd(new Date(t)) === today() ? {} : { weekday: 'short' }), hour: '2-digit', minute: '2-digit' }); };
 // Refresh button on the Today screen: pulls the latest from the Sheet and says when it last did.
@@ -2855,6 +2832,71 @@ async function apiLoad1(quiet) {
     else if (!c) { SRC = 'error'; $('#app').innerHTML = `<div class="empty">Can't load the data.<br><span class="sub">${esc(e.message || e)}</span><br><br><button class="btn ghost" id="reload">Try again</button></div>`; }
   } finally { loading = false; if (to) clearTimeout(to); }
 }
+// ---------- notifications ----------
+// The Garmin script wakes the phone, and sw.js writes the words. Here they are turned on, and the worker is told what it can't know by itself: your password and your marks.
+const PHK = 'im_phone', PHONE = 'phone-notes', phoneOn = () => { const p = keep.get(PHK); return p?.to ? p : null; }; // { to: the phone's address, kinds, since }
+const phoneCan = () => window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const phoneBox = async (k, v) => { const c = await caches.open(PHONE), u = `./phone/${k}`; if (v !== undefined) return v === null ? c.delete(u) : c.put(u, new Response(JSON.stringify(v))); try { return await (await c.match(u)).json(); } catch { return null; } };
+let PH = { busy: '', msg: '', err: false, key: null, old: false }, phoneTold = '', tested = null;
+function phoneNote() {
+  const p = phoneOn(); if (!p) return; const me = { pw: localStorage.getItem(PWK), kinds: p.kinds, since: p.since, answers: { day: today(), set: answers() }, off: offMarks(), away: awayMarks(), test: tested }, s = JSON.stringify(me);
+  if (s === phoneTold) return; phoneTold = s; return phoneBox('me', me).catch(() => { phoneTold = ''; });
+}
+function phoneGone() { const on = phoneOn(); keep.set(PHK, null); phoneTold = ''; if (!on) return; caches.delete(PHONE).catch(() => {}); navigator.serviceWorker?.ready.then(r => r.pushManager.getSubscription()).then(s => s?.unsubscribe()).catch(() => {}); }
+const phoneSite = () => location.origin + location.pathname.replace(/[^/]*$/, '');
+async function phoneJoin(kinds) {
+  const key = PH.key || (await askScript(FURL, { action: 'phone' })).key, m = (await navigator.serviceWorker.ready).pushManager; await (await m.getSubscription())?.unsubscribe(); // an old one may belong to another key
+  const { endpoint: to } = await m.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) });
+  await askScript(FURL, { action: 'phone', on: to, kinds, site: phoneSite() }); keep.set(PHK, { to, kinds, since: Date.now() - 6e4 }); await phoneNote();
+}
+const phoneTest = async () => { tested = Date.now(); await phoneNote(); await askScript(FURL, { action: 'phone', test: phoneOn().to }); };
+const PH_SAY = { unknown_action: 'The Garmin script on Google still runs its older version. Paste the new one first, then come back here.', not_sent: 'The phone’s address did not answer. Turn notifications off and on again.' };
+async function phoneTap(do_) {
+  if (PH.busy) return; const [k, v] = do_.split(':'), on = phoneOn(), say = (msg, err) => { PH = { ...PH, busy: '', msg, err: !!err }; ddDraw(true); };
+  PH = { ...PH, busy: do_, msg: '', err: false };
+  try {
+    if (k === 'on') {
+      const ok = Notification.requestPermission(); ddDraw(true); // first of all, while the tap still counts
+      if (await ok !== 'granted') return say('', true);
+      await phoneJoin(Object.keys(Notes.KINDS)); await phoneTest(); render(); return say('It is on. A test is on its way, give it up to half a minute.');
+    }
+    ddDraw(true);
+    if (k === 'test') { await phoneTest(); return say('Sent. It comes within half a minute.'); }
+    if (k === 'off') { await askScript(FURL, { action: 'phone', off: on.to }).catch(() => {}); phoneGone(); render(); return say('Notifications are off on this phone.'); }
+    if (k === 'k') { const kinds = Object.keys(Notes.KINDS).filter(x => x === v ? !on.kinds.includes(x) : on.kinds.includes(x)); await askScript(FURL, { action: 'phone', on: on.to, kinds, site: phoneSite() }); keep.set(PHK, { ...on, kinds }); await phoneNote(); return say(''); }
+  } catch (e) { say(PH_SAY[e?.message] || 'That did not work. Check the connection and try again.', true); }
+}
+// Before the button is there it is known whether the script can do it at all.
+async function phoneAsk() { if (PH.key || Date.now() - (PH.asked || 0) < 2e4) return; PH.asked = Date.now(); try { PH.key = (await askScript(FURL, { action: 'phone' })).key || null; PH.old = false; } catch (e) { PH.old = e?.message === 'unknown_action'; } if (DDS[DDS.length - 1] === 'phone') ddDraw(true); }
+function ddPhone() {
+  const on = phoneOn(), head = ddH('Notifications', 'At most three or four a day, and only when there is something to say.'), note = (t, c = '') => `<p class="phn ${c}">${t}</p>`, K = Object.entries(Notes.KINDS);
+  if (!phoneCan()) return head + note(/iPhone|iPad/.test(navigator.userAgent) ? 'Open the app from its icon on the Home Screen. On an iPhone, notifications work only there.' : 'This browser can’t get notifications.');
+  if (!on && !PH.key) phoneAsk();
+  const blocked = Notification.permission === 'denied', msg = PH.msg ? note(esc(PH.msg), PH.err ? 'bad' : 'good') : '';
+  const list = K.map(([k, [l, d]]) => { const t = `<span><b>${l}</b><small>${d}</small></span>`, y = on?.kinds.includes(k); return on ? `<button class="phk" role="switch" aria-checked="${y}" data-ph="k:${k}"${PH.busy ? ' disabled' : ''}>${t}<i aria-hidden="true"></i></button>` : `<div class="phk">${t}</div>`; }).join('');
+  return `${head}<div class="lgrp phl">${list}</div>
+    ${blocked ? note('They are blocked for this app. To allow them: iPhone Settings, Notifications, Ironman.', 'bad') : on ? `<div class="acts"><button class="btn ghost" data-ph="test"${PH.busy ? ' disabled' : ''}>${PH.busy === 'test' ? 'Sending…' : 'Send a test'}</button><button class="btn ghost" data-ph="off"${PH.busy ? ' disabled' : ''}>Turn off</button></div>` : PH.old ? note(PH_SAY.unknown_action, 'bad') : `<div class="acts"><button class="btn" data-ph="on"${PH.busy ? ' disabled' : ''}>${PH.busy ? 'Turning on…' : 'Turn on'}</button></div>`}
+    ${msg}${note('What is sent to the phone is an empty wake-up call. The words are written on the phone itself.', 'sm')}`;
+}
+// The phone may have dropped its address, or got a new one. As long as it is allowed, it signs up again by itself.
+async function phoneCheck() {
+  const p = phoneOn(); if (!p || !phoneCan()) return;
+  try { if (Notification.permission !== 'granted') { askScript(FURL, { action: 'phone', off: p.to }).catch(() => {}); return phoneGone(); } const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); if (s?.endpoint !== p.to) await phoneJoin(p.kinds); } catch {}
+}
+// A tap on a notification: the worker leaves a word where it leads. A workout can come in a moment after the app opened, so it is looked for again at every redraw, for half a minute.
+let going = null;
+async function goRead() { try { const g = await phoneBox('go'); if (!g) return; await phoneBox('go', null); if (Date.now() - g.at < 12e4) { going = { to: String(g.open), until: Date.now() + 3e4 }; goNow(); } } catch {} }
+function goNow() {
+  if (!going || !D) return; const { to, until } = going; if (Date.now() > until) { going = null; return; }
+  if (!to.startsWith('s:')) { going = null; fromSheet(() => { location.hash = `#${to}`; }); return; }
+  if (!findSes(to.slice(2))) return; going = null; if (DDS[DDS.length - 1] !== to) ddOpen(to);
+}
+if (API && FURL) {
+  navigator.serviceWorker?.addEventListener('message', e => { if (e.data === 'go') goRead(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && phoneOn()) goRead(); });
+  if (phoneOn()) { goRead(); setTimeout(phoneCheck, 4000); }
+}
+
 if (API) {
   document.addEventListener('submit', e => { if (e.target.id !== 'login') return; e.preventDefault(); const v = $('#pw').value; if (!v) return; localStorage.setItem(PWK, v); $('#app').innerHTML = '<p class="sub">Loading training data…</p>'; apiLoad(); });
   document.addEventListener('click', e => {
@@ -2862,7 +2904,7 @@ if (API) {
     if (b.id === 'reload') apiLoad();
     else if (b.id === 'lostOk') { localStorage.removeItem(CK); LOST = []; apiLoad(); }
     else if (b.id === 'todayRefresh') todayRefresh();
-    else if (b.id === 'logout') { forget(); D = null; showLogin(); }
+    else if (b.id === 'logout') { if (phoneOn()) askScript(FURL, { action: 'phone', off: phoneOn().to }).catch(() => {}); forget(); D = null; showLogin(); }
   });
   // Pull down from the top of any screen to refresh (not while a detail sheet is open).
   const PULL = 60; let py = null, pd0 = 0, busy = false;
