@@ -1,5 +1,6 @@
 // The widget itself. widget/phone.js, the small script on the phone, brings this file together with config.js, coach.js, plan.js and feed.js, and runs them as one.
 // It shows what the app shows, worked out by the same code: the morning, today's sessions and the next ones, food, and the week.
+// With the word ring as its Parameter it is the other one: the day as a ring, with the calories eaten and burned.
 const KEY = 'training_widget_read_password';
 const MINUTES = 20; // how soon iOS may refresh it again; iOS decides the exact moment
 
@@ -7,6 +8,7 @@ const col = h => new Color(h);
 const C = { bg1: '#0b111c', bg2: '#141d2c', ink: '#f5f7fa', mute: '#a7b0be', track: '#2a3445', tint: '#30d158', green: '#30d158', yellow: '#ffd60a', red: '#ff453a',
   run: '#ff375f', bike: '#ff9f0a', swim: '#64d2ff', rings: '#da8fff', strength: '#da8fff', hike: '#a8d65c', climb: '#d9a679', mobility: '#66d4cf' };
 const SYM = { run: 'figure.run', bike: 'figure.outdoor.cycle', swim: 'figure.pool.swim', rings: 'dumbbell.fill', strength: 'dumbbell.fill', hike: 'figure.hiking', climb: 'figure.climbing', mobility: 'figure.flexibility' };
+const ICO = { eat: 'fork.knife', burn: 'flame.fill', bed: 'moon.fill' }, RING = /ring|טבעת/i.test(String(args.widgetParameter || ''));
 const FLAG = { green: ['Green', 'checkmark.circle.fill'], yellow: ['Yellow', 'exclamationmark.triangle.fill'], red: ['Red', 'xmark.octagon.fill'] };
 
 // ---------- data ----------
@@ -50,9 +52,13 @@ function summary(D, now, feed) {
   const next = D.sessions.filter(s => s.date > t && s.status === 'planned').slice(0, 6).map(row);
   const n = m?.nutrition, L = n ? Coach.leftToEat(n) : null, P = n ? Coach.foodPlan(n) : null, pr = L?.macros.find(x => x.k === 'protein_g');
   const food = L && num(L.kcal) && L.kcal > 0 ? { eaten: num(n.kcal_in) ? n.kcal_in : 0, goal: L.kcal, left: L.kcalLeft, protein: pr ? `${Math.round(pr.v)} of ${Math.round(pr.t)} g protein` : null, share: Math.max(0, Math.min(1, (num(n.kcal_in) ? n.kcal_in : 0) / L.kcal)) } : null;
+  // The ring, and both sides of the calories. Burned: the day's total, else what the watch has sent so far with its time, else what the day should come to.
+  const g = Coach.dayRing(D, t, now), lv = g.x ? Coach.checks(D, g.x) : {}, bt = g.x ? lv.bt : null, tone = k => lv[k] === 'bad' ? 'red' : lv[k] === 'warn' ? 'yellow' : null, v = (x, f = String) => num(x) ? f(x) : '–';
+  const kcal = { eaten: num(n?.kcal_in) ? n.kcal_in : 0, ...(num(n?.kcal_out) ? { burned: n.kcal_out, over: true } : num(n?.kcal_out_now) ? { burned: n.kcal_out_now, at: /^\d{1,2}:\d{2}/.exec(n.kcal_out_now_at || '')?.[0] || '' } : { burned: P?.burn ?? null, est: true }) };
+  const vit = [['Sleep', v(g.x?.sleep_hours, h => Coach.hm(h * 60)), tone('sleep')], ['HRV', v(g.x?.hrv_overnight_ms), tone('hrv')], ['Resting HR', v(g.x?.rhr_bpm), tone('rhr')], ['Bedtime', bt || '–', tone('bed')]];
   const w = D.weeks.find(x => x.start <= t && t <= x.end), W = w ? Coach.weekTotals(D, w.week) : null;
   return { t, flag: m && FLAG[m.readiness_flag] ? m.readiness_flag : null, score: m && num(m.readiness_score) ? Math.round(m.readiness_score) : null,
-    today, next, hero: today.find(x => !x.done) || next[0] || null, food,
+    today, next, hero: today.find(x => !x.done) || next[0] || null, food, ring: g, kcal, vit,
     week: W && W.ref ? { n: w.week, done: Coach.hm(W.done), of: Coach.hm(W.ref), pct: W.pct, share: Math.max(0, Math.min(1, W.done / W.ref)) } : null };
 }
 
@@ -139,6 +145,67 @@ function drawLarge(w, S) {
   if (n) { txt(w, 'Today', 12, { color: C.mute, semi: true }); gap(w, 6); pick({ today: S.today, next: [] }, n).forEach((x, i) => { if (i) gap(w, 8); sesLine(w, x, { flag: S.flag }); }); w.addSpacer(); }
   if (S.next.length) { txt(w, 'Coming up', 12, { color: C.mute, semi: true }); gap(w, 6); S.next.slice(0, 5 - n - (n ? 1 : 0)).forEach((x, i) => { if (i) gap(w, 8); sesLine(w, x, { day: true }); }); }
 }
+
+// ---------- the day as a ring ----------
+// Noon on top and midnight at the bottom, as in the app. Full is done, an outline is ahead, the white line is the moment of the last refresh.
+const NIGHT = '#6b78ee', WORD = { green: ['Ready', 'Ready to train', '✓'], yellow: ['With care', 'Train with care', '!'], red: ['Recover', 'Recover today', '✕'] };
+// iOS does not say how big the widget is, only the screen. Sides of small, and width and height of large (medium is as wide as large and as high as small).
+function room() { const z = Device.screenSize(), w = Math.min(z.width, z.height), h = Math.max(z.width, z.height); return w <= 375 ? h < 700 ? [148, 321, 324] : [155, 329, 345] : w < 414 ? [158, 338, 354] : [169, 360, 376]; }
+const mix = (a, b, p) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * p + parseInt(b.slice(i, i + 2), 16) * (1 - p)).toString(16).padStart(2, '0')).join('');
+function ringImage(S, R) {
+  const { DIAL, CAP } = Coach, k = R / 292, d = new DrawContext(); d.size = new Size(R, R); d.opaque = false; d.respectScreenScale = true;
+  const P = (m, r) => { const a = (m / 1440 * 360 + 180) * Math.PI / 180; return new Point(R / 2 + r * k * Math.sin(a), R / 2 - r * k * Math.cos(a)); };
+  const path = (pts, c, w) => { const p = new Path(); p.move(pts[0]); p.addLines(pts); if (!w) p.closeSubpath(); d.addPath(p); if (w) { d.setStrokeColor(col(c)); d.setLineWidth(w); d.strokePath(); } else { d.setFillColor(col(c)); d.fillPath(); } };
+  // A band from a to b with round ends, as one outline of short lines.
+  const pill = (a, b, w, c) => {
+    const A = a + CAP, B = Math.max(A + 1, b - CAP), h = w / 2, n = Math.max(2, Math.ceil((B - A) / 8)), arc = [...Array(n + 1).keys()].map(i => A + (B - A) * i / n), end = (m, s) => { const [q, out] = [P(m, DIAL.r), P(m, DIAL.r + h)], a0 = Math.atan2(out.y - q.y, out.x - q.x); return [...Array(13).keys()].map(i => new Point(q.x + h * k * Math.cos(a0 + s * Math.PI * i / 12), q.y + h * k * Math.sin(a0 + s * Math.PI * i / 12))); };
+    path([...arc.map(m => P(m, DIAL.r + h)), ...end(B, 1), ...arc.reverse().map(m => P(m, DIAL.r - h)), ...end(A, -1).reverse()], c);
+  };
+  const o = (DIAL.r) * k; d.setStrokeColor(col('#232c3b')); d.setLineWidth(28 * k); d.strokeEllipse(new Rect(R / 2 - o, R / 2 - o, 2 * o, 2 * o));
+  const step = R < 120 ? 30 : 20, on = C[S.flag] || '#8f98a8'; for (let m = 0; m < 1440; m += step) path([P(m, 103), P(m, 110)], m <= S.ring.now ? on : '#3a4454', Math.max(.9, 2.2 * k));
+  const put = (a, b, did, c) => { pill(a, b, 29, '#151d2a'); pill(a, b, 24, c); if (!did) pill(a + 1, b - 1, R < 120 ? 16 : 19, mix(c, '#111926', .2)); };
+  const { night: n, T } = S.ring; if (n) put(n.a, n.b, !T, NIGHT); S.ring.S.forEach(p => put(p.a, p.b, p.did, C[p.s.sport] || C.mute));
+  if (R > 160) { d.setFont(Font.semiboldSystemFont(13 * k)); d.setTextColor(col('#8f98a8')); d.setTextAlignedCenter(); [0, 6, 12, 18].forEach(h => { const q = P(h * 60, 89); d.drawTextInRect(String(h), new Rect(q.x - 15, q.y - 8 * k, 30, 18 * k)); }); }
+  path([P(S.ring.now, 97), P(S.ring.now, 145)], '#0f1620', 8 * k); path([P(S.ring.now, 98), P(S.ring.now, 145)], '#ffffff', Math.max(2, 3.2 * k));
+  return d.getImage();
+}
+const mid = (st, f) => { const r = line(st, { spacing: 3 }); r.addSpacer(); f(r); r.addSpacer(); };
+function ringBlock(st, S, R) {
+  const b = st.addStack(), w = WORD[S.flag], left = S.ring.left; b.size = new Size(R, R); b.backgroundImage = ringImage(S, R); b.layoutVertically(); b.addSpacer();
+  mid(b, r => txt(r, left ? Coach.hm(left) : S.score ?? (w ? w[2] : '–'), R * (left ? .17 : .25), { bold: true }));
+  mid(b, r => txt(r, left ? R < 120 ? 'left' : 'if you sleep now' : !w ? R < 120 ? 'No data' : 'No morning yet' : `${w[2]} ${w[R > 160 ? 1 : 0]}`, Math.max(9, R * .068), { semi: true, color: w ? C[S.flag] : C.mute })); b.addSpacer();
+}
+// Eaten and burned, side by side. The time beside burned is the watch's last sync: the number is as old as that.
+function kcalPair(st, S, W, size, o = {}) {
+  const K = S.kcal, r = st.addStack(); r.topAlignContent();
+  const one = (v, ic, c, l, sub) => { const x = r.addStack(); x.layoutVertically(); x.size = new Size(W / 2, 0); const q = line(x, { spacing: 0 }); if (o.mid) q.addSpacer(); txt(q, v, size, { bold: true, color: sub === null ? C.mute : C.ink, scale: .6 }); q.addSpacer();
+    const z = line(x, { spacing: 3 }); if (o.mid) z.addSpacer(); icon(z, ic, size * .5, c); txt(z, l, Math.max(10, size * .52), { color: C.mute, scale: .7 }); z.addSpacer(); if (sub) { const y = line(x); if (o.mid) y.addSpacer(); txt(y, sub, 10, { color: C.mute }); y.addSpacer(); } };
+  one(kc(K.eaten), ICO.eat, C.green, o.mid ? 'eaten' : 'kcal eaten');
+  one(K.burned == null ? '–' : (K.est ? '~' : '') + kc(K.burned), ICO.burn, C.bike, K.est ? 'to burn' : o.mid ? 'burned' : 'kcal burned', K.est ? null : o.mid ? '' : K.at ? `synced ${K.at}` : '');
+}
+function leftLine(st, S, W) {
+  const f = S.food, K = S.kcal; if (K.over) { const b = Math.round(K.eaten - K.burned); return txt(st, Math.abs(b) < 50 ? 'As much as you burned' : `${kc(Math.abs(b))} kcal ${b < 0 ? 'under' : 'over'} what you burned`, 11, { color: C.mute }); }
+  if (!f) return; bar(st, f.share, W, f.left >= 0 ? C.tint : C.yellow); gap(st, 4); txt(st, f.left >= 0 ? `${kc(f.left)} left of about ${kc(f.goal)}` : `${kc(-f.left)} over the plan of ${kc(f.goal)}`, 11, { color: C.mute });
+}
+// What is next: today's session, from 16:00 the night, else the next session.
+function nextLine(st, S) {
+  if (S.old) return txt(st, S.old, 11, { color: C.yellow, lines: 2 });
+  const T = S.ring.T, x = S.hero; if (x && (x.date === S.t || !T)) return sesLine(st, x, { flag: S.flag, day: x.date !== S.t, size: 14 });
+  if (T) { const r = line(st, { spacing: 8 }); icon(r, ICO.bed, 14, NIGHT); const c = r.addStack(); c.layoutVertically(); txt(c, `In bed by ${T.bed}`, 14, { semi: true }); txt(c, `up at ${T.wake}`, 12, { color: C.mute }); r.addSpacer(); }
+}
+function drawRing(w, S, fam) {
+  const [s, W, H] = room();
+  if (fam === 'small') { w.setPadding(11, 10, 11, 10); mid(w, r => ringBlock(r, S, s - 62)); w.addSpacer(); return kcalPair(w, S, s - 20, 15, { mid: true }); }
+  if (fam === 'medium') {
+    w.setPadding(13, 14, 13, 14); const R = s - 26, L = W - 28 - R - 16, r = w.addStack(); r.centerAlignContent(); ringBlock(r, S, R); r.addSpacer(16);
+    const c = r.addStack(); c.layoutVertically(); c.size = new Size(L, R); kcalPair(c, S, L, 20); gap(c, 7); leftLine(c, S, L); c.addSpacer(); return nextLine(c, S);
+  }
+  const side = 64, R = Math.min(W - 32 - 2 * side, H - 168), r = w.addStack(), V = (i, right) => {
+    const c = r.addStack(); c.layoutVertically(); c.size = new Size(side, R); [i, i + 2].forEach((n, j) => { if (j) c.addSpacer(); const [l, v, f] = S.vit[n]; for (const [a, z, o] of [[(f ? WORD[f][2] + ' ' : '') + l, 11, { color: f ? C[f] : C.mute }], [v, 18, { bold: true, color: f ? C[f] : C.ink }]]) { const q = line(c); if (right) q.addSpacer(); txt(q, a, z, o); if (!right) q.addSpacer(); } });
+  };
+  w.setPadding(14, 16, 14, 16); V(0); r.addSpacer(); ringBlock(r, S, R); r.addSpacer(); V(1, true); w.addSpacer();
+  kcalPair(w, S, W - 32, 22); gap(w, 7); leftLine(w, S, W - 32); w.addSpacer(); nextLine(w, S);
+}
 // Lock Screen: iOS draws these in one colour.
 function drawLock(w, S, fam) {
   const x = S.hero, p = { plain: true };
@@ -154,7 +221,7 @@ function drawLock(w, S, fam) {
 }
 function message(w, head, sub) { w.addSpacer(); txt(w, head, 15, { bold: true, lines: 2 }); gap(w, 4); txt(w, sub, 12, { color: C.mute, lines: 4 }); w.addSpacer(); }
 
-async function build(fam) {
+async function build(fam, ring = RING) {
   const w = new ListWidget(), lock = /^accessory/.test(fam); w.url = SITE;
   w.refreshAfterDate = new Date(Date.now() + MINUTES * 60000);
   if (!lock) { const g = new LinearGradient(); g.colors = [col(C.bg2), col(C.bg1)]; g.locations = [0, 1]; w.backgroundGradient = g; w.setPadding(14, 16, 14, 16); }
@@ -162,8 +229,9 @@ async function build(fam) {
     const got = await loadData();
     if (got.locked) { w.url = 'scriptable:///run/' + encodeURIComponent(Script.name()); if (lock) txt(w, 'Open Scriptable', 13, { plain: true }); else message(w, 'Password needed', 'Tap here and enter the dashboard password.'); return w; }
     const S = summary(got.data, new Date(), got.feed);
-    if (lock) drawLock(w, S, fam); else { (fam === 'small' ? drawSmall : fam === 'medium' ? drawMedium : drawLarge)(w, S);
-      if (fam !== 'small' && Date.now() - got.at > 3 * 3600000) { gap(w, 4); txt(w, `Offline. Data from ${new Date(got.at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`, 11, { color: C.yellow }); } }
+    const old = Date.now() - got.at > 3 * 3600000 ? `Offline. Data from ${new Date(got.at).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''; S.old = old;
+    if (lock) drawLock(w, S, fam); else { (ring ? drawRing : fam === 'small' ? drawSmall : fam === 'medium' ? drawMedium : drawLarge)(w, S, fam);
+      if (old && !ring && fam !== 'small') { gap(w, 4); txt(w, old, 11, { color: C.yellow }); } }
   } catch (e) { console.error(e); if (lock) txt(w, 'No connection', 13, { plain: true }); else message(w, 'Can’t load the data', 'It tries again by itself in a while.'); }
   return w;
 }
@@ -182,9 +250,9 @@ async function main() {
   if (config.runsInWidget) { Script.setWidget(await build(config.widgetFamily || 'small')); return Script.complete(); }
   if (!Keychain.contains(KEY) && !await askPassword()) return Script.complete();
   const a = new Alert(); a.title = 'Training widget'; a.message = 'The password works. Now add a Scriptable widget to the Home Screen and choose this script.';
-  ['Preview small', 'Preview medium', 'Preview large', 'Change password'].forEach(x => a.addAction(x)); a.addCancelAction('Done');
+  ['Preview small', 'Preview medium', 'Preview large', 'Ring: small', 'Ring: medium', 'Ring: large', 'Change password'].forEach(x => a.addAction(x)); a.addCancelAction('Done');
   const i = await a.presentSheet();
-  if (i === 0) await (await build('small')).presentSmall(); else if (i === 1) await (await build('medium')).presentMedium(); else if (i === 2) await (await build('large')).presentLarge(); else if (i === 3) await askPassword();
+  const fam = ['small', 'medium', 'large'][i % 3]; if (i === 6) await askPassword(); else if (i >= 0) await (await build(fam, i > 2))[{ small: 'presentSmall', medium: 'presentMedium', large: 'presentLarge' }[fam]]();
   Script.complete();
 }
 await main();

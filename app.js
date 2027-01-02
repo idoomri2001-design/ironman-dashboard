@@ -757,22 +757,13 @@ function readySay(m, fl) {
 // ---------- the day as a ring ----------
 // 24 hours with noon on top, so the night is the lower half. Full is done, an outline is still ahead, as in the week strip.
 // Until 16:00 it holds last night's sleep, from then on the night ahead. The ticks are the part of the day that has passed, in the colour of the morning.
-const DIAL = { c: 150, r: 129, w: 24 }, CAP = DIAL.w / 2 / (2 * Math.PI * DIAL.r) * 1440, HEAD = { green: 'Ready to train', yellow: 'Train with care', red: 'Recover today', none: 'Not assessed yet' };
+const { DIAL, CAP, gotNight } = Coach, HEAD = { green: 'Ready to train', yellow: 'Train with care', red: 'Recover today', none: 'Not assessed yet' };
 const dialAt = (m, r) => { const a = (m / 1440 * 360 + 180) * Math.PI / 180; return [DIAL.c + r * Math.sin(a), DIAL.c - r * Math.cos(a)].map(v => +v.toFixed(1)); };
 const dialArc = (a, b) => b - a < .5 ? `M${dialAt((a + b) / 2, DIAL.r)}h.01` : `M${dialAt(a, DIAL.r)}A${DIAL.r} ${DIAL.r} 0 ${b - a > 720 ? 1 : 0} 1 ${dialAt(b, DIAL.r)}`;
-const nightOn = (h = new Date().getHours()) => h < 4 || h >= 16; // when the coming night is what matters
+const nightOn = (h = new Date().getHours()) => Coach.nightOn(h);
 const nb = s => s.replace(/(\d) (?=(?:h|hours|min|bpm|ms)\b)/g, '$1\u00a0'); // a number keeps its unit on the same line
-const gotNight = x => Coach.hasMorning(x) && (FLAGS.includes(x.readiness_flag) || ['sleep_hours', 'hrv_overnight_ms', 'rhr_bpm'].some(k => isNum(x[k]))); // Garmin sends steps and calories of a new day before its night
 function dayDial(date) {
-  const live = date === today(), now = live ? nowMin() : 1440, x = D.daily.find(d => d.date === date && gotNight(d)), m = x || {}, fl = FLAGS.includes(m.readiness_flag) ? m.readiness_flag : 'none', v = isNum(m.readiness_score) ? Math.round(m.readiness_score) : null;
-  const T = live && nightOn() ? Coach.tonight(D, new Date()) : null, bed = Coach.toMin(T ? T.bed : m.bedtime), up = Coach.toMin(T ? T.wake : m.wake_time), night = bed == null || up == null ? null : { a: bed > up ? bed - 1440 : bed, b: up };
-  const left = T && !x && now < 240 && bed != null && up > now ? up - Math.max(now, night.a) : 0; // after midnight, still up: the sleep that is left
-  // Each session where it was or will be. A short one is a circle of 43 minutes, and a pill never covers the one before it.
-  const S = D.sessions.filter(s => s.date === date && !isOff(s) && Coach.toMin(s.start) != null).map(s => {
-    const did = s.status === 'done', a = Coach.toMin(s.start), e = did && !isStrength(s) ? Coach.toMin(s.end) : null, n = (e != null ? e - a : did ? Coach.sesMin(s) : Coach.aheadMin(s)) || s.planned_min || 30, long = Math.max(n, 2 * CAP), mid = a + n / 2;
-    return { s, did, a: mid - long / 2, b: mid + long / 2 };
-  }).sort((p, q) => p.a - q.a);
-  S.reduce((wall, p) => { const d = wall + 6 - p.a; if (d > 0 && p.b > wall) { p.a += d; p.b += d; } return Math.max(wall, p.b); }, night && !T ? night.b : -1e4);
+  const live = date === today(), { now, x, T, night, left, S } = Coach.dayRing(D, date, live ? new Date() : null), m = x || {}, fl = FLAGS.includes(m.readiness_flag) ? m.readiness_flag : 'none', v = isNum(m.readiness_score) ? Math.round(m.readiness_score) : null;
   const at = (q, size, inner) => { const [cx, cy] = dialAt(q, DIAL.r); return `<svg x="${cx - size / 2}" y="${cy - size / 2}" width="${size}" height="${size}" viewBox="0 0 24 24">${inner}</svg>`; };
   const pill = (a, b, did, c, icon, dd, say) => { const d = dialArc(a + CAP, Math.max(a + CAP, b - CAP)); return `<g class="pl${did ? '' : ' p'}${c ? '' : ' nt'}"${c ? ` style="--s:${c}"` : ''}${ddA(dd)} aria-label="${esc(say)}"><path class="h" d="${d}"/><path class="u" d="${d}"/><path class="o" d="${d}"/>${did ? '' : `<path class="f" d="${d}"/>`}${icon}</g>`; };
   const ticks = on => Array.from({ length: 72 }, (_, i) => i * 20).filter(q => (q <= now) === on).map(q => `M${dialAt(q, 104)}L${dialAt(q, 110)}`).join('');

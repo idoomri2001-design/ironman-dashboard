@@ -611,6 +611,24 @@ const Coach = (() => {
     return { day, late, first, tied, wake: toClock(wake), bed: toClock(bed), hours: (wake + 1440 - bed) / 60, early, usual: bedStats(D, t) };
   }
 
+  // ---------- the day as a ring ----------
+  // What stands where on a dial of 24 hours, for the app and for the widget. Minutes of the day; a night that began before midnight starts below 0.
+  const DIAL = { c: 150, r: 129, w: 24 }, CAP = DIAL.w / 2 / (2 * Math.PI * DIAL.r) * 1440; // CAP: the minutes that half a pill takes
+  const nightOn = h => h < 4 || h >= 16; // when the coming night is what matters
+  const gotNight = x => hasMorning(x) && (/^(green|yellow|red)$/.test(x.readiness_flag) || ['sleep_hours', 'hrv_overnight_ms', 'rhr_bpm'].some(k => isNum(x[k]))); // Garmin sends steps and calories of a new day before its night
+  // at: the time now, or null for a day that is over. night: last night's sleep, or the one ahead (T). left: after midnight and still up, the minutes of sleep that are left.
+  function dayRing(D, date, at) {
+    const now = at ? at.getHours() * 60 + at.getMinutes() : 1440, x = arr(D.daily).find(d => d.date === date && gotNight(d)), T = at && nightOn(at.getHours()) ? tonight(D, at) : null, bed = toMin(T ? T.bed : x?.bedtime), up = toMin(T ? T.wake : x?.wake_time);
+    const night = bed == null || up == null ? null : { a: bed > up ? bed - 1440 : bed, b: up }, left = T && !x && now < 240 && night && up > now ? up - Math.max(now, night.a) : 0;
+    // Each session where it was or will be. A short one is a circle of 43 minutes, and a pill never covers the one before it.
+    const S = arr(D.sessions).filter(s => s.date === date && s.status !== 'skipped' && s.status !== 'moved' && !(s.now && !s.now.min) && toMin(s.start) != null).map(s => {
+      const did = s.status === 'done', a = toMin(s.start), e = did && !isStrength(s) ? toMin(s.end) : null, n = (e != null ? e - a : did ? sesMin(s) : aheadMin(s)) || s.planned_min || 30, long = Math.max(n, 2 * CAP), mid = a + n / 2;
+      return { s, did, a: mid - long / 2, b: mid + long / 2 };
+    }).sort((p, q) => p.a - q.a);
+    S.reduce((wall, p) => { const d = wall + 6 - p.a; if (d > 0 && p.b > wall) { p.a += d; p.b += d; } return Math.max(wall, p.b); }, night && !T ? night.b : -1e4);
+    return { now, x: x || null, T, night, left, S };
+  }
+
   // ---------- the week ----------
   const WEEK = { hold: 80, step: 90, offDays: 3, long: 10 }; // long: how much longer (%) than the longest run of the last 30 days a run may be
   // A week is measured against its planned swim, bike and run sessions, the way the coach closes it. The week's target hours only step in while nothing is planned yet.
@@ -1235,7 +1253,7 @@ const Coach = (() => {
     isNum, arr, pd, ymd, addD, shift, dayText, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, balState, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
     weekRange, weekOf, weekOfSes, weekSes, indoorRun, trail, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
-    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, scalePos, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, advice, answerOf, nowOf, settle, aheadMin, ifToday, ownChoice, bedMin, bedStats, tonight,
+    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, scalePos, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, advice, answerOf, nowOf, settle, aheadMin, ifToday, ownChoice, bedMin, bedStats, tonight, DIAL, CAP, nightOn, gotNight, dayRing,
     WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, lostSay, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, tidySession, lapName, MICROS, wrote, unwritten, own, hasMorning, readTopics, readShown, pickRead,
     insights, DAYS, ASK, patterns, wrongPace, owed, dataCheck, selfFixed, secOf, segments, rulesList, tellText
   };
