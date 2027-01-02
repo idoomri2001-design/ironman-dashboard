@@ -173,9 +173,9 @@ const Plan = (() => {
   const END = ['long_run', 'midweek_run', 'midweek_ride', 'long_ride', 'swim1', 'swim2', 'brick_run'], SP = k => /run/.test(k) ? 'run' : /ride/.test(k) ? 'bike' : 'swim';
   const SLOT_SAY = { long_run: 'Long run', midweek_run: 'Midweek run', midweek_ride: 'Midweek ride', long_ride: 'Long ride', swim1: 'First swim', swim2: 'Second swim', brick_run: 'Brick run' };
   const STEP = { ride: 20, swimM: 300, week: 1.1 }; // the most a long ride (min), a swim (m) and a week's hours may grow
-  const best30 = (D, sport, date, val, days = 30) => { const L = arr(D.sessions).filter(s => s.sport === sport && s.date < date && s.date >= shift(date, -days) && (isDone(s) || s.status === 'planned')).map(val).filter(isNum); return L.length ? Math.max(...L) : null; };
+  const best30 = (D, sport, date, val, days = 30) => { const L = arr(D.sessions).filter(s => s.sport === sport && s.date < date && s.date >= shift(date, -days) && (isDone(s) || (s.status === 'planned' && s.date >= (D.day || '')))).map(val).filter(isNum); return L.length ? Math.max(...L) : null; }; // a planned day that passed with nothing logged is no proof
   const mostM = m => Math.max(1000, Math.floor((m + STEP.swimM) / 100) * 100); // the longest swim the rule allows after one of m metres
-  const mins = s => isDone(s) ? sesMin(s) : s.planned_min, metres = s => { const k = isDone(s) ? s.actual.km : s.planned_km; return isNum(k) ? Math.round(k * 1000) : null; };
+  const mins = s => isDone(s) ? sesMin(s) : Coach.aheadMin(s), metres = s => { const k = isDone(s) ? s.actual.km : isNum(s.planned_km) && s.now && s.planned_min ? s.planned_km * s.now.min / s.planned_min : s.planned_km; return isNum(k) ? Math.round(k * 1000) : null; }; // what is ahead today counts as this morning and your answer leave it
   // A week that left out a whole sport, or its long session, without a row that says it was missed: that step was not made, so it comes again. After several of them, the first one's.
   const noStep = (D, w, sp) => { const L = weekSes(D, w.week).filter(s => !isExtra(s)), k = sp === 'swim' ? 'swim1' : sp === 'bike' ? 'long_ride' : 'long_run'; return L.length > 0 && isNum(w.slot_minutes?.[k]) && !L.some(s => s.sport === sp && (sp === 'swim' || isLongT(typeOf(s)))); };
   const firstGone = (D, ref, sp) => { let g = null; for (let x = ref; x && noStep(D, x, sp); x = lastFull(D, x.week)) g = x; return g; };
@@ -189,7 +189,7 @@ const Plan = (() => {
     if (!w.recovery_week) for (const k of END) { const g = gone[SP(k)], say = { run: 'run', bike: 'ride', swim: 'swim' }[SP(k)]; if (g && isNum(g.slot_minutes?.[k])) set(k, g.slot_minutes[k], `The ${say} repeats week ${g.week}, because ${weekSes(D, g.week).some(s => s.sport === SP(k)) ? `its long ${say} was left out` : `there was no ${say} that week`}`); }
     if (!w.recovery_week && ref && soon) {
       const K = Coach.weekCheck(D, ref.week, t), call = K?.call, all = K && (call ? call.go === 'hold' : K.verdict === 'hold'), rep = !K ? [] : all ? ['run', 'bike', 'swim'] : call ? call.sports : K.repeat.map(x => x.sp);
-      for (const k of END) if (rep.includes(SP(k)) && !gone[SP(k)] && isNum(ref.slot_minutes?.[k])) { const lost = K.sports.find(x => x.sp === SP(k))?.lost; set(k, ref.slot_minutes[k], all ? `Week ${ref.week} asks for a hold, so the volume stays` : lost ? `The ${SP(k) === 'run' ? 'run' : 'ride'} repeats week ${ref.week}, because its long session was ${lost.status === 'done' ? 'cut short' : 'missed'}` : `The ${SP(k) === 'bike' ? 'ride' : SP(k)} repeats week ${ref.week}`); }
+      for (const k of END) if (rep.includes(SP(k)) && !gone[SP(k)] && isNum(ref.slot_minutes?.[k])) { const lost = K.sports.find(x => x.sp === SP(k))?.lost; set(k, ref.slot_minutes[k], all ? `Week ${ref.week} asks for a hold, so the volume stays` : lost ? `The ${SP(k) === 'run' ? 'run' : 'ride'} repeats week ${ref.week}, because its long session was ${Coach.lostSay(lost)}` : `The ${SP(k) === 'bike' ? 'ride' : SP(k)} repeats week ${ref.week}`); }
       const L = best30(D, 'run', end, mins); if (L) set('long_run', Math.max(30, f5(L * (1 + Coach.WEEK.long / 100))), `At most ${Coach.WEEK.long}% longer than your longest run of the last 30 days (${Math.round(L)} min)`);
       const B = best30(D, 'bike', end, mins); if (B) set('long_ride', Math.max(40, f5(B + STEP.ride)), `At most ${STEP.ride} min longer than your longest ride of the last 30 days (${Math.round(B)} min)`);
       for (const [sp, k, v, low] of [['run', 'long_run', L, 30], ['bike', 'long_ride', B, 40]]) { const o = v ? null : best30(D, sp, end, mins, 90); if (o) set(k, Math.max(low, f5(o * BACK)), `No ${sp === 'run' ? 'run' : 'ride'} in the last 30 days, so it starts again at 80% of your longest before that (${Math.round(o)} min)`); }
@@ -314,9 +314,10 @@ const Plan = (() => {
   // what was not logged is not asked for again. A day, the bike or the pool taken away later changes only what was still ahead. marks: { a day you can't train: the day you said so }.
   // A result that came without a plan gets the plan of the session it was (tie: how its laps find their steps).
   function standIn(D, t, marks, tie) {
-    const byTime = (x, y) => (x.date + (x.start || '')).localeCompare(y.date + (y.start || '')), M = marks || {}; D.drafts = {}; D.sessions = arr(D.sessions).filter(s => !s.draft).sort(byTime);
+    const byTime = (x, y) => (x.date + (x.start || '')).localeCompare(y.date + (y.start || '')), M = marks || {}; D.drafts = {}; D.sessions = arr(D.sessions).filter(s => !s.draft).sort(byTime); D.sessions.forEach(s => { delete s.now; });
+    let day = false; // the running week is drafted without looking at today. What today leaves of its session counts from the next week on
     for (const w of arr(D.weeks)) {
-      const n = w.week, a = w.start, b = w.end || shift(a, 6); if (!a || b < shift(t, -21) || a > shift(t, 7) || !Coach.unwritten(D, n) || (b < t && Coach.wrote(D, n).length)) continue;
+      const n = w.week, a = w.start, b = w.end || shift(a, 6); if (a > t && !day) { day = true; Coach.settle(D, t); } if (!a || b < shift(t, -21) || a > shift(t, 7) || !Coach.unwritten(D, n) || (b < t && Coach.wrote(D, n).length)) continue;
       const res = weekSes(D, n).filter(s => !isExtra(s) && isDone(s) && (s.unplanned || (!isNum(s.planned_min) && !arr(s.workout?.steps).length)));
       const B = { ...D, sessions: D.sessions.filter(s => !res.includes(s)) }, mine = Object.keys(M).filter(d => d >= a && d <= b), run = a <= t, W = obj(obj(D.without)?.[n]) || {}, asOf = d => ({ ...obj(D.without), [n]: Object.fromEntries(Object.entries(W).filter(([, v]) => v && v <= d)) }); if (run) B.without = asOf(a);
       const dr = draft(B, n, run ? a : t, { off: run ? mine.filter(d => M[d] <= a) : mine }); if (!dr || !(dr.sessions.length || dr.dropped.length)) continue;
@@ -417,28 +418,29 @@ const Plan = (() => {
   const KCAL = { rest: 2000, base: 230, run: 12.5, bike: 8.3, swim: 6.5, rings: 7, hike: 4.3, climb: 4, mobility: 1.5 }; // used until your own days and sessions say better
   const bmrOf = n => n.kcal_bmr ?? n.resting_kcal, restOf = (D, date) => Math.max(0, ...arr(D.daily).filter(x => x.date < date && x.nutrition).map(x => bmrOf(x.nutrition)).filter(v => v > 1200 && v < 3200).slice(-21)) || KCAL.rest; // the last three weeks that have it, however long ago
   function burnRate(D, s) {
-    const g = x => x.sport === 'run' || x.sport === 'bike' ? (['quality', 'test'].includes(kindOf(x)) ? 'hard' : 'easy') : x.sport, L = arr(D.sessions).filter(o => o !== s && o.sport === s.sport && isDone(o) && o.date < s.date && o.date >= shift(s.date, -60) && g(o) === g(s) && isNum(o.actual.calories) && sesMin(o) >= 10).slice(-6);
+    const g = x => x.sport === 'run' || x.sport === 'bike' ? (['quality', 'test'].includes(kindOf(x)) && !x.now?.easy ? 'hard' : 'easy') : x.sport, L = arr(D.sessions).filter(o => o !== s && o.sport === s.sport && isDone(o) && o.date < s.date && o.date >= shift(s.date, -60) && g(o) === g(s) && isNum(o.actual.calories) && sesMin(o) >= 10).slice(-6);
     const rm = restOf(D, s.date) / 1440; return L.length >= 3 ? median(L.map(o => Math.max(0, o.actual.calories / sesMin(o) - rm))) : KCAL[s.sport] ?? 5;
   }
   // What a session added to its day, without the resting calories of those minutes.
   const netOf = (s, rest) => Math.max(0, s.actual.calories - sesMin(s) * rest / 1440);
   // Everyday movement: what you burned beyond rest and training, as the average of the last 30 days. Training days and rest days each have their own, once there are four of that kind.
   // A day with a session whose calories are missing tells nothing. Gives { v, of }, of: whose average it is.
-  function moveOf(D, date, rest) {
+  function moveOf(D, date, rest, over) {
     const L = arr(D.daily).filter(x => x.date < date && x.date >= shift(date, -30) && isNum(x.nutrition?.kcal_out)).map(x => {
       const S = arr(D.sessions).filter(s => s.date === x.date && isDone(s)); if (S.some(s => !isNum(s.actual?.calories) || !isNum(sesMin(s)))) return null;
       const own = bmrOf(x.nutrition), r = own > 1200 && own < 3200 ? own : rest; return { on: S.length > 0, v: x.nutrition.kcal_out - r - sum(S.map(s => netOf(s, r))) };
     }).filter(x => x && isNum(x.v));
     if (L.length < 7) return null;
-    const on = arr(D.sessions).some(s => s.date === date && s.status !== 'skipped' && s.status !== 'moved'), K = L.filter(x => x.on === on), own = K.length >= 4;
+    const on = arr(D.sessions).some(s => s.date === date && s.status !== 'skipped' && s.status !== 'moved' && s.now?.min !== 0 && !(over && !isDone(s))), K = L.filter(x => x.on === on), own = K.length >= 4;
     return { v: Math.max(0, Math.round(avg((own ? K : L).map(x => x.v)))), of: own ? (on ? 'training days' : 'rest days') : '' };
   }
-  function foodTarget(D, date) {
-    const rest = restOf(D, date), own = moveOf(D, date, rest), move = own?.v ?? KCAL.base, T = arr(D.daily).filter(x => x.date < date && isNum(x.nutrition?.targets?.protein_g)).reduce((a, x) => !a || x.date > a.date ? x : a, null)?.nutrition.targets; // what the coach last asked for holds
+  // A session of today counts with the minutes this morning and your answer leave it. over: the day has passed, so a session that never came asked for no food.
+  function foodTarget(D, date, over) {
+    const rest = restOf(D, date), own = moveOf(D, date, rest, over), move = own?.v ?? KCAL.base, T = arr(D.daily).filter(x => x.date < date && isNum(x.nutrition?.targets?.protein_g)).reduce((a, x) => !a || x.date > a.date ? x : a, null)?.nutrition.targets; // what the coach last asked for holds
     const P = T?.protein_g ?? 150, F = isNum(T?.fat_g) ? T.fat_g : 80, parts = [];
-    for (const s of arr(D.sessions).filter(x => x.date === date && x.status !== 'skipped')) { const m = isDone(s) ? sesMin(s) : s.planned_min; if (!isNum(m)) continue; parts.push({ s, kcal: Math.round(isDone(s) && isNum(s.actual.calories) ? netOf(s, rest) : m * burnRate(D, s)) }); }
+    for (const s of arr(D.sessions).filter(x => x.date === date && x.status !== 'skipped' && x.status !== 'moved' && !(over && !isDone(x)))) { const m = isDone(s) ? sesMin(s) : Coach.aheadMin(s); if (!isNum(m) || (!m && s.now)) continue; parts.push({ name: s.now ? `${String(s.title || s.sport).replace(/\s+\d+$/, '')} ${m} min` : s.title || s.sport, kcal: Math.round(isDone(s) && isNum(s.actual.calories) ? netOf(s, rest) : m * burnRate(D, s)) }); }
     const kcal = Math.round(rest + move + sum(parts.map(x => x.kcal)));
-    return { kcal_in: kcal, kcal_out_expected: kcal, protein_g: P, fat_g: F, carbs_g: Math.max(0, Math.round((kcal - P * 4 - F * 9) / 4)), balance_kcal: 0, kcal_basis: [`${Math.round(rest)} resting`, `${move} moving around${own ? ` (30-day average${own.of ? ` of ${own.of}` : ''})` : ''}`, ...parts.map(x => `${(x.s.title || x.s.sport)} ${x.kcal}`)].join(' + '), by: 'site' };
+    return { kcal_in: kcal, kcal_out_expected: kcal, protein_g: P, fat_g: F, carbs_g: Math.max(0, Math.round((kcal - P * 4 - F * 9) / 4)), balance_kcal: 0, kcal_basis: [`${Math.round(rest)} resting`, `${move} moving around${own ? ` (30-day average${own.of ? ` of ${own.of}` : ''})` : ''}`, ...parts.map(x => `${x.name} ${x.kcal}`)].join(' + '), by: 'site' };
   }
 
   // The morning as one number from 0 to 100, next to the colour the rules give: 100 minus what each measure takes off.
@@ -459,12 +461,13 @@ const Plan = (() => {
   // Everything the app fills in by itself, in one pass after the coach's data was read. Can run twice. o: off (days you can't train) and tie, both for standIn.
   function fill(D, t, o = {}) {
     steps(D, t); try { standIn(D, t, o.off, o.tie); } catch (e) { D.drafts = {}; D.sessions = arr(D.sessions).filter(s => !s.draft); }
+    Coach.settle(D, t);
     for (const x of arr(D.daily)) if (x && x.date >= '2026-12-22' && !isNum(x.readiness_score)) { const v = scoreOf(D, x); if (v != null) { x.readiness_score = v; x.score_by = 'site'; } }
     for (const s of arr(D.sessions)) if (s.date >= SHORT && s.date <= t) { const g = grade(D, s); if (g) s.grade = g; else delete s.grade; }
     const back = shift(t, -60), from = back > SHORT ? back : SHORT, to = shift(t, 7), by = Object.fromEntries(arr(D.daily).map(x => [x.date, x]));
     for (let d = from < t ? from : t; d <= to; d = shift(d, 1)) {
       // A day that is over keeps the coach's target. Without one it gets what its sessions called for.
-      if (d < t) { const n = obj(by[d]?.nutrition), T = obj(n?.targets); if (n && !(T && (isNum(T.kcal_in) || isNum(T.protein_g)) && T.by !== 'site')) by[d].nutrition = { ...n, targets: foodTarget(D, d) }; continue; }
+      if (d < t) { const n = obj(by[d]?.nutrition), T = obj(n?.targets); if (n && !(T && (isNum(T.kcal_in) || isNum(T.protein_g)) && T.by !== 'site')) by[d].nutrition = { ...n, targets: foodTarget(D, d, true) }; continue; }
       const x = by[d], T = obj(x?.nutrition?.targets), own = T && isNum(T.kcal_in) && T.by !== 'site', tg = foodTarget(D, d), P = T?.protein_g, F = T?.fat_g;
       if (!x && !arr(D.sessions).some(s => s.date === d && s.status !== 'skipped') && d > t) continue;
       const kcal = tg.kcal_in, p = P ?? tg.protein_g, f = F ?? tg.fat_g, out = { ...(T || {}), ...tg, kcal_in: kcal, kcal_out_expected: kcal, protein_g: p, fat_g: f, carbs_g: Math.max(0, Math.round((kcal - p * 4 - f * 9) / 4)), ...(own ? { was: T.was ?? T.kcal_in } : {}) };
@@ -562,7 +565,7 @@ const Plan = (() => {
     const type = typeOf(s); if (!type) return null; const out = { text: WHY[type], facts: [] }, n = weekOfSes(D, s), w = week(D, n), slot = SLOT_OF[type], f = arr(D.sessions).filter(o => o !== s && o.sport === s.sport && isDone(o) && o.date < s.date && typeOf(o) === type).pop();
     if (w?.recovery_week && !isHardT(type)) out.facts.push('Shorter on purpose: this is a recovery week.');
     if (isLongT(type)) {
-      const d = f && isNum(s.planned_min) ? Math.round(s.planned_min - sesMin(f)) : null; if (d != null && !w?.recovery_week) out.facts.push(`${d > 2 ? `${d} min longer than` : d < -2 ? `${-d} min shorter than` : 'As long as'} the last one (${Math.round(sesMin(f))} min on ${dShort(f.date)}).`);
+      const d = f && isNum(s.planned_min) && !s.now ? Math.round(s.planned_min - sesMin(f)) : null; if (d != null && !w?.recovery_week) out.facts.push(`${d > 2 ? `${d} min longer than` : d < -2 ? `${-d} min shorter than` : 'As long as'} the last one (${Math.round(sesMin(f))} min on ${dShort(f.date)}).`);
       const P = arr(D.weeks).filter(x => x.phase === w?.phase && x.week > n && !x.recovery_week && x.slot_minutes?.[slot] > (s.planned_min || 0)), to = P[P.length - 1]; if (to) out.facts.push(`The plan takes it to ${hm(to.slot_minutes[slot])} by week ${to.week} (${dShort(to.start)}).`);
       else { const nx = arr(D.weeks).find(x => x.week > n && !x.recovery_week && x.slot_minutes?.[slot] > (s.planned_min || 0)); if (nx) out.facts.push(`The next step up is ${hm(nx.slot_minutes[slot])} in week ${nx.week} (${dShort(nx.start)}).`); }
     } else if (/quality/.test(type)) { const x = s.why || nextSet(D, s.sport, s.date, s.planned_min || 50).why; if (x) out.facts.push(x); }

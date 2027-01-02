@@ -39,14 +39,12 @@ async function loadData() {
 // ---------- what to show ----------
 function summary(D, now, feed) {
   const num = Coach.isNum, t = Coach.ymd(now), tom = Coach.shift(t, 1);
-  Feed.read(D, t, { feed }); // the same reading of the data as in the app: rows put right, what nobody wrote filled in, the app's draft when the coach has written no week
-  const m = D.daily.find(x => x.date === t) || null, y = D.daily.find(x => x.date === Coach.shift(t, -1));
+  Feed.read(D, t, { feed, now: now.getHours() * 60 + now.getMinutes() }); // the same reading of the data as in the app: rows put right, what nobody wrote filled in, the app's draft when the coach has written no week
+  const m = D.daily.find(x => x.date === t) || null;
   const day = d => d === t ? 'Today' : d === tom ? 'Tomorrow' : Coach.pd(d).toLocaleDateString('en-GB', { weekday: 'long' });
   const row = s => {
-    const own = s.date === t && m ? Coach.ownChoice(s, m.readiness_flag) : false;
-    const a = s.date === t && m && !own ? Coach.adjust(D, s, m.readiness_flag, { planChange: m.flag_said ? null : m.plan_change, redBefore: y?.readiness_flag === 'red' }) : null;
-    const done = s.status === 'done', min = done ? Coach.sesMin(s) ?? s.planned_min : s.planned_min;
-    return { date: s.date, day: day(s.date), sport: s.sport, title: String(s.title || 'Session').replace(/\s*\((quality|extra)\)/i, '').trim(), start: s.start || '', min: num(min) ? Coach.hm(min) : '', done, key: Coach.isKey(s), draft: !!s.draft, advice: a ? a.head : '' };
+    const x = Coach.advice(D, s, t), a = s.now?.late ? { head: 'Nothing logged today' } : x && !x.said ? x.a : null, done = s.status === 'done', min = done ? Coach.sesMin(s) ?? s.planned_min : Coach.aheadMin(s);
+    return { date: s.date, day: day(s.date), sport: s.sport, title: String(s.title || 'Session').replace(/\s*\((quality|extra)\)/i, '').trim(), start: s.start || '', min: min > 0 ? Coach.hm(min) : '', done, key: Coach.isKey(s), draft: !!s.draft, advice: a ? a.head : '' };
   };
   const today = D.sessions.filter(s => s.date === t && s.status !== 'skipped').map(row);
   const next = D.sessions.filter(s => s.date > t && s.status === 'planned').slice(0, 6).map(row);

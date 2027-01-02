@@ -58,8 +58,8 @@ const RACE_MODEL = {
           cssToSteady: 1.05,            // no steady swims yet: CSS pace + 5% stands in for steady pace
           minSwims: 2, minMin: 15 },
   bike: { ftpFrac: [0.75, 0.68],        // Ironman power = 68–75% of latest FTP
-          minRides: 3, minMin: 30,      // rides with power used to learn my speed-vs-power (speed ∝ power^⅓)
-          indoor: /indoor|trainer|turbo|zwift|rollers/i },
+          minRides: 3, minMin: 30,      // this many rides on the road with power show how fast I go for my watts (speed ∝ power^⅓)
+          cda: [0.30, 0.36], crr: 0.005, kg: 85, air: 1.2, chain: 0.975 }, // until then: a flat road without wind. Drag area on aero bars and on the hoods, rolling resistance, rider with bike, air, what the chain passes on
   run: { fade: [0.10, 0.15],            // marathon after 180 km: 10–15% slower than recent long/easy pace
          minRuns: 2, minMin: 30, longest: 3 },
   t1: 5, t2: 3,                         // transition minutes
@@ -94,7 +94,7 @@ function assemble() {
 let normed = ''; // the day it was last done
 function norm() {
   normed = today(); metaLen = JSON.stringify({ ...D, sessions: 0, daily: 0 }).length;
-  heard = Feed.read(D, normed, { feed: FEED, off: offMarks(), without: awayMarks() });
+  heard = Feed.read(D, normed, { feed: FEED, off: offMarks(), without: awayMarks(), answers: answers(), now: nowMin() });
 }
 // Work it all out again from what the coach wrote, after something on this phone changed.
 let RAW = null; // what the coach wrote, as it came last. The copy on the phone can be older, when there was no room to save
@@ -105,9 +105,10 @@ function again() {
 // The app often stays open for hours, or overnight. It starts the new day by itself, and draws again what goes by the clock (tonight, what is left to eat, what the coach
 // still owes), also with no connection and when the coach has written nothing. Not while a sheet is open or something is being typed.
 let drawn = 0;
+const turned = () => D.sessions.some(s => s.date === normed && s.status === 'planned' && !!s.now?.late !== !!Coach.nowOf({ ...D, clock: nowMin() }, s, normed)?.late); // the hour came from which the day counts without a session nobody logged
 function wake() {
-  if (document.hidden || !D) return;
-  if (late || normed !== today()) redraw(normed !== today()); else if (Date.now() - drawn > 6e5 && !DDS.length && !typing()) render();
+  if (document.hidden || !D) return; const read = normed !== today() || turned();
+  if (late || read) redraw(read); else if (Date.now() - drawn > 6e5 && !DDS.length && !typing()) render();
 }
 // A draw that nobody asked for (a new day, news from the Sheet, from Garmin or about the weather) waits until the typing is over: it would close the keyboard of the phone.
 let late = 0; // 1: draw, 2: read the data again and draw
@@ -320,7 +321,7 @@ function figList(s, adj) {
   const tgt = k => core?.ch.find(c => c[0] === k)?.[1] || w.tg.find(c => c[0] === k)?.[1] || null, num = v => v && String(v).replace(/\s*(bpm|W|\/km|\/100\s?m)$/i, '');
   const add = (v, l, o) => { if (v) L.push({ v, l, ...o }); }, e = Coach.expectedKm(D, s), min = isNum(adj?.min) && s.planned_min > adj.min ? adj.min : null, km = e && (min ? e.km * min / s.planned_min : e.km);
   const time = () => isStrength(s) || isExtra(s) ? add(s.planned_min > 0 ? String(min ?? s.planned_min) : '', 'minutes') : add(hm(min ?? s.planned_min), 'time', min ? { was: hm(s.planned_min) } : {}), dist = () => e && (sp === 'swim' ? add(`${e.by === 'usual' || min ? '~' : ''}${(e.by === 'usual' || min ? Math.round(km * 20) * 50 : Math.round(km * 1000)).toLocaleString('en-US')}`, 'metres') : add(`~${km >= 20 ? Math.round(km) : r1(km)}`, 'km, expected'));
-  const pace = () => sp === 'run' && !hard ? add(num(paceTxt(s) || tgt('Pace')), 'min/km, expected') : add(num(tgt('Pace')), sp === 'swim' ? 'per 100 m' : 'min/km'), hr = () => add(num(tgt('HR')), 'bpm'), reps = () => set && add(set.amt.replace(/ (min|m|s)$/, ''), `${{ min: 'min', m: 'metres', s: 'sec' }[/ (min|m|s)$/.exec(set.amt)?.[1]] || ''}, main set`.replace(/^, /, ''));
+  const pace = () => sp === 'run' && !hard ? add(num(paceTxt(s) || tgt('Pace')), 'min/km, expected') : add(num(tgt('Pace')), sp === 'swim' ? 'per 100 m' : 'min/km'), hr = () => add(adj?.hr ? `≤ ${adj.hr}` : num(tgt('HR')), 'bpm'), reps = () => set && add(set.amt.replace(/ (min|m|s)$/, ''), `${{ min: 'min', m: 'metres', s: 'sec' }[/ (min|m|s)$/.exec(set.amt)?.[1]] || ''}, main set`.replace(/^, /, ''));
   const cad = () => add(num(tgt(sp === 'run' ? 'Cadence' : 'RPM')), sp === 'run' ? 'steps/min' : 'rpm'), pw = () => add(num(tgt('Power')), 'watts'), rest = (...K) => K.forEach(k => { const v = w.tg.find(c => c[0] === k)?.[1]; add(k === 'Rest' ? String(v || '').replace(/^([\d.–-]+ ?(?:s|sec|min)) between\b.*$/i, '$1') : v, k.toLowerCase()); });
   const top = P.filter(x => ALL_OUT.test(x.text) || x.ch.some(c => c[1] === 'All out')), test = () => top.length && add(top.map(x => x.amt.replace(/ (min|m)$/, '')).join(' + '), `${/ m$/.test(top[0].amt) ? 'metres' : 'min'}, all out`);
   for (const f of top.length ? [time, test, dist] : sp === 'swim' ? [dist, reps, pace, time] : sp === 'run' ? (hard ? [time, reps, hr, pace, dist, cad] : [time, hr, dist, pace, cad]) : sp === 'bike' ? (hard ? [time, reps, pw, cad, hr, dist] : [time, hr, pw, cad, dist]) : [time, dist, () => rest('Rounds', 'Reps', 'Rest')]) f();
@@ -337,7 +338,9 @@ function groupSets(w) {
   return out;
 }
 // Figures with a small word under each. A long value gets smaller figures, so it never runs into the next one. cols: a grid of two or three, instead of what suits their number.
-const figBox = (L, cols) => L.length ? `<div class="figs ${cols ? { 2: 'n4', 3: 'n3 g3' }[cols] : `n${Math.min(L.length, 5)}`}">${L.map(f => `<div${String(f.v).length + (f.was ? String(f.was).length : 0) > 8 ? ' class="lv"' : ''}${f.dd ? ddA(f.dd) : ''}><b>${f.was ? `<s>${esc(f.was)}</s> ` : ''}${esc(f.v)}</b><small>${esc(f.l)}</small>${f.d ? `<small class="d">${esc(f.d)}</small>` : ''}</div>`).join('')}</div>` : '';
+// cols 'mix': rows of two and three, so that none is left half empty. The first figures are the ones that matter most, so the rows of two come first.
+const MIX = { 4: [2, 2], 5: [2, 3], 7: [2, 2, 3], 8: [2, 3, 3], 10: [2, 2, 3, 3], 11: [2, 3, 3, 3] }, mixAt = n => (MIX[n] || []).flatMap(r => Array.from({ length: r }, (_, i) => `${r === 2 ? ' h' : ''}${i ? '' : ' f'}`));
+const figBox = (L, cols) => L.length ? (M => `<div class="figs ${M.length ? 'mx' : cols ? { 2: 'n4', 3: 'n3 g3', mix: 'n3 g3' }[cols] : `n${Math.min(L.length, 5)}`}">${L.map((f, i) => `<div class="${String(f.v).length + (f.was ? String(f.was).length : 0) > 8 ? 'lv' : ''}${M[i] || ''}"${f.dd ? ddA(f.dd) : ''}><b>${f.was ? `<s>${esc(f.was)}</s> ` : ''}${esc(f.v)}</b><small>${esc(f.l)}</small>${f.d ? `<small class="d">${esc(f.d)}</small>` : ''}</div>`).join('')}</div>`)(cols === 'mix' ? mixAt(L.length) : []) : '';
 // A step note of up to NOTE_MAX characters is a cue and stays on the step. Longer ones are the coach's reasoning: they fold away in the detail sheet.
 const NOTE_MAX = 70, AIM = { run: ['HR', 'Pace'], bike: ['Power', 'HR'], swim: ['Pace', 'RPE'] };
 // One row per step: how long, what, and the target. full: the sheet adds the remaining targets and the coach's cue.
@@ -352,11 +355,11 @@ function stepRows(s, w, full, cut = {}) {
 const distTxt = s => { const e = Coach.expectedKm(D, s); return !e ? '' : s.sport === 'swim' ? `~${(Math.round(e.km * 20) * 50).toLocaleString('en-US')} m` : `~${e.km >= 20 ? Math.round(e.km) : r1(e.km)} km`; };
 // The pace the heart rate of a planned run should give, to the nearest 5 seconds: "5:05–5:35 /km".
 const paceTxt = s => { const p = Coach.expectedKm(D, s)?.pace, r = v => mss(Math.round(v / 5) * 5); return !p ? '' : r(p.fast) === r(p.slow) ? `~${r(p.mid)} /km` : `${r(p.fast)}–${r(p.slow)} /km`; };
-// The whole workout. card: the short version for a card. adj: what this morning changes (adjustOf); its new length replaces the planned one.
+// The whole workout. card: the short version for a card. adj: what today leaves of it (adjOf); its new length replaces the planned one.
 function wkView(s, card, adj) {
   const w = wkOf(s), cut = {}, plan = (s.status || 'planned') === 'planned', asked = adj || (s.date === today() && D.daily.some(x => x.date === s.date && x.readiness_flag)), F = figList(s, adj);
   if (isNum(adj?.min)) for (const g of Coach.segments(s, { min: adj.min })) if (g.sec && g.k !== 'rest') cut[g.step] = g.sec;
-  const one = w.steps.length === 1 && w.steps[0].kind !== 'set', cue = one ? stepSay(w.steps[0]) : '', cond = w.cond.filter(c => !(card || asked) || !/\b(green|yellow|red)\b/i.test(c));
+  const one = w.steps.length === 1 && w.steps[0].kind !== 'set', cue = !one ? '' : isNum(adj?.min) && adj.min < 75 ? stepSay(w.steps[0]).replace(/,?\s*carbs\b[^.,;]*/i, '') : stepSay(w.steps[0]), cond = w.cond.filter(c => !(card || asked) || !/\b(green|yellow|red)\b/i.test(c));
   const more = w.steps.filter(x => x.note && x.note.length > NOTE_MAX).map(x => [unNum(x.kl) || WK_KIND[x.kind] || '', x.note]).concat(w.notes.map(n => ['', n])), uniq = more.filter(([k, n], i) => more.findIndex(m => m[0] === k && m[1] === n) === i);
   if (!w.steps.length && !F.length) return s.description ? `<div class="desc">${esc(s.description)}</div>` : '';
   const lone = card && F.length === 1 && cue ? `${F[0].v} ${F[0].l}. ` : ''; // one number does not need a grid of its own
@@ -449,7 +452,8 @@ function resPill(s) {
 }
 // The end of a session row: "09:30 · 1:10" for what is ahead, the time and the result for what is done.
 // A session's length as text. Strength has none: it is done or not done.
-const lenTxt = s => isStrength(s) ? '' : hm(s.status === 'done' && isNum(s.actual?.min) ? s.actual.min : s.planned_min) ?? '';
+const isOff = s => s.status === 'skipped' || s.status === 'moved' || (!!s.now && !s.now.min); // not done, or not today
+const lenTxt = s => isStrength(s) ? '' : s.now && !s.now.min ? { rest: 'rest', moves: 'not today' }[s.now.rest ? 'rest' : s.now.moves ? 'moves' : ''] || 'not logged' : hm(s.status === 'done' && isNum(s.actual?.min) ? s.actual.min : Coach.aheadMin(s)) ?? '';
 // The planned time is what the week's hours are summed from. It stays with the time done: "0:33 / 0:40", in a list "0:33" over "of 0:40". Strength and extras are not in those hours.
 const quotaTxt = s => !isStrength(s) && !isExtra(s) && s.planned_min > 0 ? hm(s.planned_min) ?? '' : '';
 const doneOf = s => { const q = s.status === 'done' && isNum(s.actual?.min) ? quotaTxt(s) : ''; return q ? ` / ${q}` : ''; };
@@ -465,25 +469,33 @@ function garminId(s) {
   const v = String(s.actual?.garmin_id ?? ''); if (/^\d{9,13}$/.test(v)) return v;
   return /\bGarmin (\d{10,12})\b/.exec(s.description || '')?.[1] || null;
 }
-// The planned workout. When this morning replaces it (a test or a hard session on a red day), the plan folds away under the advice.
+// A hard session on a red morning: the easy one in its place, built like any other easy session.
+function easyOf(s) {
+  if (!s.now?.easy) return null; const e = Plan.make(D, s.sport === 'bike' ? 'easy_ride' : 'easy_run', { date: s.date, start: s.start, min: s.now.min, n: Coach.weekOfSes(D, s) });
+  e.workout.garmin = null; return e;
+}
+// What today changes in its numbers: fewer minutes, or a lower heart rate.
+const adjOf = s => { const x = Coach.advice(D, s, today()), hr = x?.a.hr && !x.said && Coach.answerOf(D, s)?.do !== 'plan' ? x.a.hr : null; return s.now || hr ? { ...s.now, hr } : null; };
+// The planned workout, as today leaves it. What is not done today, or has an easy one in its place, folds away in the sheet. A card leaves it out.
 function plannedView(s, card) {
-  const a = adjustOf(s), v = wkView(s, card, a);
-  return v && (a?.skip || a?.easy) ? `<details class="dfull"${ddKeep('pl_' + sesId(s).replace(/\W+/g, '_'))}><summary>The planned workout</summary>${v}</details>` : v;
+  const n = s.now, e = easyOf(s), off = n && !n.min; if (card && off) return '';
+  const v = card && e ? '' : wkView(s, card, e ? null : adjOf(s)), fold = v && !card ? `<details class="dfull"${ddKeep('pl_' + sesId(s).replace(/\W+/g, '_'))}><summary>The planned workout</summary>${v}</details>` : '';
+  return e ? wkView(e, card) + fold : off ? fold : v;
 }
 // ---------- a session on the Today screen ----------
 const andList = L => L.length < 2 ? L.join('') : `${L.slice(0, -1).join(', ')} and ${L[L.length - 1]}`;
-const eyebrow = s => [s.start ? (s.end && s.status === 'done' && !isStrength(s) ? `${s.start}–${s.end}` : s.start) : '', isKey(s) ? 'Key session' : isQ(s) ? 'Quality' : isExtra(s) ? 'Extra' : ''].filter(Boolean).join(' · ');
+const eyebrow = s => [s.start ? (s.end && s.status === 'done' && !isStrength(s) ? `${s.start}–${s.end}` : s.start) : '', isKey(s) ? 'Key session' : isQ(s) ? 'Quality' : isExtra(s) ? 'Extra' : '', lateOf(s) && !s.now ? 'not logged yet' : ''].filter(Boolean).join(' · ');
 const cardTop = (s, right) => `<div class="htp"><div><small>${esc(eyebrow(s) || SPORT_WORD[s.sport] || '')}${right || ''}</small><b>${esc(titleOf(s))}</b></div>${spIc(s.sport, 1)}</div>`;
-// What is ahead: the numbers to carry into it, its shape, and the steps.
+// What is ahead: the numbers to carry into it, its shape, and the steps. A session that is off today keeps only its name, the reason and the choice.
 function heroCard(s) {
-  const a = adjustOf(s), F = Coach.fuel(s);
-  return `<article class="hero" style="--s:${sc(s.sport)}"${ddA('s:' + sesId(s))}>${cardTop(s, wxChip(s))}
-    ${safe('adjust', () => adjustBox(s))}${plannedView(s, true)}
-    ${F?.big && !a?.skip ? `<p class="fuel"><b>Fuel</b> ${esc(F.during)}</p>` : ''}${actions(s)}</article>`;
+  const F = Coach.fuel(s), off = isOff(s);
+  return `<article class="hero${off ? ' off' : ''}" style="--s:${sc(s.sport)}"${ddA('s:' + sesId(s))}>${cardTop(s, off ? '' : wxChip(s))}
+    ${safe('adjust', () => adjustBox(s))}${safe('wet', () => wetLine(s))}${plannedView(s, true)}
+    ${F?.big ? `<p class="fuel"><b>Fuel</b> ${esc(F.during)}</p>` : ''}${actions(s)}</article>`;
 }
 // What is done: what came out of it, and how it sits against the plan. The coach's words win; until they are there, the app compares.
 function doneFigs(s) {
-  const a = s.actual || {}, sp = s.sport, L = [], add = (v, l, o) => { if (v) L.push({ v, l, ...o }); }, p = paceOf(s), q = quotaTxt(s);
+  const a = s.actual || {}, sp = s.sport, L = [], add = (v, l, o) => { if (v) L.push({ v, l, ...o }); }, p = speedOf(s), q = quotaTxt(s);
   const time = () => isStrength(s) ? add(isNum(a.min) ? String(Math.round(a.min)) : '', 'minutes') : add(isNum(a.min) ? hm(a.min) : '', q ? `of ${q} planned` : 'time'), dist = () => isNum(a.km) && add(sp === 'swim' ? Math.round(a.km * 1000).toLocaleString('en-US') : String(r1(a.km)), sp === 'swim' ? 'metres' : 'km');
   const pace = () => isNum(p) && add(sp === 'bike' ? String(r1(p)) : mss(p), sp === 'bike' ? 'km/h' : sp === 'swim' ? 'per 100 m' : 'min/km'), hr = () => isNum(a.avg_hr) && add(String(a.avg_hr), 'bpm'), pw = () => isNum(a.avg_power) && add(String(a.avg_power), 'watts'), load = () => isNum(a.load) && add(String(Math.round(a.load)), 'load');
   for (const f of sp === 'swim' ? [dist, pace, time, hr] : sp === 'bike' ? [time, pw, hr, dist, load] : sp === 'run' ? [time, dist, pace, hr] : [time, hr, dist, load]) f();
@@ -543,25 +555,49 @@ const keyPill = s => isKey(s) ? '<span class="pill q">★ Key session</span>' : 
 
 // ---------- today against this morning ----------
 // The coach's own change for the day comes first. Without one, the plan's rules for a yellow or red morning are shown (coach.js).
-function adviceRaw(s, m) {
-  if (s.status !== 'planned') return null; const t = today();
-  return Coach.adjust(D, s, m.readiness_flag, { planChange: m.flag_said ? null : m.plan_change, redBefore: D.daily.find(x => x.date === ymd(addD(pd(t), -1)))?.readiness_flag === 'red' });
+// Your answer stays on this phone, for today only. ids: as planned. less: the advice itself. rest: not today, with the reason once you gave one.
+const ownRead = () => { const a = keep.get('im_own'), on = a?.day === today() ? a : {}; return { ids: arr(on.ids), less: arr(on.less), rest: on.rest && typeof on.rest === 'object' && !Array.isArray(on.rest) ? on.rest : {} }; };
+const answers = () => { const a = ownRead(); return Object.fromEntries([...a.ids.map(id => [id, { do: 'plan' }]), ...a.less.map(id => [id, { do: 'less' }]), ...Object.entries(a.rest).map(([id, why]) => [id, { do: 'rest', why: String(why || '') }])]); };
+// It goes into everything that counts the session, so all of it is worked out again: the food, the week and the next one.
+function ownSet(id, to, why) {
+  const a = ownRead(); a.ids = a.ids.filter(x => x !== id); a.less = a.less.filter(x => x !== id); delete a.rest[id];
+  if (to === 'plan') a.ids.push(id); else if (to === 'less') a.less.push(id); else if (to === 'rest') a.rest[id] = why || '';
+  keep.set('im_own', a.ids.length || a.less.length || Object.keys(a.rest).length ? { day: today(), ...a } : null); again();
 }
-// "I'm doing it as planned": the athlete's own answer to the advice, on this phone and for today only. Or the coach wrote it down.
-const ownDay = () => { const a = keep.get('im_own'); return a?.day === today() ? arr(a.ids) : []; };
-function ownSet(id, on) { const L = ownDay().filter(x => x !== id); if (on) L.push(id); keep.set('im_own', L.length ? { day: today(), ids: L } : null); }
-const adviceOf = s => { const m = s.date === today() ? D.daily.find(x => x.date === s.date) : null, a = m && adviceRaw(s, m); return a ? { a, tap: ownDay().includes(sesId(s)), said: Coach.ownChoice(s, m.readiness_flag) } : null; };
-function adjustOf(s) { const x = adviceOf(s); return !x || x.tap || x.said ? null : x.a; }
+// A choice on the card fills in the message to the coach as well. What you answer there comes back the same way (tellClick).
+function ownPick(id, to) {
+  const k = 's:' + id, s = findSes(id), f = tellState(k); if (!s) return;
+  if (to === 'rest') tellSave(k, { ...f, done: 'Skipped', why: f.why || (Coach.advice(D, s, today()) ? 'Tired' : null) }); else if (f.done === 'Skipped') tellSave(k, { ...f, done: null, why: null });
+  ownSet(id, to, to === 'rest' ? f.why : '');
+}
+// The day of this week that our rules give a session that can't be done today, or null when none fits.
+function moveTo(s) { const n = Coach.weekOfSes(D, s), R = n == null ? null : Plan.reflow(D, n, today(), [...offIn(n), today()], x => x === s); return R?.moves.find(m => m.s === s)?.to || null; }
+// What each choice makes of next week. It is said only when it makes a difference.
+function nextSay(s, O, on) {
+  const of = v => Coach.ifToday(D, s, today(), v ? { do: v, why: v === 'rest' ? ownRead().rest[sesId(s)] || '' : '' } : null), key = K => !K || K.recovery ? '' : `${K.hold} ${K.sports}`;
+  const K = of(on); if (!key(K) || new Set(O.map(([v]) => key(of(v)))).size < 2) return '';
+  return `Next week: ${K.hold || K.all ? 'every sport repeats this week' : K.sports.length ? `${andList(K.sports.map(k => `the ${{ bike: 'ride' }[k] || k}`))} ${K.sports.length > 1 ? 'repeat' : 'repeats'}, the rest goes up` : 'everything goes up as planned'}.`;
+}
+// The advice for a session of today, and the choice it leaves you. Without advice there is a box only when the session is off: you said so, or nothing was logged.
 function adjustBox(s) {
-  const x = adviceOf(s); if (!x) return '';
-  const a = x.a, id = esc(sesId(s)), moves = a.skip || a.easy || (isNum(a.min) && isNum(a.was) && a.min < a.was);
-  if (x.tap || x.said) return !moves ? '' : `<div class="adj own" style="--fc:var(--tint)"><b>As planned: your choice</b><p>${a.flag === 'red' ? 'This is a red morning, so rest is still the safer option.' : 'This is a yellow morning.'} Stop on pain, and cut it short if your heart rate climbs at the same pace.</p>${x.tap ? `<button class="lnkb" data-own="${id}" data-on="">Show the advice again</button>` : ''}</div>`;
-  return `<div class="adj" style="--fc:var(--${a.flag})"><b>${esc(a.head)}</b><p>${esc(a.why)}${a.twice ? ' Second red morning in a row: rest is the better choice.' : ''}</p><small>${a.own ? 'From the coach’s conditions.' : 'From the plan’s rules.'} The coach has the last word.</small>${moves ? `<button class="lnkb" data-own="${id}" data-on="1">I’m doing it as planned</button>` : ''}</div>`;
+  const x = Coach.advice(D, s, today()), a = x?.a, n = s.now, to = Coach.answerOf(D, s)?.do; if (!x && !n) return '';
+  const red = a?.flag === 'red', str = isStrength(s), cut = !!a && (!!a.easy || (isNum(a.min) && isNum(a.was) && a.min < a.was)), asIs = !n && (to === 'plan' || x.said);
+  const O = x?.said && !n ? [] : a?.skip ? [['less', 'Not today'], ['plan', 'As planned']] : cut ? [['rest', 'Rest'], ['less', `${a.min} min`], ['plan', 'As planned']]
+    : red || n ? [['rest', red ? 'Rest' : 'Not today'], ['plan', n?.late ? 'Still to come' : str && a ? 'Keep it light' : 'As planned']] : [];
+  const on = n?.late ? '' : a?.skip && n ? 'less' : n?.rest ? 'rest' : cut && !asIs ? 'less' : 'plan', day = n?.moves ? moveTo(s) : null, hard = kindOf(s) === 'test' ? 'A test needs a green morning' : 'Hard work waits for a green morning';
+  if (asIs && !a.skip && !cut && !(red && to)) return '';
+  const [head, why] = n?.late ? ['Nothing logged today', `It was planned for ${s.start}. The watch synced at ${D.feed.sync.slice(11, 16)} without it, so the food, the week and the next one count without it.`]
+    : n?.rest ? [`${a ? 'Rest today' : 'Not today'}: your choice`, 'Nothing to make up. The food and the week already count it.']
+    : asIs ? ['As planned: your choice', `${red ? 'This is a red morning, so rest is still the safer option.' : 'This is a yellow morning.'} Stop on pain, and cut it short if your heart rate climbs at the same pace.`]
+    : n?.moves ? [day ? `Not today. Better on ${fd(day, { weekday: 'long' })}` : 'Not today', day ? `${hard}.${a.reps ? ` If ${fd(day, { weekday: 'long' })} is not green either, do ${a.reps}.` : ' Nothing is lost: it only waits.'}` : `${hard}, and no other day this week fits our rules. ${a.reps ? `Do ${a.reps} today, or leave it out. Nothing to make up.` : 'It waits for next week.'}`]
+    : [a.head, a.why + (a.twice ? ' Second red morning in a row: rest is the better choice.' : '')];
+  const next = O.length ? nextSay(s, O, on) : '', id = esc(sesId(s));
+  return `<div class="adj" style="--fc:var(--${!a || asIs || n?.late ? 'ink2' : a.flag})"><b>${esc(head)}</b><p>${esc(why)}</p>${O.length ? `<div class="sg" role="group" aria-label="Your choice for today">${O.map(([v, l]) => `<button data-own="${v}:${id}" aria-pressed="${v === on}">${esc(l)}</button>`).join('')}</div>` : ''}${next ? `<small>${esc(next)}</small>` : ''}</div>`;
 }
 function actions(s) {
   if (s.date !== today() || s.review || !['planned', 'done'].includes(s.status || 'planned')) return '';
-  const id = sesId(s), told = toldAt(id);
-  return `<div class="acts"><button class="btn ghost" data-dd="${esc('tell:s:' + id)}">${told ? `✓ Coach told ${esc(told)}` : 'Tell the coach'}</button></div>`;
+  const id = sesId(s), mv = !!s.now?.moves, told = toldAt(mv ? 'move:' + id : id);
+  return `<div class="acts"><button class="btn ghost" data-dd="${esc(`tell:${mv ? 'move' : 's'}:${id}`)}">${told ? `✓ Coach told ${esc(told)}` : mv && (kindOf(s) === 'test' || moveTo(s)) ? 'Ask the coach to move it' : 'Tell the coach'}</button></div>`;
 }
 // Today's training: what is ahead, what is done, or a rest day that still says something useful.
 function todayTraining(sess, m) {
@@ -625,7 +661,7 @@ function restTip() {
 function nextCard() {
   const t = today(), n = curWeekNo(), A = D.sessions.filter(x => x.date > t && x.status === 'planned' && x.date <= ymd(addD(pd(t), 7))).slice(0, 3), nx = D.weeks.find(w => w.week === n + 1);
   const note = s => { const L = Coach.longestBefore(D, s), only = Coach.condFor(s.workout?.conditions, 'yellow').find(c => c.only); return [L && ['long', 'easy'].includes(kindOf(s)) && s.planned_min > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '', only ? `${only.text}.` : ''].filter(Boolean).join(' '); };
-  const row = (s, i) => { const d = pd(s.date), q = i ? '' : note(s); return `<div class="nxr"${ddA('s:' + sesId(s))}><time>${esc(fd(s.date, { weekday: 'short' }))}<b>${d.getDate()}</b></time>${spIc(s.sport, 1)}<div><b>${esc(titleOf(s))}${star(s)}${s.draft ? '<span class="dtg">Draft</span>' : ''}</b><small>${esc(aimOf(s))}</small></div><em>${[s.start, lenTxt(s) || (s.planned_min ? `${s.planned_min} min` : '')].filter(Boolean).map((x, k) => k ? `<small>${esc(x)}</small>` : esc(x)).join('')}</em>${q ? `<small class="nxq">${esc(q)}</small>` : ''}</div>`; };
+  const row = (s, i) => { const d = pd(s.date), q = i ? '' : note(s); return `<div class="nxr"${ddA('s:' + sesId(s))}><time>${esc(fd(s.date, { weekday: 'short' }))}<b>${d.getDate()}</b></time>${spIc(s.sport, 1)}<div><b>${esc(titleOf(s))}${star(s)}${s.draft ? '<span class="dtg">Draft</span>' : ''}</b><small>${esc([aimOf(s), wetFor(s)?.rain ? 'rain likely' : ''].filter(Boolean).join(' · '))}</small></div><em>${[s.start, lenTxt(s) || (s.planned_min ? `${s.planned_min} min` : '')].filter(Boolean).map((x, k) => k ? `<small>${esc(x)}</small>` : esc(x)).join('')}</em>${q ? `<small class="nxq">${esc(q)}</small>` : ''}</div>`; };
   // Near the end of a week, the coach may not have written the next one yet. The app's draft is there to look at.
   const gap = nx && nx.start <= ymd(addD(pd(t), 3)) && D.drafts?.[n + 1] && !D.drafts[n + 1].have.length ? `<button class="nxr dr" data-goweek="${n + 1}"><time>Week<b>${n + 1}</b></time>${ico(DRAFT, 'var(--tint)', 24)}<div><b>Not written yet</b><small>The app’s draft is ready</small></div><em>›</em></button>` : '';
   return A.length || gap ? `<h2>Next</h2><section class="card nxc">${A.map(row).join('')}${gap}</section>` : '';
@@ -646,15 +682,15 @@ const MOON = '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>'
 function weekHead() {
   const n = curWeekNo(), [a] = weekRange(n); if (!a) return '';
   const T = Coach.weekTotals(D, n), t = today(), pc = T.ref ? Math.min(100, T.done / T.ref * 100) : 0;
-  return `<section class="wkh"><div class="wkd">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = ymd(addD(pd(a), i)), L = T.ss.filter(s => s.date === d), say = L.map(s => `${titleOf(s)} ${s.status || 'planned'}`).join(', ') || 'rest';
-    return `<span${d === t ? ' class="now"' : ''}${ddA('day:' + d)} aria-label="${esc(`${fd(d)}: ${say}`)}"><small>${esc(fd(d, { weekday: 'narrow' }))}</small><b>${pd(d).getDate()}</b>${L.slice(0, 3).map(s => `<i class="${s.status === 'done' ? 'y' : s.status === 'skipped' || s.status === 'moved' ? 'x' : 'p'}" style="--s:${sc(s.sport)}">${spIc(s.sport)}</i>`).join('') || '<i class="o"></i>'}</span>`; }).join('')}</div>
+  return `<section class="wkh"><div class="wkd">${[0, 1, 2, 3, 4, 5, 6].map(i => { const d = ymd(addD(pd(a), i)), L = T.ss.filter(s => s.date === d), say = L.map(s => `${titleOf(s)} ${s.now && isOff(s) ? 'not today' : s.status || 'planned'}`).join(', ') || 'rest';
+    return `<span${d === t ? ' class="now"' : ''}${ddA('day:' + d)} aria-label="${esc(`${fd(d)}: ${say}`)}"><small>${esc(fd(d, { weekday: 'narrow' }))}</small><b>${pd(d).getDate()}</b>${L.slice(0, 3).map(s => `<i class="${s.status === 'done' ? 'y' : isOff(s) ? 'x' : 'p'}" style="--s:${sc(s.sport)}">${spIc(s.sport)}</i>`).join('') || '<i class="o"></i>'}</span>`; }).join('')}</div>
     ${T.ref ? `<button class="wkp"${ddA('wk:' + n).replace(' role="button" tabindex="0"', '')} aria-label="Week ${n}: ${esc(hrs(T.done))} of ${esc(hrs(T.ref))} done"><span>Week ${n}${T.w?.recovery_week ? ' · recovery' : ''}</span><span class="meter"><i style="width:${pc.toFixed(1)}%"></i></span><span><b>${esc(hrs(T.done))}</b> of ${esc(hrs(T.ref))}</span></button>` : ''}</section>`;
 }
 // "5:02 of 8:30 planned · 59%" with its bar: one way to show a week's progress, used on every screen.
 const extraWords = ss => Coach.EXTRA.filter(k => ss.some(s => s.sport === k && extraMin(s))).map(k => SPORT_WORD[k].toLowerCase()).join(', ');
 // The last rows of Today: something to read, what waits for the coach, the next tests, and how fresh you are.
 function todayList() {
-  const rows = [safe('feed', feedRow), safe('read', readRow), safe('waiting', waitRow), safe('test', testsRow), safe('form', formRow)].filter(Boolean);
+  const rows = [safe('feed', feedRow), safe('last', lastWeekRow), safe('read', readRow), safe('waiting', waitRow), safe('test', testsRow), safe('form', formRow)].filter(Boolean);
   return rows.length ? `<h2>Good to know</h2><div class="lgrp">${rows.join('')}</div>` : '';
 }
 function formRow() {
@@ -762,10 +798,10 @@ function draftCard(n, dr) {
     <p class="drq">Not free on a day, or no bike or pool this week? Tap it and the week changes.</p>${offRow(n)}
     ${dr.outline ? '' : `<button class="btn"${ddA('tell:week:' + n).replace(' role="button" tabindex="0"', '')}>${told ? `✓ Copied at ${esc(told)} · open again` : 'Send it to the coach'}</button>`}${draftWhy(dr)}</section>`;
 }
-// The week as seven columns. Height = time, full = done, pale = planned, grey = skipped.
-const wkLen = s => s.status === 'done' ? Coach.sesMin(s) || s.planned_min || 0 : s.planned_min || 0;
+// The week as seven columns. Height = time, full = done, pale = planned, grey = skipped, or not today.
+const wkLen = s => s.status === 'done' ? Coach.sesMin(s) || s.planned_min || 0 : s.now?.min || s.planned_min || 0;
 function weekShape(days, L) {
-  const t = today(), by = days.map(d => L.filter(s => s.date === d)), sum = A => A.reduce((x, s) => x + wkLen(s), 0), mx = Math.max(60, ...by.map(sum)), cls = s => s.status === 'done' ? 'y' : s.status === 'skipped' || s.status === 'moved' ? 'x' : 'p';
+  const t = today(), by = days.map(d => L.filter(s => s.date === d)), sum = A => A.reduce((x, s) => x + wkLen(s), 0), mx = Math.max(60, ...by.map(sum)), cls = s => s.status === 'done' ? 'y' : isOff(s) ? 'x' : 'p';
   return `<div class="wsh">${days.map((d, i) => { const A = by[i], v = sum(A.filter(s => cls(s) !== 'x')); return `<span${d === t ? ' class="now"' : ''}${ddA('day:' + d)} aria-label="${esc(`${fd(d)}: ${A.map(s => `${titleOf(s)} ${s.status || 'planned'}`).join(', ') || 'rest'}${v ? `, ${hm(v)}` : ''}`)}"><em><small>${v ? hm(v) : ''}</small>${[...A].reverse().map(s => `<i class="${cls(s)}" style="height:${Math.max(4, Math.round(wkLen(s) / mx * 76))}px;--s:${sc(s.sport)}"></i>`).join('')}</em><small>${esc(fd(d, { weekday: 'narrow' }))}</small></span>`; }).join('')}</div>`;
 }
 // Each sport against its own plan, all on one time scale. The notch is 80%: enough for that sport to move up next week.
@@ -792,19 +828,21 @@ function weekSum(n, T, L, days, dr) {
   const due = main.filter(s => s.date < t || (s.date === t && s.status !== 'planned')), done = due.filter(s => s.status === 'done'), score = avg(done.map(s => gradeOf(s)?.score)), sl = avg(D.daily.filter(x => x.date >= a && x.date <= b && x.date <= t).map(x => x.sleep_hours));
   const head = ahead || dr ? `<b>${esc(hrs(total || T.target) ?? '—')}</b><span>${total ? 'planned' : 'in the season plan'}</span>${total && T.target && Math.abs(total - T.target) > 4 ? `<em>season plan ${esc(hrs(T.target))}</em>` : ''}`
     : `<b>${esc(hrs(T.done) ?? '0:00')}</b><span>${T.ref ? `of ${esc(hrs(T.ref))}` : 'done'}</span>${T.pct != null ? `<em>${T.pct}%</em>` : ''}`;
-  return `<section class="card wsm" data-dd="wk:${n}"><div class="wsh0"${ddA('wk:' + n)}>${head}</div>${main.length || L.length ? weekShape(days, L) : ''}${L.length ? `<div class="spbs">${sportBars(L, true, ahead || !!dr, K && K.sports.length && !T.w?.recovery_week)}</div>` : ''}
+  return `<section class="card wsm" data-dd="wk:${n}"><div class="wsh0"${ddA('wk:' + n)}>${head}</div>${main.length || L.length ? weekShape(days, L) : ''}${L.length ? `<div class="spbs">${sportBars(L, true, ahead || !!dr, K && K.sports.length && !T.w?.recovery_week)}</div>${K && K.sports.length && !T.w?.recovery_week && !ahead && !dr ? `<p class="nch"><s></s>${Coach.WEEK.hold}%: enough for the sport to move up next week</p>` : ''}` : ''}
     ${!ahead && !dr && done.length ? figBox([{ v: `${done.length} of ${main.length}`, l: 'sessions' }, ...(score != null ? [{ v: String(r1(score)), l: 'average score' }] : []), ...(sl != null ? [{ v: hh(sl), l: 'sleep a night' }] : [])]) : ''}</section>`;
 }
 // The numbers of a session that fit under its name in a list.
 const UNIT = { metres: 'm', 'per 100 m': '/100 m', 'min/km': '/km', watts: 'W' };
 const KEYFIG = { swim: /^per 100/, run: /^min\/km/, bike: /^watts/ }; // the one number that says how a session went
-const aimOf = (s, k = 2) => (s.status === 'done' ? (F => [...F].sort((a, b) => KEYFIG[s.sport]?.test(b.l) - KEYFIG[s.sport]?.test(a.l)).slice(0, scoreTxt(s) ? 1 : 2))(doneFigs(s).filter(f => !/^(time|of |minutes)/.test(f.l))) : figList(s)).filter(f => !/^(time|of |minutes)/.test(f.l)).slice(0, k).map(f => { const u = f.l.split(',')[0]; return `${f.l === 'load' ? 'load ' : ''}${f.v}${f.l === 'load' ? '' : ` ${UNIT[u] || u}`}`; }).join(' · ');
+const aimOf = (s, k = 2) => (s.status === 'done' ? (F => [...F].sort((a, b) => KEYFIG[s.sport]?.test(b.l) - KEYFIG[s.sport]?.test(a.l)).slice(0, scoreTxt(s) ? 1 : 2))(doneFigs(s).filter(f => !/^(time|of |minutes)/.test(f.l))) : (e => e ? figList(e) : figList(s, adjOf(s)))(easyOf(s))).filter(f => !/^(time|of |minutes)/.test(f.l)).slice(0, k).map(f => { const u = f.l.split(',')[0]; return `${f.l === 'load' ? 'load ' : ''}${f.v}${f.l === 'load' ? '' : ` ${UNIT[u] || u}`}`; }).join(' · ');
 const scoreTxt = s => { const g = gradeOf(s), v = s.status === 'done' && !isExtra(s) && VERDICT[g?.verdict]; return v ? `<span style="color:${v[1]}" aria-label="${esc(v[0])}">${VSYM[g.verdict]}${isNum(g.score) ? ` ${esc(g.score)}/10` : ''}</span>` : ''; };
+// A planned session that should have been over two hours ago, and nothing was logged.
+const lateOf = s => (s.status || 'planned') === 'planned' && (s.date < today() || (s.date === today() && !!s.start && Coach.toMin(s.start) + (s.planned_min || 60) < nowMin() - 120));
 // One session in a list: what it is, its numbers, and the time against the plan.
 function wkRow(s, n, tag) {
-  const st = s.status || 'planned', off = st === 'skipped' || st === 'moved', k = Coach.weekOfSes(D, s), dn = st === 'done', len = isStrength(s) ? (isNum(s.actual?.min) && dn ? `${Math.round(s.actual.min)} min` : s.planned_min ? `${s.planned_min} min` : '') : lenTxt(s), q = dn ? quotaTxt(s) : '', late = st === 'planned' && (s.date < today() || (s.date === today() && s.start && Coach.toMin(s.start) + (s.planned_min || 60) < nowMin() - 120));
-  const sub = [scoreTxt(s), ...[off ? [cap1(st), s.note].filter(Boolean).join(' · ') : aimOf(s), k !== n && k != null && !s.draft ? `counts for week ${k}` : '', late ? 'nothing logged yet' : '', st === 'planned' && !late && awayIn(n).includes(s.sport) ? `you marked ${AWAY[s.sport].toLowerCase()} this week` : ''].map(esc)].filter(Boolean).join(' · ');
-  return `<div class="wkr${off ? ' x' : ''}"${ddA('s:' + sesId(s))}>${spIc(s.sport, 1)}<div><b><u>${esc(titleOf(s))}</u>${star(s)}${tag ? '<span class="dtg">Draft</span>' : ''}</b>${sub ? `<small>${sub}</small>` : ''}</div><em>${st === 'planned' && s.start ? `${esc(s.start)}<small>${esc(len)}</small>` : `${esc(len)}${q ? `<small>of ${esc(q)}</small>` : ''}`}</em></div>`;
+  const st = s.status || 'planned', w = s.now, off = isOff(s), k = Coach.weekOfSes(D, s), dn = st === 'done', plan = isStrength(s) ? (s.planned_min ? `${s.planned_min} min` : '') : hm(s.planned_min) ?? '', len = w ? '' : isStrength(s) ? (isNum(s.actual?.min) && dn ? `${Math.round(s.actual.min)} min` : plan) : lenTxt(s), q = dn ? quotaTxt(s) : '', late = lateOf(s) && !off;
+  const sub = [scoreTxt(s), ...[w && off ? (w.rest ? 'Rest today, your choice' : w.moves ? 'Not today, it needs a green morning' : 'Nothing logged today') : off ? [cap1(st), s.note].filter(Boolean).join(' · ') : aimOf(s), w?.easy ? 'easy instead' : '', wetFor(s)?.rain ? 'rain likely' : '', k !== n && k != null && !s.draft ? `counts for week ${k}` : '', late ? 'nothing logged yet' : '', st === 'planned' && !late && awayIn(n).includes(s.sport) ? `you marked ${AWAY[s.sport].toLowerCase()} this week` : ''].map(esc)].filter(Boolean).join(' · ');
+  return `<div class="wkr${off ? ' x' : ''}"${ddA('s:' + sesId(s))}>${spIc(s.sport, 1)}<div><b><u>${esc(titleOf(s))}</u>${star(s)}${tag ? '<span class="dtg">Draft</span>' : ''}</b>${sub ? `<small>${sub}</small>` : ''}</div><em>${w ? `${esc(s.start || '')}<small>${plan ? `<s>${esc(plan)}</s>` : ''}${w.min ? ` ${esc(hm(w.min))}` : ''}</small>` : st === 'planned' && s.start ? `${esc(s.start)}<small>${esc(len)}</small>` : `${esc(len)}${q ? `<small>of ${esc(q)}</small>` : ''}`}</em></div>`;
 }
 // A day's food in one quiet line: what was eaten, or the plan for a day ahead. The day itself opens the rest.
 function foodLine(x, d) {
@@ -827,8 +865,7 @@ function rulesCard(n) {
   return `<section class="card rlc"><b>${plural(L.length, 'thing')} in this week ${L.length > 1 ? 'break' : 'breaks'} our rules</b><ul class="fct">${L.map(x => `<li class="n"${x.id ? ddA('s:' + x.id) : ''}><i aria-hidden="true">!</i>${esc(x.text)}</li>`).join('')}</ul><button class="btn ghost"${ddA('tell:fix').replace(' role="button" tabindex="0"', '')}>${told ? `✓ Asked ${esc(told)}` : 'Ask the coach to fix it'}</button></section>`;
 }
 // The weekly close-out the coach does, worked out live: is this week strong enough to add volume after it?
-function weekCheckCard(n) {
-  const K = Coach.weekCheck(D, n, today()); if (!K || !K.rows.length) return '';
+function weekVerdict(K) {
   const nx = K.next, hrsN = nx && isNum(nx.hours) ? ` (${hh(nx.hours)})` : '', calm = 'var(--yellow)', good = 'var(--green)';
   const WORD = { run: 'run', bike: 'bike', swim: 'swim' }, join = andList, cap = x => x.replace(/^./, c => c.toUpperCase());
   // What a sport that repeats does next week: the long session it missed, else the same volume.
@@ -843,12 +880,22 @@ function weekCheckCard(n) {
     : !K.over ? (K.verdict === 'hold' ? ['Adding volume will wait', calm, 'The checks below already say so. Finish the week calmly.'] : rep.length ? [`${cap(join(rep.map(x => WORD[x])))} will repeat`, good, 'The other sports are still on track to go up.'] : ['On track', good, 'Every check is fine so far.'])
     : nx?.recovery ? [K.verdict === 'hold' ? 'Recovery week comes at the right time' : 'Good week. Recovery week is next', K.verdict === 'hold' ? calm : good, `${light} ${K.verdict === 'hold' ? 'After it, repeat this volume before adding more.' : rep.length ? `After it: ${again(rep).replace(/^T/, 't')}` : 'After it the volume can grow.'}`]
       : K.verdict === 'hold' ? ['Hold the volume', calm, 'Repeat this week’s hours before adding more.'] : K.verdict === 'part' ? part(rep) : K.verdict === 'step' ? ['Ready for the next step', good, `Strong week. Next week can go up as planned${hrsN}.`] : ['Follow the plan', good, `Next week as planned${hrsN}.`];
+  return { V, would: K.verdict === 'hold' ? 'the volume' : 'the ' + join(rep.map(x => WORD[x])) };
+}
+// The first two days of a week: how the last one ended and what this one does with it.
+function lastWeekRow() {
+  const n = curWeekNo(), [a] = weekRange(n), t = today(), K = a && n > 1 && t <= ymd(addD(pd(a), 1)) ? Coach.weekCheck(D, n - 1, t) : null; if (!K?.rows.length) return '';
+  const T = Coach.weekTotals(D, n - 1), V = weekVerdict(K).V;
+  return `<button class="lrow2" data-goweek="${n - 1}">${ico(FLAG, V[1], 24)}<div><b>Week ${n - 1}: ${hm(T.done) || '0:00'} of ${hm(T.planned || T.target)}</b><small>${esc(V[0])}</small></div><em>›</em></button>`;
+}
+function weekCheckCard(n) {
+  const K = Coach.weekCheck(D, n, today()); if (!K || !K.rows.length) return ''; const { V, would } = weekVerdict(K);
   const sym = r => r.ok === true ? ['✓', 'ok', 'OK'] : r.ok === false ? ['!', 'no', 'Not met'] : ['·', 'na', 'Open'], row = r => { const y = sym(r); return `<div class="chk"><i class="${y[1]}" role="img" aria-label="${y[2]}">${y[0]}</i><span>${esc(r.k)}<small>${esc(r.need)}</small></span><b>${esc(r.v)}</b></div>`; };
   const bad = K.rows.filter(r => r.ok === false), ok = K.rows.filter(r => r.ok !== false);
   return `<h2>Week check</h2><section class="card wck"><b class="wv" style="color:${V[1]}">${esc(V[0])}</b><p>${esc(V[2])}</p>${bad.map(row).join('')}
     <details class="rmr"${ddKeep('wck')}><summary>${bad.length ? `${plural(ok.length, 'other check')}` : `All ${plural(K.rows.length, 'check')}`.replace('All 1 check', 'The check')}</summary><div>${ok.map(row).join('')}
     ${K.miss.length ? `<p>Missed: ${esc(K.miss.map(titleOf).join(', '))}.</p>` : ''}${K.cut.length ? `<p>Cut short: ${esc(K.cut.map(titleOf).join(', '))}.</p>` : ''}
-    <p>${K.call && K.call.go !== 'hold' && K.bad.some(r => !r.sp || !K.call.sports.includes(r.sp)) ? `By the plan’s own rules ${K.verdict === 'hold' ? 'the volume' : 'the ' + esc(join(rep.map(x => WORD[x])))} would wait. The coach decided to move on.` : K.call ? 'The checks are the plan’s own rules. The coach made the final call.' : 'The plan’s own rules. The coach makes the final call.'} The notch on each sport’s bar is ${Coach.WEEK.hold}%: enough to move up.</p></div></details></section>`;
+    <p>${K.call && K.call.go !== 'hold' && K.bad.some(r => !r.sp || !K.call.sports.includes(r.sp)) ? `By the plan’s own rules ${esc(would)} would wait. The coach decided to move on.` : K.call ? 'The checks are the plan’s own rules. The coach made the final call.' : 'The plan’s own rules. The coach makes the final call.'}</p></div></details></section>`;
 }
 // What the extras gave this week, in words: what they train, and whether they stood in for easy sessions that were missed.
 const EX_GIVES = { hike: 'Easy endurance and time on your feet', climb: 'Pulling and grip strength', mobility: 'Range of motion and recovery' };
@@ -1207,6 +1254,16 @@ function ftpAt(d) {
   const Z = Coach.zonesAt(D, 'bike', d), w = Z.ftp ?? D.zones?.bike?.ftp_w; if (!isNum(w)) return null;
   return Z.test ? { w, src: `FTP test ${fd(Z.test.date, { day: 'numeric', month: 'short' })}` } : { w, src: 'the coach\'s FTP estimate', est: true }; // no test yet: the coach's estimate
 }
+// Speed on a flat road without wind for a power, km/h: the speed at which air and tyres take all of it.
+function flatKmh(w, cda) {
+  const B = RACE_MODEL.bike; let lo = 0, hi = 25; for (let i = 0; i < 40; i++) { const v = (lo + hi) / 2; if (.5 * B.air * cda * v ** 3 + B.crr * B.kg * 9.81 * v < w * B.chain) lo = v; else hi = v; } return lo * 3.6;
+}
+// How fast a power is on the road. Only rides on the road can tell: the km/h of a trainer is not a road speed. i: 0 optimistic, 1 conservative.
+function rideKmh(d) {
+  const M = RACE_MODEL, B = M.bike, from = ymd(addD(pd(d), -M.weeksBack * 7)), L = D.sessions.filter(s => s.sport === 'bike' && s.status === 'done' && s.date > from && s.date <= d && isOutdoor(s) && !Coach.trail(s) && s.actual?.min >= B.minMin && s.actual.km > 0 && s.actual.avg_power > 0);
+  const k = L.length >= B.minRides ? median(L.map(s => (s.actual.km / (s.actual.min / 60)) / Math.cbrt(s.actual.avg_power))) : null;
+  return { n: k ? L.length : 0, at: (w, i) => k ? k * Math.cbrt(w) : flatKmh(w, B.cda[0] + (B.cda[1] - B.cda[0]) * i) };
+}
 function predictAt(d) {
   const M = RACE_MODEL, from = ymd(addD(pd(d), -M.weeksBack * 7));
   const done = sp => D.sessions.filter(s => s.sport === sp && s.status === 'done' && s.date > from && s.date <= d && s.actual && isNum(s.actual.min) && isNum(s.actual.km) && s.actual.km > 0);
@@ -1216,11 +1273,10 @@ function predictAt(d) {
   const swBase = sw.length >= M.swim.minSwims ? sw.reduce((a, s) => a + s.actual.min * 60, 0) / sw.reduce((a, s) => a + s.actual.km * 10, 0) : isNum(css) ? css * M.swim.cssToSteady : null;
   if (isNum(swBase)) out.legs.swim = { base: swBase, lo: RACE_KM.swim * 10 * swBase * (1 + M.swim.slower[0]) / 60, hi: RACE_KM.swim * 10 * swBase * (1 + M.swim.slower[1]) / 60, n: sw.length, src: sw.length >= M.swim.minSwims ? `${sw.length} steady swims` : 'your CSS' };
   else out.missing.push('swim');
-  // bike: target power from FTP, speed from my own speed-vs-power
-  const ftp = ftpAt(d), rides = done('bike').filter(s => s.actual.min >= M.bike.minMin && isNum(s.actual.avg_power) && s.actual.avg_power > 0 && !M.bike.indoor.test(s.title || ''));
-  const k = rides.length >= M.bike.minRides ? median(rides.map(s => (s.actual.km / (s.actual.min / 60)) / Math.cbrt(s.actual.avg_power))) : null;
-  if (ftp && k) { const P = M.bike.ftpFrac.map(f => f * ftp.w), v = P.map(p => k * Math.cbrt(p)); out.legs.bike = { ftp, P, v, lo: RACE_KM.bike / v[0] * 60, hi: RACE_KM.bike / v[1] * 60, n: rides.length }; }
-  else out.missing.push(!ftp ? 'ftp' : 'rides');
+  // bike: target power from FTP, and how fast that is on the road
+  const ftp = ftpAt(d), R = rideKmh(d);
+  if (ftp) { const P = M.bike.ftpFrac.map(f => f * ftp.w), v = P.map(R.at); out.legs.bike = { ftp, P, v, lo: RACE_KM.bike / v[0] * 60, hi: RACE_KM.bike / v[1] * 60, n: R.n }; }
+  else out.missing.push('ftp');
   // run: longest recent easy runs, plus Ironman fade
   const rn = done('run').filter(s => !isQ(s) && s.actual.min >= M.run.minMin).sort((a, b) => b.actual.km - a.actual.km).slice(0, M.run.longest);
   if (rn.length >= M.run.minRuns) { const pace = rn.reduce((a, s) => a + s.actual.min * 60, 0) / rn.reduce((a, s) => a + s.actual.km, 0), hr = avg(rn.map(s => s.actual.avg_hr));
@@ -1230,7 +1286,7 @@ function predictAt(d) {
   if (out.ok) { const L = out.legs; out.lo = L.swim.lo + L.bike.lo + L.run.lo + M.t1 + M.t2; out.hi = L.swim.hi + L.bike.hi + L.run.hi + M.t1 + M.t2; out.mid = (out.lo + out.hi) / 2; }
   return out;
 }
-const MISSING_TXT = { ftp: 'Do an FTP test to unlock this.', rides: 'Needs a few rides with power.', swim: 'Needs a couple of recent swims.', run: 'Needs a few runs of 30+ minutes.' };
+const MISSING_TXT = { ftp: 'Do an FTP test to unlock this.', swim: 'Needs a couple of recent swims.', run: 'Needs a few runs of 30+ minutes.' };
 const roundTo = (m, k) => Math.round(m / k) * k;
 // The predicted day as one bar: swim, change, ride, change, run.
 const legsBar = p => { const M = RACE_MODEL, m = k => (p.legs[k].lo + p.legs[k].hi) / 2; return `<div class="lgb" aria-hidden="true">${[['swim', m('swim')], ['', M.t1], ['bike', m('bike')], ['', M.t2], ['run', m('run')]].map(([k, v]) => `<i style="flex:${v.toFixed(1)};background:${k ? sc(k) : 'rgba(255,255,255,.3)'}"></i>`).join('')}</div>${figBox(['swim', 'bike', 'run'].map(k => ({ v: hm(roundTo(m(k), 5)), l: { swim: 'swim', bike: 'ride', run: 'run' }[k] })), 3)}`; };
@@ -1238,23 +1294,23 @@ function predCard() {
   const t = today(), p = predictAt(t), head = `<section class="card trd"${ddA('pred')}><h3>Predicted Ironman time<i aria-hidden="true">›</i></h3>`;
   if (!p.ok) return `${head}<p class="trs"><b>Not enough data to predict yet.</b> ${MISSING_TXT[p.missing[0]]}</p></section>`;
   const q = predictAt(ymd(addD(pd(t), -28))), dm = q.ok ? Math.round(p.mid - q.mid) : null, rg = x => hm(roundTo(x, RACE_MODEL.roundTo));
-  return `${head}<p class="trv"><span><b class="xl">~${rg(p.mid)}</b></span>${dm == null ? '' : `<em class="${Math.abs(dm) < 3 ? 'eq' : dm < 0 ? 'up' : 'wn'}">${Math.abs(dm) < 3 ? 'same as last month' : `${Math.abs(dm)} min ${dm < 0 ? 'faster' : 'slower'} than last month`}</em>`}</p><p class="trs">Between ${rg(p.lo)} and ${rg(p.hi)} if you raced now, from your sessions of the last ${RACE_MODEL.weeksBack} weeks.${p.legs.bike.ftp.est ? ' Rough until your FTP test.' : ''}</p>${legsBar(p)}</section>`;
+  return `${head}<p class="trv"><span><b class="xl">~${rg(p.mid)}</b></span>${dm == null ? '' : `<em class="${Math.abs(dm) < 3 ? 'eq' : dm < 0 ? 'up' : 'wn'}">${Math.abs(dm) < 3 ? 'same as last month' : `${Math.abs(dm)} min ${dm < 0 ? 'faster' : 'slower'} than last month`}</em>`}</p><p class="trs">Between ${rg(p.lo)} and ${rg(p.hi)}: the speed you have now, once the distance is in your legs.${p.legs.bike.ftp.est ? ' Rough until your FTP test.' : ''}</p>${legsBar(p)}</section>`;
 }
 function ddPred() {
   const t = today(), p = predictAt(t), M = RACE_MODEL, rd = raceDate();
   let h = ddH('Race prediction', rd ? `${esc(D.plan?.race?.name || 'Race')} · ${esc(fd(rd, { day: 'numeric', month: 'long', year: 'numeric' }))}` : 'Full Ironman distance');
   const rg = (a, b) => `${hm(Math.round(a))}–${hm(Math.round(b))}`;
-  if (p.ok) h += `<div class="prt" style="margin-top:4px">~${hm(roundTo(p.mid, M.roundTo))}</div><p class="sub" style="margin:0 0 8px">Range ${rg(p.lo, p.hi)}, optimistic to conservative</p>`;
+  if (p.ok) h += `<div class="prt" style="margin-top:4px">~${hm(roundTo(p.mid, M.roundTo))}</div><p class="sub" style="margin:0 0 8px">Between ${rg(p.lo, p.hi).replace('–', ' and ')}. Your speed of the last ${M.weeksBack} weeks over the full distance. The endurance for it is what the plan builds.</p>`;
   else h += `<p class="fmt">Not enough data to predict yet.</p>`;
   const L = p.legs, leg = (name, x, what, need) => `<div class="prl"><b>${name}</b>${x ? `<span class="prv">${hm(Math.round((x.lo + x.hi) / 2))}</span><span class="sub">${what}</span>` : `<span class="sub">${need}</span>`}</div>`;
   h += h3('Leg by leg')
     + leg('Swim 3.8 km', L.swim, L.swim ? `${mss(L.swim.base)} /100 m in the pool, slower in open water` : '', MISSING_TXT.swim)
     + `<div class="prl"><b>Transition 1</b><span class="prv">${hm(M.t1)}</span></div>`
-    + leg('Bike 180 km', L.bike, L.bike ? `${Math.round(L.bike.P[1])}–${Math.round(L.bike.P[0])} W, ${r1(L.bike.v[1])}–${r1(L.bike.v[0])} km/h` : '', MISSING_TXT[p.missing.find(x => x === 'ftp' || x === 'rides')] || '')
+    + leg('Bike 180 km', L.bike, L.bike ? `${Math.round(L.bike.P[1])}–${Math.round(L.bike.P[0])} W, ${r1(L.bike.v[1])}–${r1(L.bike.v[0])} km/h` : '', MISSING_TXT.ftp)
     + `<div class="prl"><b>Transition 2</b><span class="prv">${hm(M.t2)}</span></div>`
     + leg('Run 42.2 km', L.run, L.run ? `${mss(L.run.pace * (1 + M.run.fade[0]))}–${mss(L.run.pace * (1 + M.run.fade[1]))} /km` : '', MISSING_TXT.run);
-  h += h3('Based on') + `<p class="sub">${[L.swim && `Swim: ${L.swim.src}, ${mss(L.swim.base)}/100 m.`, L.bike && `Bike: ${L.bike.ftp.src} (${L.bike.ftp.w} W) and ${L.bike.n} rides with power.`, L.run && `Run: your ${L.run.n} longest easy runs, ${mss(L.run.pace)} /km${isNum(L.run.hr) ? ` at ${Math.round(L.run.hr)} bpm` : ''}.`].filter(Boolean).join('<br>') || 'No recent sessions yet.'}<br>Last ${M.weeksBack} weeks only.</p>`;
-  h += h3('Assumptions') + `<p class="sub">Swim ${Math.round(M.swim.slower[0] * 100)}–${Math.round(M.swim.slower[1] * 100)}% slower in open water. Bike at ${Math.round(M.bike.ftpFrac[1] * 100)}–${Math.round(M.bike.ftpFrac[0] * 100)}% of FTP, with speed from your own rides. Run ${Math.round(M.run.fade[0] * 100)}–${Math.round(M.run.fade[1] * 100)}% slower than your long-run pace. Transitions ${M.t1} + ${M.t2} min. Flat course, normal weather.</p>`;
+  h += h3('Based on') + `<p class="sub">${[L.swim && `Swim: ${L.swim.src}, ${mss(L.swim.base)}/100 m.`, L.bike && `Bike: ${L.bike.ftp.src} (${L.bike.ftp.w} W)${L.bike.n ? ` and the speed of ${L.bike.n} rides on the road` : '. The speed is worked out for a flat road, because a trainer’s km/h is not a road speed'}.`, L.run && `Run: your ${L.run.n} longest easy runs, ${mss(L.run.pace)} /km${isNum(L.run.hr) ? ` at ${Math.round(L.run.hr)} bpm` : ''}.`].filter(Boolean).join('<br>') || 'No recent sessions yet.'}<br>Last ${M.weeksBack} weeks only.</p>`;
+  h += h3('Assumptions') + `<p class="sub">Swim ${Math.round(M.swim.slower[0] * 100)}–${Math.round(M.swim.slower[1] * 100)}% slower in open water. Bike at ${Math.round(M.bike.ftpFrac[1] * 100)}–${Math.round(M.bike.ftpFrac[0] * 100)}% of FTP${L.bike?.n ? '' : `, rider and bike ${M.bike.kg} kg, from aero bars to hands on the hoods`}. Run ${Math.round(M.run.fade[0] * 100)}–${Math.round(M.run.fade[1] * 100)}% slower than your long-run pace. Transitions ${M.t1} + ${M.t2} min. Flat course, normal weather.</p>`;
   return h;
 }
 
@@ -1263,9 +1319,9 @@ function ddPred() {
 // Open-Meteo data at the middle of the session, cached per day in localStorage. Offline or blocked: no chip, no error.
 const LOC = Object.assign({ lat: 32.08, lon: 34.78, name: 'Tel Aviv' }, window.IRONMAN_LOCATION || {});
 const WX = {}, WXK = d => `im_wx:${LOC.lat},${LOC.lon}:${d}`;
-let wxBusy = false, wxFail = false; const wxTried = new Set();
-// Rides are on the indoor trainer unless the title or the coach's text says otherwise. Runs are outside unless they were on a treadmill.
-const isOutdoor = s => s.sport === 'bike' ? HEAT.outRide.test(`${s.title || ''} ${s.description || ''}`) : s.sport === 'run' ? !HEAT.indoor.test(s.title || '') && !Coach.indoorRun(s) : s.sport === 'swim' && HEAT.openWater.test(s.title || '');
+let wxBusy = false, wxFail = 0, wxAt = 0; const wxTried = new Set(); // the last time nobody answered, and the last forecast
+// The watch says where a session was done. Before that, and without it: rides are on the indoor trainer unless the title or the coach's text says otherwise, runs are outside unless they were on a treadmill.
+const isOutdoor = s => s.place ? !['in', 'pool'].includes(s.place) : s.sport === 'bike' ? HEAT.outRide.test(`${s.title || ''} ${s.description || ''}`) : s.sport === 'run' ? !HEAT.indoor.test(s.title || '') && !Coach.indoorRun(s) : s.sport === 'swim' && HEAT.openWater.test(s.title || '');
 function garminWx(s) {
   const a = s.actual || {}, t = [a.temp_c, a.avg_temperature, a.temperature, a.temp].find(isNum);
   if (!isNum(t)) return null;
@@ -1277,32 +1333,45 @@ function wxFor(s) {
   if (!isOutdoor(s)) return null;
   const w = WX[s.date] || (() => { try { const c = localStorage.getItem(WXK(s.date)); return c ? (WX[s.date] = JSON.parse(c)) : null; } catch { return null; } })();
   if (!w) return null;
-  const [hh0, mm0] = String(s.start || '12:00').split(':').map(Number), dur = isNum(s.actual?.min) ? s.actual.min : isNum(s.planned_min) ? s.planned_min : 60;
+  const [hh0, mm0] = String(s.start || '12:00').split(':').map(Number), dur = isNum(s.actual?.min) ? s.actual.min : s.now?.min || (isNum(s.planned_min) ? s.planned_min : 60);
   const k = Math.max(0, Math.min(23, Math.round(((hh0 || 0) * 60 + (mm0 || 0) + dur / 2) / 60)));
   return isNum(w.a?.[k]) ? { t: w.t[k], h: w.h[k], a: w.a[k], hour: k, src: `Open-Meteo, ${LOC.name}` } : null;
 }
-// Fetch whatever outdoor session days are missing: one request for the last ~3 months + next week, one for older days.
+// Rain and wind while a session ahead lasts, as the forecast has them, and the nearest hour of that day on which it would stay dry.
+const WET = { chance: 50, mm: .2, sure: 70, dry: 30, dryMm: .1, near: 300, from: 6, to: 21, wind: 35 }; // chance in %, millimetres in all, near in minutes, wind in km/h
+function wetFor(s) {
+  const w = s.status === 'planned' && s.date >= today() && s.start && isOutdoor(s) && !isOff(s) ? WX[s.date] : null, at = Coach.toMin(s.start); if (!w?.p || at == null) return null;
+  const len = s.now?.min || s.planned_min || 60, span = m => Array.from({ length: Math.ceil((m + len) / 60) - Math.floor(m / 60) }, (_, i) => Math.floor(m / 60) + i).filter(h => h < 24), top = (k, m) => Math.max(0, ...span(m).map(h => w[k]?.[h]).filter(isNum)), mm = m => span(m).reduce((a, h) => a + (w.r?.[h] || 0), 0);
+  const p = top('p', at), wind = Math.round(top('w', at)), rain = (p >= WET.chance && mm(at) >= WET.mm) || p >= WET.sure; if (!rain && wind < WET.wind) return null;
+  const now = s.date === today() ? nowMin() : 0, dry = !rain ? null : Array.from({ length: WET.to - WET.from + 1 }, (_, i) => (WET.from + i) * 60).filter(m => m >= now && Math.abs(m - at) <= WET.near && top('p', m) <= WET.dry && mm(m) <= WET.dryMm).sort((a, b) => Math.abs(a - at) - Math.abs(b - at))[0];
+  return { rain, p: Math.round(p / 10) * 10, wind: wind >= WET.wind ? wind : null, dry: dry == null ? null : `${String(dry / 60).padStart(2, '0')}:00` };
+}
+const RAIN = '<path d="M7 15.5a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1.2 3.5 3.5 0 0 1-.2 6.8M8.5 18l-.8 2.5M12.5 17l-1.1 3.5M16.5 18l-.8 2.5"/>', WIND = '<path d="M3 9h10.5a2.5 2.5 0 1 0-2.4-3.2M3 13h15a2.5 2.5 0 1 1-2.4 3.2M3 17h7"/>';
+const wetSay = s => { const q = wetFor(s); return !q ? '' : [q.rain ? `Rain likely at ${s.start}, ${q.p}%.${q.dry ? ` It looks dry at ${q.dry}.` : ''}` : '', q.wind ? `${q.rain ? 'And windy' : 'Windy'}: ${q.wind} km/h.` : ''].filter(Boolean).join(' '); };
+const wetLine = s => { const q = wetFor(s); return q ? `<p class="wet">${ico(q.rain ? RAIN : WIND, 'var(--swim)', 20)}<span>${esc(wetSay(s))}</span></p>` : ''; };
+// Fetch whatever outdoor session days are missing: one request for the last ~3 months + next week, one for older days. A forecast is good for two hours. When nobody answers, a quarter of an hour passes before the next try.
 async function ensureWx() {
-  if (wxBusy || wxFail || !D) return;
-  const t = today(), lo90 = ymd(addD(pd(t), -90)), hi = ymd(addD(pd(t), 7)), lo = ymd(addD(pd(t), -365));
-  const need = [...new Set(D.sessions.filter(s => s.date >= lo && s.date <= hi && isOutdoor(s) && !garminWx(s) && !wxTried.has(s.date) && !wxFor(s)).map(s => s.date))];
+  if (wxBusy || !D || Date.now() - wxFail < 9e5) return;
+  const t = today(), lo90 = ymd(addD(pd(t), -90)), hi = ymd(addD(pd(t), 7)), lo = ymd(addD(pd(t), -365)), stale = wxAt && Date.now() - wxAt > 72e5;
+  const need = [...new Set(D.sessions.filter(s => s.date >= lo && s.date <= hi && isOutdoor(s) && !garminWx(s) && ((stale && s.date >= t) || (!wxTried.has(s.date) && !wxFor(s)))).map(s => s.date))];
   if (!need.length) return;
   need.forEach(d => wxTried.add(d)); wxBusy = true;
   const base = `latitude=${LOC.lat}&longitude=${LOC.lon}&hourly=temperature_2m,relative_humidity_2m,apparent_temperature&timezone=auto`;
   const reqs = [];
-  if (need.some(d => d >= lo90)) reqs.push(`https://api.open-meteo.com/v1/forecast?${base}&past_days=92&forecast_days=8`);
+  if (need.some(d => d >= lo90)) reqs.push(`https://api.open-meteo.com/v1/forecast?${base.replace('&timezone', ',precipitation_probability,precipitation,wind_speed_10m&timezone')}&past_days=92&forecast_days=8`);
   const old = need.filter(d => d < lo90).sort(); if (old.length) reqs.push(`https://archive-api.open-meteo.com/v1/archive?${base}&start_date=${old[0]}&end_date=${old[old.length - 1]}`);
   let got = 0;
   for (const u of reqs) {
     try {
       const j = await (await fetch(u)).json(), H = j.hourly; if (!H?.time) continue;
       const by = {};
-      H.time.forEach((ts, i) => { const d = ts.slice(0, 10); (by[d] ??= { t: [], h: [], a: [] }); by[d].t.push(H.temperature_2m[i]); by[d].h.push(H.relative_humidity_2m[i]); by[d].a.push(H.apparent_temperature[i]); });
+      H.time.forEach((ts, i) => { const d = ts.slice(0, 10); (by[d] ??= { t: [], h: [], a: [], ...(d >= t && H.precipitation ? { p: [], r: [], w: [] } : {}) }); by[d].t.push(H.temperature_2m[i]); by[d].h.push(H.relative_humidity_2m[i]); by[d].a.push(H.apparent_temperature[i]); if (by[d].p) { by[d].p.push(H.precipitation_probability?.[i] ?? 0); by[d].r.push(H.precipitation[i] || 0); by[d].w.push(H.wind_speed_10m?.[i] || 0); } });
+      if (u.includes('forecast?')) wxAt = Date.now();
       for (const [d, w] of Object.entries(by)) { if (!w.a.some(isNum)) continue; WX[d] = w; got++; if (d < t && need.includes(d)) try { localStorage.setItem(WXK(d), JSON.stringify(w)); } catch {} }
-    } catch { wxFail = true; }
+    } catch { wxFail = Date.now(); need.forEach(d => wxTried.delete(d)); }
   }
   wxBusy = false;
-  if (got) { wxFail = wxFail || need.every(d => !WX[d]); redraw(); } else wxFail = true;
+  if (got) redraw(); else wxFail = Date.now();
 }
 // My usual HR / pace for that sport on cooler days (last 90 days, easy sessions).
 const usual = (s, k) => median(D.sessions.filter(o => o !== s && o.sport === s.sport && o.status === 'done' && !isQ(o) && o.actual && okAct(o.actual, 15) && o.date >= ymd(addD(pd(s.date), -90)) && o.date <= s.date && !((wxFor(o)?.a ?? 0) >= HEAT.hot)).map(o => k === 'hr' ? o.actual.avg_hr : paceOf(o)));
@@ -1325,7 +1394,7 @@ function wxChip(s) {
 function wxBlock(s) {
   const w = wxFor(s); if (!w) return '';
   const n = heatNote(s, w);
-  return h3('Weather') + figBox([{ v: `${Math.round(w.t)}°C`, l: 'temperature' }, { v: `${Math.round(w.a)}°C`, l: 'feels like', d: w.a >= HEAT.hot ? 'hot' : '' }, ...(isNum(w.h) ? [{ v: `${Math.round(w.h)}%`, l: 'humidity' }] : [])], 3)
+  return h3('Weather') + figBox([{ v: `${Math.round(w.t)}°C`, l: 'temperature' }, { v: `${Math.round(w.a)}°C`, l: 'feels like', d: w.a >= HEAT.hot ? 'hot' : '' }, ...(isNum(w.h) ? [{ v: `${Math.round(w.h)}%`, l: 'humidity' }] : [])], 3) + wetLine(s)
     + `<p class="lpm">${n ? `${esc(n)} Heat raises heart rate for the same effort. ` : ''}${esc(w.src)}${isNum(w.hour) ? `, around ${String(w.hour).padStart(2, '0')}:00` : ''}.</p>`;
 }
 // Trends drill-down: easy-run HR against feels-like temperature, with a fitted line.
@@ -1428,9 +1497,10 @@ function prgFit(from, t) {
 
 // Where the plan takes each sport: the longest session to come, in km at today's pace.
 const SLOT = { swim: [['swim1', 'swim2'], 'Easy swim', 'swim'], bike: [['long_ride'], 'Long ride', 'ride'], run: [['long_run'], 'Long run', 'run'] };
+const EASY_FTP = .65; // the middle of zone 2
 function peakOf(sp) {
   const w = arr(D.weeks).reduce((b, w) => { const m = Math.max(0, ...SLOT[sp][0].map(k => w.slot_minutes?.[k]).filter(isNum)); return m > (b?.m || 0) ? { m, w: w.week } : b; }, null);
-  const k = w && Coach.expectedKm(D, { date: today(), sport: sp, status: 'planned', title: SLOT[sp][1], planned_min: w.m }); return w ? { ...w, km: k?.km ?? null } : null;
+  const t = today(), ftp = sp === 'bike' && ftpAt(t), k = !w ? null : ftp ? { km: rideKmh(t).at(ftp.w * EASY_FTP, .5) * w.m / 60 } : Coach.expectedKm(D, { date: t, sport: sp, status: 'planned', title: SLOT[sp][1], planned_min: w.m }); return w ? { ...w, km: k?.km ?? null } : null;
 }
 function raceCard() {
   const t = today(), from = ymd(addD(pd(t), -27)), far = L => L.reduce((m, s) => !m || s.actual.km > m.actual.km ? s : m, null);
@@ -1512,8 +1582,8 @@ function prgRest(from, t) {
 function scrTrends() {
   const t = today(), days = { '4w': 28, '12w': 84, '1y': 365 }[range], first = [D.daily[0]?.date, D.sessions[0]?.date, D.plan?.start_date].filter(Boolean).sort()[0] || t, want = days ? ymd(addD(pd(t), -days + 1)) : first, from = want < first ? first < t ? first : t : want;
   charts.length = 0; const [, ask, body] = PROG[progTab];
-  return `<h1>Progress</h1>${safe('insights', insightsCard)}
-  <div class="sg pgs" role="group" aria-label="What to look at">${Object.entries(PROG).map(([k, [l]]) => `<button data-prg="${k}" aria-pressed="${k === progTab}">${l}</button>`).join('')}</div>
+  return `<h1>Progress</h1>
+  <div class="sg pgs" role="group" aria-label="What to look at">${Object.entries(PROG).map(([k, [l]]) => `<button data-prg="${k}" aria-pressed="${k === progTab}">${l}</button>`).join('')}</div>${progTab === 'fit' ? safe('insights', insightsCard) : ''}
   <div class="rgr"><h2>${ask}</h2>${progTab === 'race' ? '' : `<div role="group" aria-label="Range">${[['4w', '4w', '4 weeks'], ['12w', '12w', '12 weeks'], ['1y', '1y', 'One year'], ['all', 'All', 'Everything']].map(([k, l, a]) => `<button data-range="${k}" aria-pressed="${range === k}" aria-label="${a}">${l}</button>`).join('')}</div>`}</div>
   <div class="prg">${safe(progTab, () => body(from, t))}</div>`;
 }
@@ -1707,7 +1777,8 @@ const SWIM_KEYS = ['avg_swolf', 'avg_cadence', 'avg_strokes_per_length'];
 const later = () => DR?.d === D ? arr(DR.dr?.sessions) : []; // the draft of a week further ahead, while you look at it
 const findSes = id => D.sessions.find(s => sesId(s) === id) || later().find(s => sesId(s) === id) || null;
 const paceLbl = sp => sp === 'bike' ? 'Speed' : 'Pace';
-const smVal = (s, k) => k === 'min' && isStrength(s) ? null : k === 'pace' ? paceOf(s) : (isNum(s.actual?.[k]) ? s.actual[k] : null);
+const speedOf = s => s.sport === 'bike' && !isOutdoor(s) ? null : paceOf(s); // the km/h of a trainer is not a speed
+const smVal = (s, k) => k === 'min' && isStrength(s) ? null : k === 'pace' ? speedOf(s) : (isNum(s.actual?.[k]) ? s.actual[k] : null);
 const DYN_KEYS = ['avg_cadence', ...Coach.DYN];
 const DYN_F = { gct_ms: v => `${Math.round(v)} ms`, gct_balance_left_pct: v => `${r1(v)} / ${r1(100 - v)}`, vertical_osc_cm: v => `${r1(v)} cm`, vertical_ratio_pct: v => `${r1(v)}%`, stride_m: v => `${v.toFixed(2)} m` };
 const smFmt = (sp, k, v) => !isNum(v) ? null : DYN_F[k] ? DYN_F[k](v) : k === 'pace' ? (sp === 'bike' ? `${r1(v)} km/h` : `${mss(v)} /${sp === 'swim' ? '100m' : 'km'}`) : k === 'min' ? hm(v) : k === 'km' ? `${r1(v)} km` : k === 'avg_hr' ? `${Math.round(v)} bpm` : k === 'avg_power' ? `${Math.round(v)} W` : k === 'calories' ? `${kc(v)} kcal` : k === 'avg_swolf' || k === 'avg_cadence' ? String(Math.round(v)) : `${r1(v)}`;
@@ -1912,7 +1983,7 @@ function appBlock(s) {
 function ddSes(id) {
   const s = findSes(id); if (!s) return '<div class="empty">This session is no longer in the data.</div>';
   const sp = s.sport, done = s.status === 'done', plan = (s.status || 'planned') === 'planned', wn = Coach.weekOfSes(D, s), dy = D.daily.find(d => d.date === s.date), like = Coach.similar(D, s, 6), F = done ? actFigs(s) : [];
-  const L = plan ? Coach.longestBefore(D, s) : null, long = L && ['long', 'easy'].includes(kindOf(s)) && s.planned_min > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '';
+  const L = plan ? Coach.longestBefore(D, s) : null, long = L && ['long', 'easy'].includes(kindOf(s)) && Coach.aheadMin(s) > L.actual.min + 1 ? `Your longest ${sword(s)} in 8 weeks. The last one was ${Math.round(L.actual.min)} min.` : '';
   const head = ddH(icoTitle(s), `${esc(fd(s.date, { weekday: 'long', day: 'numeric', month: 'long' }))}${yr(s.date)}${s.start ? `, ${esc(s.start)}${s.end && done && !isStrength(s) ? `–${esc(s.end)}` : ''}` : ''}`)
     + `<p class="prow">${keyPill(s)}${s.draft ? '<span class="pill eq">Draft</span>' : s.unplanned ? '<span class="pill eq">Not planned</span>' : ''}${done ? '' : statusPill(s)}<span class="pill lk eq"${ddA('sp:' + sp)}>All ${esc(SPORT_ALL[sp] || 'sessions')} ›</span>${wn ? `<span class="pill lk eq"${ddA('wk:' + wn)}>Week ${wn} ›</span>` : ''}</p>${handBox(s)}`;
   const morning = dy ? [FLAGS.includes(dy.readiness_flag) ? `${cap1(dy.readiness_flag)}${isNum(dy.readiness_score) ? ` ${dy.readiness_score}` : ''}` : '', isNum(dy.sleep_hours) ? `slept ${hh(dy.sleep_hours)}` : '', isNum(dy.hrv_overnight_ms) ? `HRV ${dy.hrv_overnight_ms}` : '', isNum(dy.rhr_bpm) ? `resting ${dy.rhr_bpm}` : ''].filter(Boolean).join(' · ') : '';
@@ -1920,7 +1991,7 @@ function ddSes(id) {
   if (!done) return head + (long && !s.draft ? `<p class="nxl">${esc(long)}</p>` : '') + (plan ? safe('adjust', () => adjustBox(s)) + actions(s) : s.note ? `<p class="nxl">${esc(s.note)}</p>` : '')
     + (s.description || s.workout || (plan && (distTxt(s) || quotaTxt(s))) ? h3(plan ? 'Workout' : 'What was planned') + `<div class="ddwo">${plan ? plannedView(s) : wkView(s)}</div>` : '')
     + (plan ? safe('why', () => whyBlock(s)) + safe('fuel', () => fuelBlock(s)) + wxBlock(s) : '') + safe('like', () => likeTable(s, like)) + appBlock(s);
-  return head + safe('review', () => reviewView(s)) + actions(s) + (F.length ? h3('Activity') + figBox(F, 3) : '<div class="nd">No activity data synced.</div>')
+  return head + safe('review', () => reviewView(s)) + actions(s) + (F.length ? h3('Activity') + figBox(F, 'mix') : '<div class="nd">No activity data synced.</div>')
     + safe('laps', () => lapsBlock(s)) + safe('drift', () => driftBlock(s)) + safe('like', () => likeTable(s, like)) + safe('form', () => dynBlock(s)) + wxBlock(s) + day
     + (s.workout ? `<details class="dfull"><summary>What was planned</summary><div class="ddwo">${wkView(s)}</div></details>` : s.description ? `<details class="dfull"${s.review ? '' : ' open'}><summary>Notes</summary><div class="desc ddesc">${esc(s.description)}</div></details>` : '') + appBlock(s)
     + (garminId(s) ? `<p class="gcl"><a class="btn ghost lnk" target="_blank" rel="noopener" href="https://connect.garmin.com/modern/activity/${garminId(s)}">Open in Garmin Connect</a></p>` : '');
@@ -1980,8 +2051,8 @@ function ddWeek(nS) {
   const maxW = D.weeks.length ? D.weeks[D.weeks.length - 1].week : n;
   return ddH(`Week ${n}`, `${esc(fd(a, { day: 'numeric', month: 'short' }))} – ${esc(fd(b, { day: 'numeric', month: 'short', year: 'numeric' }))}${ph ? ' · ' + esc(ph.name) : ''}${w?.recovery_week ? ' · Recovery week' : ''}`)
     + `<div class="ddnav">${n > 1 ? `<button class="btn ghost" data-ddgo="wk:${n - 1}">‹ Week ${n - 1}</button>` : ''}${n < maxW ? `<button class="btn ghost" data-ddgo="wk:${n + 1}">Week ${n + 1} ›</button>` : ''}${ph ? `<button class="btn ghost"${ddA('ph:' + ph.id)}>${esc(ph.name)} ›</button>` : ''}</div>`
-    + sts([...(a <= t ? [st('Done', hm(T.done) || '0:00', null, T.pct != null ? `${T.pct}% of ${T.planned ? 'planned' : 'target'}` : '')] : []), ...(T.target ? [st('Target', hm(T.target))] : []), ...(T.planned ? [st('Planned', hm(T.planned))] : []), ...(T.extra ? [st('Extra', hm(T.extra), null, esc(extraWords(ss)))] : []),
-      ...(a <= t && prevD != null ? [st('vs previous week', dlt(T.done, prevD, hm, true).replace(/<[^>]+>/g, '') || 'same')] : []),
+    + sts([...(a <= t ? [st('Done', hm(T.done) || '0:00', null, T.pct != null ? `of ${hm(T.planned || T.target)}, ${T.pct}%` : '')] : T.planned ? [st('Planned', hm(T.planned))] : []), ...(T.target && !(T.planned && Math.abs(T.target - T.planned) <= T.target * .1) ? [st('Target of the plan', hm(T.target))] : []), ...(T.extra ? [st('Extra', hm(T.extra), null, esc(extraWords(ss)))] : []),
+      ...(b < t && prevD != null ? [st('vs previous week', dlt(T.done, prevD, hm, true).replace(/<[^>]+>/g, '') || 'same')] : []),
       ...(main.length && a > t ? [st('Sessions', `${main.length}`)] : main.length ? [st('Sessions', `${cnt('done')} of ${main.length}`, null, [cnt('planned') ? `${cnt('planned')} planned` : '', cnt('skipped') ? `${cnt('skipped')} skipped` : ''].filter(Boolean).join(' · ') || 'all done')] : []), ...(key.length ? [st('Key sessions', a > t ? `${key.length}` : `${key.filter(Coach.isDone).length} of ${key.length}`)] : [])])
     + h3('Sessions') + (ss.length ? ss.map(s => sesRow(s, null, { weekday: 'short', day: 'numeric' })).join('') : '<div class="nd">No sessions planned yet.</div>')
     + (ss.length ? h3('By sport · tap for history') + sportBars(ss, true, a > t) + safe('extras', () => extrasBox(T, n, b < t || (b === t && !ss.some(s => s.status === 'planned')))) : '')
@@ -2095,7 +2166,7 @@ function nutTargets(x) { const has = t => t && MAC.some(([k]) => isNum(t[k])); i
 // Calories burned up to now, when the coach was asked during the day. It never counts as the day's total: that is kcal_out.
 function burnNow(x) {
   const n = x?.nutrition; if (x?.date !== today() || !isNum(n?.kcal_out_now) || isNum(n.kcal_out)) return null;
-  const at = /^\d{1,2}:\d{2}/.exec(n.kcal_out_now_at || '')?.[0]; return { v: n.kcal_out_now, by: at ? `by ${at}` : 'so far' };
+  const at = /^(\d{1,2}):(\d{2})/.exec(n.kcal_out_now_at || ''), old = at && nowMin() - at[1] * 60 - at[2] > 60; return { v: n.kcal_out_now, by: old ? '' : ' so far', old: old ? `${FEED ? 'watch synced' : 'as of'} ${at[0]}` : '' };
 }
 // Two amounts as one bar: green is what they share, the rest is the difference. On an open day the rest is simply still to eat.
 const foodBar = (a, b, col) => { const lo = Math.min(a, b), d = Math.abs(a - b); return a || b ? `<div class="fbr" aria-hidden="true">${lo ? `<i style="flex:${lo}"></i>` : ''}${d ? `<i style="flex:${d};background:${col || 'none'}"></i>` : ''}</div>` : ''; };
@@ -2105,12 +2176,12 @@ function foodNow(x) {
   const n = x?.nutrition || {}, T = nutTargets(x), L = Coach.leftToEat(n, T), P = Coach.foodPlan(n), past = x.date < today(), b = nutBal(n), S = nutState(n), now = burnNow(x);
   if (!L && b == null && !isNum(n.kcal_in)) return '';
   const ate = isNum(n.kcal_in) ? n.kcal_in : past ? null : 0, out = isNum(n.kcal_out) ? n.kcal_out : null, goal = P?.kcal ?? L?.kcal, k = isNum(goal) && ate != null ? Math.round(goal - ate) : null, g = T.balance_kcal;
-  const burn = out != null ? [kc(out), 'kcal burned'] : now ? [kc(now.v), `kcal burned ${now.by}`] : !past && P?.burn != null ? [`~${kc(P.burn)}`, 'kcal to burn, est.'] : ['—', 'kcal burned'];
+  const burn = out != null ? [kc(out), 'kcal burned'] : now ? [kc(now.v), `kcal burned${now.by}`, now.old] : !past && P?.burn != null ? [`~${kc(P.burn)}`, 'kcal to burn, est.'] : ['—', 'kcal burned'];
   const line = b != null ? `<b><i class="dt" style="background:${S.col}"></i>${S.label}</b>, ${kc(Math.abs(b))} kcal ${b < 0 ? 'under' : 'over'} what you burned.${isNum(g) && Math.abs(b - g) > 200 ? ` The plan was ${planSay(g)}.` : ''}${nutAssumed(n) ? ' Food is the coach’s average day, nothing was logged.' : ''}`
     : past ? (ate == null ? 'No food was logged.' : D.feed?.from && x.date >= D.feed.from ? 'What you burned that day comes in when the watch syncs.' : 'No balance, because the burned calories are missing.')
     : k == null ? '' : k > 50 ? `${kc(k)} kcal left of about ${kc(goal)}` : k >= -50 ? `✓ On target, about ${kc(goal)} kcal` : `${kc(-k)} kcal over the plan of ${kc(goal)}`;
   const mac = L && (!past || MAC.some(([k]) => isNum(n[k])));
-  return `<div class="eb"><div><b>${ate == null ? '—' : kc(ate)}</b><small>kcal eaten${nutAssumed(n) ? ', est.' : ''}</small></div><div${out != null || now ? '' : ' class="est"'}><b>${burn[0]}</b><small>${burn[1]}</small></div></div>
+  return `<div class="eb"><div><b>${ate == null ? '—' : kc(ate)}</b><small>kcal eaten${nutAssumed(n) ? ', est.' : ''}</small></div><div${out != null || now ? '' : ' class="est"'}><b>${burn[0]}</b><small>${burn[1]}</small>${burn[2] ? `<small class="sy">${esc(burn[2])}</small>` : ''}</div></div>
     ${b != null ? foodBar(n.kcal_in, out ?? n.kcal_in - b, S.st === 'balanced' ? 'color-mix(in srgb,var(--green) 45%,transparent)' : S.col) : ate != null && isNum(goal) ? foodBar(ate, goal, ate > goal ? 'var(--bike)' : '') : ''}${line ? `<p class="ebs">${line}</p>` : ''}
     ${mac ? `<div class="mrs">${L.macros.map(m => macRing(past && !isNum(n[m.k]) ? null : m.v, m.t, esc(m.l), MAC.find(([k]) => k === m.k)[2], !past && b == null)).join('')}</div>` : ''}`;
 }
@@ -2469,6 +2540,7 @@ async function waClick(b) {
 function tellMsg(k) {
   const f = tellState(k);
   if (k.startsWith('s:')) return Coach.tellText('session', f, findSes(k.slice(2)));
+  if (k.startsWith('move:')) { const s = findSes(k.slice(5)); return s ? Coach.tellText('move', { to: moveTo(s) }, s) : ''; }
   const nk = /^(food|eat|burn)(?::(.+))?$/.exec(k);
   if (nk) return Coach.tellText(nk[1], { ...f, date: nk[2], time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) });
   if (k.startsWith('week:')) { const dr = draftOf(+k.slice(5)); return dr ? Plan.draftText(dr, today()) : ''; }
@@ -2478,7 +2550,7 @@ function tellMsg(k) {
   if (k.startsWith('foods:')) { const d = k.slice(6); return Coach.tellText('foods', { date: d, items: mealsOf(D.daily.find(x => x.date === d)).filter(m => !foodsOf(m).length).map(m => `${m.name || 'Meal'}${m.time ? ` (${m.time})` : ''}${m.items ? `: ${m.items}` : ''}`) }); }
   return Coach.tellText(k, f);
 }
-const tellReady = k => { const f = tellState(k); return k === 'fix' || k === 'rules' || (k.startsWith('week:') && !!draftOf(+k.slice(5))) || (k.startsWith('off:') && limited(+k.slice(4))) || /^(eat|burn)(:|$)/.test(k) || k.startsWith('foods:') || (isFood(k) ? arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
+const tellReady = k => { const f = tellState(k); return k === 'fix' || k === 'rules' || k.startsWith('move:') || (k.startsWith('week:') && !!draftOf(+k.slice(5))) || (k.startsWith('off:') && limited(+k.slice(4))) || /^(eat|burn)(:|$)/.test(k) || k.startsWith('foods:') || (isFood(k) ? arr(f.items).length > 0 || !!f.note?.trim() : k === 'race' ? !!f.race?.trim() : k === 'morning' ? !!(f.energy || f.sick || f.note?.trim()) : !!(f.done)); };
 // Where the sessions of a day that is not free can go by our rules, and what is better left out.
 function moveList(n) {
   const O = offIn(n); if (!limited(n)) return ''; const R = Plan.reflow(D, n, today(), O), day = d => fd(d, { weekday: 'short', day: 'numeric' });
@@ -2496,7 +2568,8 @@ function ddTell(k) {
     head = ddH('Tell the coach', `${icoTitle(s)} · ${esc(fd(s.date))}`);
     body = q('Did you do it?', 'done', ['All of it', 'Part of it', 'Skipped']) + (f.done === 'Skipped' ? q('Why?', 'why', ['No time', 'Tired', 'Sick', 'Pain', 'Weather', 'Travel'])
       : (f.done ? q('How hard was it? 1 = very easy, 10 = all out', 'rpe', [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) + q('How did it feel?', 'feel', ['Great', 'Good', 'OK', 'Heavy', 'Bad']) : '')) + (f.done ? pain : '') + note(TELL_HINT[s.sport] || 'Anything the watch can’t see');
-  } else if (isFood(k)) {
+  } else if (k.startsWith('move:')) { const m = findSes(k.slice(5)), to = m && moveTo(m); head = ddH('Ask the coach to move it', m ? `${icoTitle(m)}${to ? ` · ${esc(fd(m.date, { weekday: 'short', day: 'numeric' }))} → ${esc(fd(to, { weekday: 'short', day: 'numeric' }))}` : ''}` : ''); body = ''; }
+  else if (isFood(k)) {
     const M = knownMeals(); head = ddH(k === 'food' ? 'What did you eat?' : `What did you eat on ${esc(fd(k.slice(5)))}?`, 'Write it, or tap a meal you had before. Send photos in the coach’s chat');
     const meals = `<div class="tq"><span id="tq_food">Meals you log often</span><div class="fopt" role="group" aria-labelledby="tq_food">${M.map(m => `<button data-tf="items" data-tv="${esc(m.txt)}" data-tm="1" aria-pressed="${arr(f.items).includes(m.txt)}"><b>${esc(m.txt)}</b><small>${[isNum(m.kcal) ? `${kc(m.kcal)} kcal` : '', isNum(m.p) ? `${Math.round(m.p)} g protein` : ''].filter(Boolean).join(' · ')}</small></button>`).join('')}</div></div>`;
     body = note('For example: 3 eggs, 2 slices of bread, salad', 'Write what you ate') + (M.length ? meals : '');
@@ -2524,7 +2597,9 @@ async function tellClick(b) {
     else f[n] = String(f[n]) === v ? null : n === 'rpe' || n === 'energy' ? +v : v;
     if (n === 'hurt' && f.hurt === 'No') f.pain = [];
     f.noPain = f.hurt === 'No'; f.painLevel = f.hurt === 'A little' ? 'a little' : f.hurt === 'Yes' ? 'clear pain' : '';
-    tellSave(k, f); ddDraw(true);
+    tellSave(k, f); const s = k.startsWith('s:') && /^(done|why)$/.test(n) ? findSes(k.slice(2)) : null;
+    // What you tell the coach about a session of today counts here at once.
+    if (s?.date === today() && s.status === 'planned') { ownSet(k.slice(2), f.done === 'Skipped' ? 'rest' : f.done === 'All of it' ? 'plan' : f.done ? 'less' : '', f.why || ''); render(); } else ddDraw(true);
     [...document.querySelectorAll('#dd [data-tf]')].find(x => x.dataset.tf === n && x.dataset.tv === v)?.focus({ preventScroll: true });
     return true;
   }
@@ -2543,7 +2618,7 @@ function focusKey() {
   const a = document.activeElement, root = $('#app'); if (!a || !root?.contains?.(a)) return null;
   if (a.id) return { q: '#' + a.id, s: a.selectionStart, e: a.selectionEnd };
   if (a.getAttribute('aria-label')) return { q: `${a.tagName.toLowerCase()}[aria-label="${CSS.escape(a.getAttribute('aria-label'))}"]` };
-  const k = ['data-dd', 'data-off', 'data-wk', 'data-goweek', 'data-pk', 'data-prg', 'data-fsp', 'data-range', 'data-hsp'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
+  const k = ['data-dd', 'data-own', 'data-off', 'data-wk', 'data-goweek', 'data-pk', 'data-prg', 'data-fsp', 'data-range', 'data-hsp'].find(x => a.hasAttribute(x)); return k ? { q: `[${k}="${CSS.escape(a.getAttribute(k))}"]` } : null;
 }
 const WIDE = ['today', 'week', 'trends', 'history'], UNDER = { tests: 'plan', rules: 'plan', log: 'plan', history: 'trends', reads: 'today' }; // two columns on a wide screen; which tab a sub-page belongs to
 function render() {
@@ -2638,7 +2713,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.ddgo) return ddGo(t.dataset.ddgo);
   if (t.dataset.off) { offSet(t.dataset.off); render(); return; }
   if (t.dataset.away) { const [n, k] = t.dataset.away.split(':'); awaySet(+n, k); render(); return; }
-  if ('own' in t.dataset) { ownSet(t.dataset.own, !!t.dataset.on); render(); return; }
+  if (t.dataset.own) { const v = t.dataset.own, i = v.indexOf(':'), at = t.closest('#dd') ? '#dd' : '#app'; ownPick(v.slice(i + 1), v.slice(0, i)); render(); document.querySelector(`${at} [data-own="${CSS.escape(v)}"]`)?.focus({ preventScroll: true }); return; }
   if (t.dataset.rdone) { const id = t.dataset.rdone; readSet(id, !readLog().read[id]); render(); }
   else if (t.dataset.hm) { HS.m = t.dataset.hm; render(); }
   else if (t.dataset.hsp != null) { HS.sp = t.dataset.hsp; HS.n = 30; render(); }

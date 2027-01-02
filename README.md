@@ -16,7 +16,8 @@ Sheet -> Apps Script -> Coach.guard   what an edit wiped comes back from the cop
                      -> Coach.tidy    numbers under other names or as text, food totals, the morning colour
 Garmin script ------> Feed.merge      measured numbers over copied ones, laps tied to the steps of the plan
                      -> Feed force    a number you decided on goes before Garmin and the app (see below)
-                     -> Plan.fill     what nobody wrote: steps, zones, a whole week, scores, food targets
+                     -> Plan.fill     what nobody wrote: steps, zones, a whole week, scores, food targets.
+                                      Today's session counts as the morning and your answer leave it (Coach.settle)
                      -> screens (app.js), widget (widget/widget.js)
 ```
 
@@ -57,6 +58,7 @@ Garmin goes before the coach on everything the watch measures. When a number is 
 - The season is in the Sheet: weeks with target hours and minutes for each kind of session, phases, tests.
 - `Plan.draft` builds a week from it: the minutes of the season, kept inside the limits by what was really done lately, then placed on the days by the rules. `Plan.audit` checks a week the coach wrote against the same rules.
 - A week the coach has not written gets that draft on every screen (`Plan.standIn`). It is worked out as of the first day of the week, so it stays the same all week. A day marked as not free moves only what is still ahead.
+- Today's session counts in the food target, the week and the next draft as `Coach.settle` leaves it: shorter or moved on a yellow or red morning, off when you chose to rest, and off in the evening when the watch has synced and brought nothing. What you answer stays on your phone, for that day only.
 - A session in the Sheet needs only this, the app fills in the rest:
 
 ```json

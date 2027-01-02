@@ -60,7 +60,7 @@ const Coach = (() => {
   const doneMin = s => isStrength(s) || isExtra(s) ? 0 : timeDone(s);
   const extraMin = s => isExtra(s) ? timeDone(s) : 0;
   const isDone = s => s.status === 'done' && !!s.actual;
-  const indoorRun = s => /treadmill/i.test(s.title || '') || (s.status === 'done' && /\bon (?:a|the) (?:\w+ )?treadmill\b|treadmill pace/i.test(s.description || '')), trail = s => /trail|mountain|\bmtb\b/i.test(s.title || '');
+  const indoorRun = s => s.place === 'in' || /treadmill/i.test(s.title || '') || (s.status === 'done' && /\bon (?:a|the) (?:\w+ )?treadmill\b|treadmill pace/i.test(s.description || '')), trail = s => s.place === 'trail' || /trail|mountain|\bmtb\b/i.test(s.title || '');
 
   // ---------- weeks ----------
   function weekRange(D, n) {
@@ -191,7 +191,7 @@ const Coach = (() => {
   // ---------- efficiency ----------
   // More for the same effort: swim pace with SWOLF and strokes, bike power per heartbeat (Efficiency Factor), run metres per heartbeat.
   const EFF = { swimMin: .4, bikeMin: 40, runMin: 20, roll: 28, pool: 50 };
-  const openWater = s => /open.?water|sea|lake|ocean/i.test(s.title || '');
+  const openWater = s => s.place ? s.place === 'open' : /open.?water|sea|lake|ocean/i.test(s.title || '');
   // Pool length in metres. Garmin's SWOLF is (seconds + strokes) per length, so the number of lengths follows from it.
   function poolLen(s) {
     const a = s.actual || {}; if (s.sport !== 'swim' || openWater(s) || !isNum(a.km) || !isNum(a.avg_swolf) || !a.avg_swolf || !isNum(a.total_strokes)) return null;
@@ -518,7 +518,7 @@ const Coach = (() => {
         if (!hits.includes(flag)) continue;
         const pc = p.match(/[-−–]\s*(\d{1,2})\s*%/) || p.match(/(\d{1,2})\s*%\s*(?:less|shorter|off)/i);
         // "Red morning: long session -25%" -> "Long session -25%" · "not green = keep HR low" -> "Keep HR low"
-        out.push({ text: cap1(p.replace(/^.*?\b(?:not green|green|yellow|red)(?:\s+(?:morning|day|flag))?\s*[:=]\s*/i, '').trim()), only: false, pct: pc ? +pc[1] : null });
+        out.push({ text: cap1(p.replace(/^.*?\b(?:not green|green|yellow|red)(?:\s+(?:morning|day|flag))?(?:\s+or\s+[a-z ]{3,20})?\s*[:=]\s*/i, '').trim()), only: false, pct: pc ? +pc[1] : null });
       }
     }
     return out;
@@ -539,20 +539,53 @@ const Coach = (() => {
     if (!s || s.status !== 'planned' || !['yellow', 'red'].includes(flag) || o.planChange) return null;
     if (/\bcut\b|shorten|reduced|low hr|\blight\b/i.test(s.title || '')) return null;
     const own = condFor(s.workout?.conditions, flag), only = own.find(c => c.only), cut = own.find(c => isNum(c.pct)), said = own.filter(c => !c.only).map(c => c.text);
-    const was = isNum(s.planned_min) ? s.planned_min : null, k = kindOf(s), red = flag === 'red', cap = capOf(D, s.sport, s.date), lo = lowHr(D);
-    const R = (head, why, min = null, x = {}) => ({ flag, head, why, min, was, own: !!own.length, twice: red && !!o.redBefore, ...x }); // x.skip: don't do it today · x.easy: an easy session instead of the planned one
-    if (only || k === 'test') return R('Not today. This one needs a green morning', only ? only.text : 'Tests move 2 to 4 days. The coach sets the new day.', null, { skip: true });
+    const was = isNum(s.planned_min) ? s.planned_min : null, k = kindOf(s), red = flag === 'red', cap = capOf(D, s.sport, s.date), lo = lowHr(D), low = x => x.toLowerCase().replace(/\bhr\b/g, 'heart rate').replace(/[^a-z0-9]+/g, ' ').trim();
+    const low5 = !red && cap && s.sport === 'bike' ? { hr: cap - 5 } : {}; // an easy ride on a yellow morning: 5 beats lower
+    // What the coach wrote for this colour comes after the rule, as far as it says something the rule has not said already. Fewer minutes than the rule allows count, more do not.
+    const LEFT = /^(?:about |up to |only )?(\d+) min\b(?: easy)?(?:,? or rest)?[,;]?\s*/i, most = m => Math.min(m, ...said.map(v => +(LEFT.exec(v)?.[1] || 0)).filter(v => v >= 10));
+    const more = (head, why, min) => said.map(v => cap1((isNum(min) ? v.replace(LEFT, '') : v).replace(/^keep it,?\s+(?=hr\b|heart rate\b)/i, '').trim())).filter(v => v && !` ${low(`${head} ${why}`)} `.includes(` ${low(v)} `));
+    const R = (head, why, min = null, x = {}) => { const m = more(head, why, min); return { flag, head, why: why + (m.length ? ` ${m.join('. ')}.` : ''), min, was, own: !!own.length, twice: red && !!o.redBefore, ...x }; }; // x.skip: don't do it today · x.easy: an easy session instead of the planned one · x.hr: the highest heart rate for it
+    if (only || k === 'test') return R('Not today. This one needs a green morning', only && !/^green (?:morning )?only$/i.test(only.text) ? `${only.text}.` : 'Nothing is lost: it only waits.', null, { skip: true });
     if (cut && was) { const m = Math.round(was * (1 - cut.pct / 100)); return R(`About ${m} min instead of ${was}`, `The coach's rule for this session: ${said.join('; ')}.`, m); }
-    const tail = said.length ? ` The coach adds: ${said.join('; ')}.` : '';
-    if (k === 'quality') return red ? R(`Easy only, up to ${Math.min(40, was || 40)} min`, 'Red morning: no hard work today.' + tail, Math.min(40, was || 40), { easy: true })
-      : R('Move it to your next green day', 'No green day left this week? Do it with one rep less.' + tail, null, { skip: true });
-    if (k === 'long') { if (!was) return R('Shorter and easy today', tail.trim() || 'Long sessions get shorter after a hard morning.');
-      const m = red ? Math.min(45, Math.round(was * .55)) : Math.round(was * .8);
-      return red ? R(`Up to ${m} min easy, or rest`, 'Red morning: long sessions drop to about half, 45 min at most.' + tail, m) : R(`About ${m} min instead of ${was}`, 'Yellow morning: long sessions get 20% shorter, same easy effort.' + tail, m); }
-    if (k === 'strength') return R(red ? 'Keep it light, or skip it' : 'Keep it light', (lo ? `Average heart rate under ${lo}.` : 'Low heart rate, no grinding.') + tail);
-    if (red) return R(`Up to ${Math.min(40, was || 40)} min easy, or rest`, 'Red morning: nothing hard today.' + tail, Math.min(40, was || 40));
-    if (k === 'swim') return R('Keep it, calm', 'Focus on technique, about 5 s per 100 m slower than your CSS pace.' + tail);
-    return R('Keep it, easy', (cap ? `Heart rate up to ${cap}.` : 'Same easy effort.') + tail);
+    if (k === 'quality') { if (red) { const m = most(Math.min(40, was || 40)); return R(`Easy only, up to ${m} min`, 'No hard work on a red morning.', m, { easy: true }); }
+      const reps = said.find(x => /^\d+ reps?$/i.test(x)); return R('Move it to your next green day', `No green day left this week? Then do ${reps || 'one rep less'}.`, null, { skip: true, reps: reps || 'one rep less' }); }
+    if (k === 'long') { if (!was) return R('Shorter and easy today', 'Long sessions get shorter after a hard morning.');
+      const m = most(red ? Math.min(45, Math.round(was * .55)) : Math.round(was * .8));
+      return red ? R(`Up to ${m} min easy, or rest`, 'On a red morning a long session drops to about half, 45 min at most.', m) : R(`About ${m} min instead of ${was}`, 'On a yellow morning a long session gets 20% shorter, at the same easy effort.', m, low5); }
+    if (k === 'strength') { const r = R(red ? 'Keep it light, or skip it' : 'Keep it light', lo ? `Average heart rate under ${lo}.` : 'Low heart rate, no grinding.'); return { ...r, why: r.why.replace(/ (?:Low (?:HR|heart rate)|(?:Very )?light(?: or skip)?)\./i, '') }; }
+    if (red) { const m = most(Math.min(40, was || 40)); return R(`Up to ${m} min easy, or rest`, 'Nothing hard on a red morning.', m); }
+    if (k === 'swim') { const c = said.map(x => /\bCSS\s*\+\s*(\d+)/i.exec(x)).find(Boolean), r = R('Keep it, calm', `Technique first, about ${c ? c[1] : 5} s per 100 m slower than your CSS pace.`); return { ...r, why: r.why.replace(/ (?:Keep it calm, )?CSS\s*\+\s*\d+\./i, '') }; }
+    return R('Keep it, easy', cap ? `Heart rate up to ${low5.hr || cap}.` : 'Same easy effort.', null, low5);
+  }
+
+  // ---------- what today really comes to ----------
+  // The advice for a session of today together with your answer to it, in one place: the cards, the widget and every sum go by this.
+  // D.answers: { session id: { do: 'plan' | 'less' | 'rest', why } }, what you tapped; less is the advice itself. said: the coach already wrote your decision down, or you asked for the plan exactly as it is.
+  const answerOf = (D, s) => { const x = D.answers?.[sesId(s)]; return ['plan', 'less', 'rest'].includes(x?.do) ? x : null; };
+  // D.clock: the minute of the day at which the data was read. From 21:00 on, when the watch has synced in the evening, after the session should have been over, and brought nothing,
+  // the day counts without it, until you say it is still to come.
+  function unseen(D, s) { const a = toMin(s.start), z = a == null ? null : a + (isNum(s.planned_min) ? s.planned_min : 60), y = String(D.feed?.sync || ''); return z != null && isNum(D.clock) && D.clock >= Math.max(1260, z + 120) && y.slice(0, 10) === s.date && toMin(y.slice(11, 16)) >= Math.max(1200, z); }
+  function advice(D, s, t) {
+    if (!s || s.date !== t || s.status !== 'planned') return null;
+    const by = d => arr(D.daily).find(x => x.date === d), m = by(t), a = m ? adjust(D, s, m.readiness_flag, { planChange: m.flag_said ? null : m.plan_change, redBefore: by(shift(t, -1))?.readiness_flag === 'red' }) : null;
+    return a && { a, said: ownChoice(s, m.readiness_flag) || !!s.forced?.set?.plan };
+  }
+  // What is left of it: { min, rest, moves, easy, late, body }, or null for exactly as planned. moves: another day, not lost. easy: an easy session in its place. late: nothing was logged.
+  // body: the body asked for the rest, not the calendar. Resting on a yellow or red morning counts as that, unless you gave another reason.
+  function nowOf(D, s, t, ans = answerOf(D, s)) {
+    const x = advice(D, s, t);
+    if (ans?.do === 'rest') { const ill = /sick|pain/i.test(ans.why || ''), tired = ans.why ? /tired/i.test(ans.why) : !!x; return { min: 0, rest: true, ...(ill || (tired && isKey(s)) ? { body: true } : {}) }; }
+    if (!ans && unseen(D, s)) return { min: 0, late: true };
+    if (!x || ans?.do === 'plan' || x.said) return null;
+    if (x.a.skip) return { min: 0, moves: true };
+    return isNum(x.a.min) && isNum(s.planned_min) && (x.a.easy || x.a.min < s.planned_min) ? { min: x.a.min, ...(x.a.easy ? { easy: true } : {}) } : null;
+  }
+  function settle(D, t) { for (const s of arr(D.sessions)) { const n = s.date === t && s.status === 'planned' ? nowOf(D, s, t) : null; if (n) s.now = n; else delete s.now; } return D; }
+  const aheadMin = s => s.now ? s.now.min : s.planned_min; // the minutes of a session that is still ahead, as today leaves them
+  // What each answer would mean for next week, before you choose: { hold, sports, all, recovery }. hold: everything waits. sports: only these repeat, all: and that is every one of them.
+  function ifToday(D, s, t, ans) {
+    const n = weekOfSes(D, s), now = nowOf(D, s, t, ans), K = n == null ? null : weekCheck({ ...D, sessions: arr(D.sessions).map(o => o === s ? { ...s, now } : o) }, n, t);
+    return K && { hold: K.verdict === 'hold', sports: K.repeat.map(r => r.sp), all: K.repeat.length > 0 && K.repeat.length === K.sports.length, recovery: !!K.next?.recovery };
   }
 
   // ---------- tonight ----------
@@ -627,32 +660,35 @@ const Coach = (() => {
     const left = T.ss.filter(s => s.status === 'planned' && !past(s)).length, over = t > b || (t === b && !left);
     const days = arr(D.daily).filter(x => x.date >= a && x.date <= b && x.date <= t), red = days.filter(x => x.readiness_flag === 'red').length, yellow = days.filter(x => x.readiness_flag === 'yellow').length;
     const short = s => s.status === 'done' && !isTest(s) && isNum(s.planned_min) && isNum(sesMin(s)) && sesMin(s) < s.planned_min * .8;
+    // What is still to come counts as today leaves it. A session that only moves to another day still fits in the week, unless this is its last day.
+    const open = s => s.status === 'planned' && !past(s), still = s => !s.now || (s.now.moves && t < b) ? planMin(s) : Math.min(planMin(s), s.now.min), less = s => open(s) && !!s.now && !s.now.moves && isNum(s.planned_min) && s.now.min < s.planned_min * .8;
     const key = T.ss.filter(isKey), miss = key.filter(gone), cut = key.filter(short), ex = extrasOf(D, T.ss, t), rows = [];
     const sports = ['run', 'bike', 'swim'].map(sp => {
       const L = T.ss.filter(s => s.sport === sp), planned = L.reduce((x, s) => x + planMin(s), 0), done = L.reduce((x, s) => x + doneMin(s), 0);
       // You said there was no bike or no pool: that sport did not make its step, also when its sessions were never in the plan.
       const away = !!D.without?.[n]?.[sp] && !(sp === 'bike' ? L.some(s => kindOf(s) === 'long' && isDone(s)) : L.filter(isDone).length >= 2);
       if (!planned) return away ? { sp, planned, done, pct: 0, lost: null, made: false, drift: null, ok: false, away } : null;
-      const pct = Math.round(done / planned * 100), lost = L.find(s => kindOf(s) === 'long' && (gone(s) || short(s))) || null, can = (done + L.filter(s => s.status === 'planned' && !past(s)).reduce((x, s) => x + planMin(s), 0)) / planned * 100;
+      const pct = Math.round(done / planned * 100), lost = L.find(s => kindOf(s) === 'long' && (gone(s) || short(s) || less(s))) || null, can = (done + L.filter(open).reduce((x, s) => x + still(s), 0)) / planned * 100;
       // Short on time only because easy sessions were missed, and the hikes stood in for them: no reason to repeat. Never for a long session.
       const eased = ex && ex.share ? ex.gap.filter(s => s.sport === sp).reduce((x, s) => x + Math.max(0, planMin(s) - doneMin(s)), 0) * ex.share : 0, made = pct < WEEK.hold && !lost && eased > 0 && (done + eased) / planned * 100 >= WEEK.hold;
       const dr = L.filter(s => kindOf(s) === 'long' || doneMin(s) >= 45).map(driftOf).filter(isNum), drift = dr.length ? Math.max(...dr) : null, slid = drift != null && drift >= DRIFT.good;
-      const ok = away || lost || slid ? false : pct >= WEEK.hold || made ? (over || !L.some(s => s.status === 'planned' && !past(s)) ? true : null) : over || Math.round(can) < WEEK.hold ? false : null;
+      const ok = away || lost || slid ? false : pct >= WEEK.hold || made ? (over || !L.some(open) ? true : null) : over || Math.round(can) < WEEK.hold ? false : null;
       return { sp, planned, done, pct, lost, made, drift, ok, ...(away ? { away } : {}) };
     }).filter(Boolean);
     for (const x of sports) rows.push({ sp: x.sp, k: { run: 'Run', bike: 'Bike', swim: 'Swim' }[x.sp], v: x.planned ? `${x.pct}%` : '—', ok: x.ok,
-      need: x.away ? `No ${x.sp === 'bike' ? 'bike' : 'pool'} this week` : x.lost ? `The long ${x.sp === 'run' ? 'run' : 'ride'} was ${x.lost.status === 'done' ? 'cut short' : 'missed'}` : x.drift != null && x.drift >= DRIFT.good ? `Heart rate drifted ${x.drift}% in a long session, ${DRIFT.good}% is too much` : x.made ? 'The hiking makes up the easy part' : `${WEEK.hold}% or more` });
+      need: x.away ? `No ${x.sp === 'bike' ? 'bike' : 'pool'} this week` : x.lost ? `The long ${x.sp === 'run' ? 'run' : 'ride'} ${x.lost.now ? `is ${x.lost.now.min ? 'shorter' : 'off'} today` : `was ${lostSay(x.lost)}`}` : x.drift != null && x.drift >= DRIFT.good ? `Heart rate drifted ${x.drift}% in a long session, ${DRIFT.good}% is too much` : x.made ? 'The hiking makes up the easy part' : `${WEEK.hold}% or more` });
     if (days.length) rows.push({ k: 'Yellow and red mornings', v: `${yellow + red}`, need: `at most ${WEEK.offDays - 1}`, ok: yellow + red < WEEK.offDays ? (over ? true : null) : false });
-    const body = T.ss.filter(s => !isExtra(s) && bodyStop(s)); if (body.length) rows.push({ k: 'Illness, pain or tiredness', v: `${body.length}`, need: 'cost you a session', ok: false });
+    const body = T.ss.filter(s => !isExtra(s) && (bodyStop(s) || (open(s) && s.now?.body))); if (body.length) rows.push({ k: 'Illness, pain or tiredness', v: `${body.length}`, need: 'cost you a session', ok: false });
     const bad = rows.filter(r => r.ok === false), repeat = sports.filter(x => x.ok === false), all = bad.some(r => !r.sp) || (sports.length > 0 && repeat.length === sports.length);
     const verdict = all ? 'hold' : !over ? 'open' : repeat.length ? 'part' : T.pct >= WEEK.step && !red && !miss.length ? 'step' : 'plan';
     const nx = arr(D.weeks).find(x => x.week === n + 1) || null;
     return { n, a, b, over, left, rows, bad, ex, sports, repeat, made: sports.some(x => x.made), verdict, call: over ? weekCall(D, n) : null, key, miss, cut, red, yellow, next: nx ? { week: nx.week, recovery: !!nx.recovery_week, hours: nx.target_hours ?? null } : null, ...T };
   }
+  const lostSay = s => s.status === 'done' || s.now?.min ? 'cut short' : 'missed'; // what became of a long session that did not make its step
   // A planned run against the longest one of the 30 days before it: { min, over } when it is too big a jump.
   function longJump(D, s) {
     if (s.sport !== 'run' || s.status !== 'planned' || isTest(s) || !isNum(s.planned_min)) return null;
-    const L = arr(D.sessions).filter(o => o !== s && o.sport === 'run' && o.date < s.date && o.date >= shift(s.date, -30)).map(o => isDone(o) ? sesMin(o) : o.status === 'planned' ? o.planned_min : null).filter(isNum);
+    const L = arr(D.sessions).filter(o => o !== s && o.sport === 'run' && o.date < s.date && o.date >= shift(s.date, -30)).map(o => isDone(o) ? sesMin(o) : o.status === 'planned' && o.date >= (D.day || '') ? aheadMin(o) : null).filter(v => v > 0);
     if (!L.length) return null;
     const min = Math.round(Math.max(...L)), over = Math.round((s.planned_min / min - 1) * 100);
     return over > WEEK.long ? { min, over } : null;
@@ -677,9 +713,9 @@ const Coach = (() => {
   }
 
   // ---------- sessions like this one ----------
-  // Same sport, same kind of work, same setting (treadmill, trail, open water) and about the same length; newest first.
+  // Same sport, same kind of work, same setting (treadmill, trail, open water, a ride on the road) and about the same length; newest first.
   const group = s => { const k = kindOf(s); return k === 'long' || k === 'easy' || k === 'swim' ? 'steady' : k; };
-  const setting = s => indoorRun(s) ? 'treadmill' : trail(s) ? 'trail' : s.sport === 'swim' && openWater(s) ? 'open' : '';
+  const setting = s => s.sport === 'bike' ? trail(s) ? 'trail' : s.place === 'road' ? 'road' : '' : indoorRun(s) ? 'treadmill' : trail(s) ? 'trail' : s.sport === 'swim' && openWater(s) ? 'open' : '';
   function similar(D, s, max = 6) {
     const ref = sesMin(s) ?? s.planned_min; if (!isNum(ref)) return [];
     const key = x => x.date + (x.start || ''), from = shift(s.date, -365);
@@ -795,8 +831,8 @@ const Coach = (() => {
   // Before, during and after, by length and effort. During: Jeukendrup 2014 (PMC4008807). After: ISSN position stand 2017 (PMC5596471).
   // Before: the coach's own rule, fasted sessions are easy only.
   function fuel(s) {
-    const m = isNum(s.planned_min) ? s.planned_min : sesMin(s); if (!isNum(m) || isStrength(s) || s.sport === 'mobility' || s.sport === 'climb') return null;
-    const k = kindOf(s), hard = k === 'quality' || k === 'test';
+    const m = isNum(s.planned_min) ? aheadMin(s) : sesMin(s); if (!isNum(m) || !m || isStrength(s) || s.sport === 'mobility' || s.sport === 'climb') return null;
+    const k = kindOf(s), hard = (k === 'quality' || k === 'test') && !s.now?.easy;
     const before = hard ? 'Eat carbs 2 to 3 hours before. Not a session to do fasted.' : m >= 90 ? 'A meal with carbs 2 to 3 hours before.' : m >= 60 ? 'A light snack with carbs helps. Fasted is fine only if you keep it easy.' : 'Nothing special. Fasted is fine at easy effort.';
     const during = m > 150 ? '60 to 90 g of carbs an hour, from mixed sources (glucose and fructose). Start in the first half hour.' : hard && m >= 60 ? '30 to 60 g of carbs an hour, and water.' : m >= 75 ? '30 to 60 g of carbs an hour. At easy effort the low end is enough.' : hard && m >= 45 ? 'Water. A gel halfway is optional.' : 'Water is enough.';
     const after = hard || m >= 60 ? '20 to 40 g of protein and a meal with carbs within 2 hours.' : 'Your next normal meal is enough.';
@@ -1081,6 +1117,8 @@ const Coach = (() => {
     add('What a colour changes', 'Yellow', 'Long sessions get 20% shorter. Hard sessions move to the next green day. Easy sessions stay easy, strength stays light.');
     add('What a colour changes', 'Red', 'Nothing hard. Up to 40 min easy, or rest. A long session drops to about half, 45 min at most.');
     add('What a colour changes', 'Tests', 'Only on a green morning.');
+    add('What a colour changes', 'Your choice', 'The food target, the week and the next week count the session as the advice leaves it, or as you choose on Today. Resting instead of a long or hard session on a yellow or red morning counts as tired, unless you give another reason.', '2027-01-02');
+    add('What a colour changes', 'Nothing logged', 'From 21:00, once the watch has synced in the evening without the session, the day counts without it, until you say it is still to come.', '2027-01-02');
 
     const swimMin = s => { let sec = 0; for (const x of arr(s.workout?.steps)) { const n = isNum(x.reps) && x.reps > 1 ? x.reps : 1, p = paceMid(x.pace || (['warmup', 'cooldown', 'recovery'].includes(x.kind) ? null : s.workout?.targets?.pace)), one = isNum(x.min) ? x.min * 60 : isNum(x.sec) ? x.sec : isNum(x.m) && p ? x.m / 100 * p : null; if (one == null) return null; sec += one * n + (secOf(x.rest_sec) ?? secOf(x.rest) ?? 0) * (n - 1); } return sec ? sec / 60 : null; };
     add('Moving up', 'What counts', 'Swim, bike and run only. Strength and extras stay out.');
@@ -1112,6 +1150,7 @@ const Coach = (() => {
       if (f.done === 'Skipped') { P.push(`I skipped ${what}${f.why ? `. Reason: ${String(f.why).toLowerCase()}` : ''}.`); if (pain) P.push(pain); end.push('Please update the Sheet and adjust the rest of the week if needed.'); }
       else { P.push(`I finished ${what}${f.done === 'Part of it' ? ', but only part of it' : ''}.`); if (isNum(f.rpe)) P.push(`Effort ${f.rpe}/10.`); if (f.feel) P.push(`Felt ${f.feel.toLowerCase()}.`); if (pain) P.push(pain); end.push('Please read it from Garmin, write the review and update the Sheet.'); }
       if (s.draft) end.push(`The Sheet has no row for it yet. It comes from the app's draft of the week${isNum(s.planned_min) ? ` (planned ${s.planned_min} min)` : ''}, so please add one.`);
+    } else if (kind === 'move' && s) { P.push(`Not a green morning today, so I am not doing ${s.title || s.sport} (${dLong(s.date)}${s.start ? ' ' + s.start : ''}).`); end.push(f.to ? `Please move it to ${dLong(f.to)}, by our rules, and update the Sheet, the calendar and Garmin.` : kindOf(s) === 'test' ? 'No other day this week fits our rules. Please move it to next week, for a green morning.' : 'No other day this week fits our rules. Please mark it skipped, with no make-up.');
     } else if (kind === 'race') { P.push(`My race: ${f.race || '…'}${f.date ? `, on ${f.date}` : ''}.`); end.push('Please set plan.race (name and date) in the Sheet and tell me what it changes in the plan.'); }
     else if (kind === 'food') { P.push(f.date ? `Food log for ${dLong(f.date)} (${f.date}):` : `Food log${f.time ? `, ${f.time}` : ''}:`); arr(f.items).forEach(x => P.push(`- ${x}`));
       end.push(f.date ? 'Please add it to that day\'s nutrition, not to today, with the values of each food, and update that day\'s balance.' : 'Please add it to today\'s nutrition, with the values of each food.'); }
@@ -1130,9 +1169,9 @@ const Coach = (() => {
   return {
     isNum, arr, pd, ymd, addD, shift, dayText, avg, median, cap1, r1, hm, mss, toMin, toClock, plural,
     QUAL, isQ, isTest, isLong, isKey, isStrength, EXTRA, isExtra, sportOf, kindOf, balState, sesId, sesMin, doneMin, extraMin, planMin, enduranceTarget, isDone,
-    weekRange, weekOf, weekOfSes, weekSes, indoorRun, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
-    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, scalePos, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, ownChoice, bedMin, bedStats, tonight,
-    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, tidySession, lapName, MICROS, wrote, unwritten, own, hasMorning, readTopics, readShown, pickRead,
+    weekRange, weekOf, weekOfSes, weekSes, indoorRun, trail, lapSec, lapKm, lapPace, swimNet, paceOf, DRIFT, driftOf,
+    testList, friel, coggan, zonesAt, EFF, poolLen, swimEff, bikeEff, runEff, effPoints, oddSwims, effAvg, effTrend, STEADY, atHr, steadyTrend, ready, checks, scalePos, ruleFlag, tidy, DYN, BELT, dynUsual, flagCauses, condFor, capOf, lowHr, adjust, advice, answerOf, nowOf, settle, aheadMin, ifToday, ownChoice, bedMin, bedStats, tonight,
+    WEEK, weekTotals, extrasOf, extrasSaid, weekCall, weekCheck, lostSay, longJump, effortSplit, similar, longestBefore, hrPace, paceAt, expectedKm, bestPower, records, fuel, MACROS, leftToEat, foodPlan, foodFollow, clean, guard, dateOf, tidySession, lapName, MICROS, wrote, unwritten, own, hasMorning, readTopics, readShown, pickRead,
     insights, wrongPace, owed, dataCheck, selfFixed, secOf, segments, rulesList, tellText
   };
 })();

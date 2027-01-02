@@ -169,5 +169,53 @@ t('read twice, or without Garmin: the same answer', () => {
   const E = raw(), s = E.sessions.find(s => s.status === 'done' && s.sport === 'run'); s.force = { why: 'x', avg_hr: 141 }; const id = s.date; load(E); assert.equal(E.sessions.find(q => q.date === id && q.sport === 'run').actual.avg_hr, 141);
 });
 
+// ---------- today's morning, and your answer to it ----------
+// Saturday of the same week: everything before it is done, the long run is still ahead, and the coach has not written the week after.
+const SAT = D7[6], GOOD = { sleep_score: 85, sleep_hours: 7.8, bedtime: '23:10', rhr_bpm: 50, hrv_overnight_ms: 58, hrv_status: 'Balanced', readiness_flag: null, readiness_score: null, readiness_reason: null }, RED = { sleep_hours: 4.2, sleep_score: 42 }, YELLOW = { sleep_score: 64, bedtime: '01:20' };
+const morning = (x = {}, o = {}, row = null, day = SAT) => { const D = from(raw(day), shift(SAT, 1)); Object.assign(D.daily.find(y => y.date === day), GOOD, x); if (row) { D.sessions = D.sessions.filter(s => s.date !== day); D.sessions.push({ date: day, start: '18:00', status: 'planned', ...row }); } return load(D, day, o); };
+const said = (D, d, sp, v, why) => ({ answers: { [C.sesId(D.sessions.find(s => s.date === d && s.sport === sp))]: { do: v, why } } }), kcal = (D, d) => D.daily.find(x => x.date === d).nutrition.targets.kcal_in, draftOf = (D, type) => D.sessions.find(s => s.draft && s.type === type && s.date > SAT)?.planned_min;
+const MON = D7[1], QUAL_ = { sport: 'run', type: 'run_quality', reps: '4x6/2', planned_min: 55, title: 'Run quality 55' };
+t('a red morning: the long run counts as far as the advice goes, in the food, the week and the next one', () => {
+  const look = D => { const s = find(D, SAT, 'run'), K = C.weekCheck(D, 10, SAT); return [s.now ? s.now.min : s.planned_min, kcal(D, SAT), K.sports.find(x => x.sp === 'run').ok, draftOf(D, 'long_run')]; }, green = morning(), red = morning(RED), a = look(green), b = look(red), id = s => said(red, SAT, 'run', s);
+  assert.equal(a[0], 70); assert.equal(b[0], 39); assert.ok(a[1] - b[1] > 200, `${a[1]} ${b[1]}`); assert.notEqual(a[2], false); assert.equal(b[2], false); assert.ok(a[3] > b[3], `${a[3]} ${b[3]}`);
+  assert.deepEqual(look(morning(RED, id('less'))), b); assert.deepEqual(look(morning(RED, id('plan'))), a); // the advice itself, and the plan as it stands
+  const rest = look(morning(RED, id('rest'))); assert.equal(rest[0], 0); assert.ok(rest[1] < b[1]); assert.equal(rest[2], false);
+});
+t('rest on a red morning instead of a long session: the body asked for it, so next week everything waits. No time is another matter', () => {
+  const red = morning(RED), hold = why => C.ifToday(red, find(red, SAT, 'run'), SAT, { do: 'rest', why }), K = C.ifToday(red, find(red, SAT, 'run'), SAT, { do: 'less' });
+  assert.equal(hold('').hold, true); assert.equal(hold('No time').hold, false); assert.deepEqual(plain(hold('No time').sports), ['run']); assert.equal(K.hold, false); assert.deepEqual(plain(K.sports), ['run']); assert.deepEqual(plain(C.ifToday(red, find(red, SAT, 'run'), SAT, { do: 'plan' }).sports), []);
+  const easy = morning(RED, {}, { sport: 'run', type: 'easy_run', planned_min: 40, title: 'Easy run 40' }); assert.equal(C.ifToday(easy, find(easy, SAT, 'run'), SAT, { do: 'rest' }).hold, false); // an easy session costs nothing
+});
+t('hard work on a yellow morning waits for another day; on a red one it becomes an easy session', () => {
+  const now = (x, row, o) => find(morning(x, o, row), SAT, row.sport).now, y = now(YELLOW, QUAL_), r = now(RED, QUAL_); assert.deepEqual(plain(y), { min: 0, moves: true }); assert.deepEqual(plain(r), { min: 40, easy: true }); assert.equal(now({}, QUAL_), undefined);
+  for (const x of [YELLOW, RED]) assert.deepEqual(plain(now(x, { sport: 'bike', type: 'ftp_test', planned_min: 50, title: 'FTP test' })), { min: 0, moves: true });
+  const D = morning(YELLOW, {}, QUAL_, MON), K = C.weekCheck(D, 10, MON); assert.ok(find(D, MON, 'run').now.moves); assert.ok(!K.repeat.length); // on a Monday there are days left for it
+  assert.equal(now(YELLOW, { sport: 'run', type: 'easy_run', planned_min: 40, title: 'Easy run 40' }), undefined); assert.equal(now(RED, { sport: 'run', type: 'easy_run', planned_min: 30, title: 'Easy run 30' }), undefined); // short and easy stays as it is
+});
+t('the advice says each thing once, and the coach may ask for less than the rule but not for more', () => {
+  const say = (x, conds, row) => { const D = morning(x, {}, { ...row, workout: { goal: 'x', steps: [{ kind: 'steady', min: row.planned_min }], conditions: conds } }); return C.advice(D, find(D, SAT, row.sport), SAT).a; }, long = { sport: 'bike', type: 'long_ride', planned_min: 90, title: 'Long ride 90' };
+  const a = say(RED, ['Red morning: up to 30 min easy or rest'], long), b = say(RED, ['Red morning: up to 60 min easy'], long), c = say(YELLOW, ['Yellow morning or heavy legs: 72 min, HR up to 130'], long); assert.equal(a.min, 30); assert.equal(b.min, 45); assert.equal(c.min, 72); assert.doesNotMatch(a.why, /30 min/); assert.match(c.why, /HR up to 130\.$/); assert.doesNotMatch(c.why, /72 min|heavy legs/);
+  const strength = say(YELLOW, ['Yellow morning: low HR'], { sport: 'rings', type: 'strength', planned_min: 40, title: 'Strength upper' }); assert.equal((strength.why.match(/heart rate|HR/gi) || []).length, 1);
+});
+t('the evening: once the watch has synced late and brought nothing, the day goes on without it, until you say it is still to come', () => {
+  const at = (clock, sync, o = {}) => { const D = morning({}, { now: clock, feed: { from: SUN, last: `${SAT}T19:00:00.000Z`, days: [{ date: SAT, sleep_hours: 7.8, sleep_score: 85, kcal_total: 1800, sync_local: sync }], acts: [], broken: [] }, ...o }); return find(D, SAT, 'run').now; }, late = `${SAT} 20:41`;
+  assert.deepEqual(plain(at(1290, late)), { min: 0, late: true }); assert.equal(at(1230, late), undefined); assert.equal(at(1290, `${SAT} 10:55`), undefined); assert.equal(at(1290, `${shift(SAT, -1)} 22:00`), undefined); // before 21:00, or when the last sync was too early to know
+  const D = morning(); assert.equal(at(1290, late, said(D, SAT, 'run', 'plan')), undefined); assert.equal(find(morning({}, { now: 1290 }), SAT, 'run').now, undefined); // without the watch nobody knows
+});
+t('a decision the coach wrote down, or a plan kept by your word, needs no advice', () => {
+  const row = { sport: 'run', type: 'long_run', planned_min: 70, title: 'Long run 70' }; assert.ok(find(morning(RED, {}, row), SAT, 'run').now); assert.equal(find(morning(RED, {}, { ...row, force: { why: 'With a friend', plan: true } }), SAT, 'run').now, undefined); assert.equal(find(morning(RED, {}, { ...row, description: 'Red morning, he chose the full 70.' }), SAT, 'run').now, undefined);
+});
+t('the answer is for today alone, and reading twice changes nothing', () => {
+  const red = morning(RED), o = said(red, SAT, 'run', 'rest'), D = morning(RED, o), one = JSON.stringify(D); load(D, SAT, o); assert.equal(JSON.stringify(D), one); assert.ok(D.sessions.filter(s => s.now).every(s => s.date === SAT)); const next = from(raw(SAT), shift(SAT, 1)); load(next, shift(SAT, 1), o); assert.ok(!next.sessions.some(s => s.now));
+});
+t('a long session that passed with nothing logged does not lift the next one', () => {
+  const go = st => { const D = from(raw(SAT), SAT); D.sessions.push({ date: shift(SAT, -1), start: '17:00', sport: 'run', type: 'long_run', planned_min: 120, title: 'Long run 120', status: 'planned' }, { date: SAT, start: '18:00', sport: 'run', type: 'long_run', planned_min: 90, title: 'Long run 90', status: st }); load(D, SAT); return C.longJump(D, find(D, SAT, 'run')); }; assert.ok(go('planned')?.over > 10);
+});
+t('the watch says where it was done: a trainer, the road, a trail, a treadmill, the pool', () => {
+  const places = [['indoor_cycling', 'bike', 'in'], ['virtual_ride', 'bike', 'in'], ['road_biking', 'bike', 'road'], ['cycling', 'bike', 'road'], ['gravel_cycling', 'bike', 'trail'], ['treadmill_running', 'run', 'in'], ['running', 'run', 'road'], ['trail_running', 'run', 'trail'], ['lap_swimming', 'swim', 'pool'], ['open_water_swimming', 'swim', 'open']];
+  for (const [type, sport, want] of places) { const D = from(raw(), Y); load(D, DAY, { feed: { ...feed(act('1', Y, '18:00', type, 50)), last: `${DAY}T06:00:00.000Z` } }); const s = find(D, Y, sport); assert.equal(s?.place, want, type); assert.equal(C.indoorRun(s), type === 'treadmill_running' || (sport === 'bike' && want === 'in'), type); assert.equal(C.trail(s), want === 'trail', type); }
+  const ride = (d, place) => ({ date: d, start: '08:00', sport: 'bike', type: 'long_ride', title: 'Long ride 90', planned_min: 90, status: 'done', place, actual: { min: 90, km: 40 } }), D = { sessions: [ride('2027-02-01', 'in'), ride('2027-02-08', 'road'), ride('2027-02-15', 'road')] }; assert.deepEqual(plain(C.similar(D, D.sessions[2]).map(s => s.date)), ['2027-02-08']); // a ride on the road is set against rides on the road
+});
+
 { const a = performance.now(); for (let i = 0; i < 20; i++) load(raw()); const ms = (performance.now() - a) / 20; t('reading everything stays quick', () => assert.ok(ms < 120, `${ms.toFixed(0)} ms`)); }
 console.log(`${good} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

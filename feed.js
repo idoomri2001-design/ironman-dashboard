@@ -6,6 +6,7 @@ const Feed = (() => {
   const { isNum, arr, shift } = Coach;
   const SPORT = [[/^(?:multi_sport|e_bike|triathlon|transition)/, null], [/swim/, 'swim'], [/run/, 'run'], [/cycl|bik|ride|bmx/, 'bike'], [/strength/, 'rings'], [/hik|mountaineer/, 'hike'], [/climb|boulder/, 'climb'], [/yoga|pilates|mobility|flexib|stretch/, 'mobility']];
   const sportOf = type => SPORT.find(([re]) => re.test(String(type || '')))?.[1] ?? null;
+  const PLACE = [[/treadmill|indoor|virtual/, 'in'], [/trail|mountain_bik|gravel|cyclocross|bmx/, 'trail'], [/open_water/, 'open'], [/lap_swim/, 'pool'], [/run|cycl|bik/, 'road']], placeOf = type => PLACE.find(([re]) => re.test(String(type || '')))?.[1] ?? null; // where it was done, as the watch says it
   const TITLE = { run: 'Run', bike: 'Ride', swim: 'Swim', rings: 'Strength', hike: 'Hike', climb: 'Climb', mobility: 'Mobility' };
   const TAKE = ['sec', 'elapsed_sec', 'km', 'avg_hr', 'max_hr', 'calories', 'load', 'avg_power', 'np', 'max_power', 'avg_cadence', 'max_cadence', 'pool_m', 'total_strokes', 'avg_strokes_per_length', 'avg_swolf', 'up_m', ...Coach.DYN];
   const MORNING = ['sleep_hours', 'sleep_score', 'bedtime', 'wake_time', 'rhr_bpm', 'hrv_overnight_ms', 'hrv_7d_ms', 'hrv_status', 'hrv_base_low', 'hrv_base_high', 'body_battery_charged', 'steps'];
@@ -59,7 +60,7 @@ const Feed = (() => {
     if (all) { delete n.pace; delete n.avg_pace_per_100m; delete n.pace_s_per_100m; }
     if (!isNum(was.rpe) && !isNum(s.rpe) && isNum(a.rpe) && a.rpe > 0) n.rpe = a.rpe;
     n.garmin_id = a.id; const L = all || !arr(was.laps).length ? lapsOf(a, s) : null; if (L) n.laps = L;
-    r.actual = n; r.feed = true;
+    r.actual = n; r.feed = true; const at = placeOf(a.type); if (at) r.place = at;
     if (all || s.status !== 'done') {
       if (s.date !== a.date) { r.moved_from = s.date; r.date = a.date; }
       if (a.start) r.start = a.start; if (a.end) r.end = a.end;
@@ -72,7 +73,7 @@ const Feed = (() => {
   const again = (s, F) => { const a = arr(F?.acts).find(a => a && a.id != null && String(a.id) === String(s.actual?.garmin_id)); return a ? apply({ ...s, actual: { ...s.actual, laps: null } }, { ...a, id: String(a.id) }, true) : s; };
   function merge(D, F, t) {
     if (!F) return D;
-    D.feed = { at: F.at || null, last: F.last || null, problem: F.problem || null, broken: arr(F.broken), from: F.from || null }; // how the connection is doing, also when nothing came yet
+    D.feed = { at: F.at || null, last: F.last || null, problem: F.problem || null, broken: arr(F.broken), from: F.from || null, sync: arr(F.days).map(g => g?.sync_local || '').sort().pop() || null }; // how the connection is doing, also when nothing came yet
     if (!arr(F.days).length && !arr(F.acts).length) return D;
     const from = F.from || '9999', skip = new Set(arr(D.ignore_activities).map(String)), week = s => s.week ?? Coach.weekOf(D, s.date);
     const acts = arr(F.acts).filter(a => a && a.id && a.date && a.date <= t && a.sec > 0 && !skip.has(String(a.id))).map(a => ({ ...a, id: String(a.id) })).sort((x, y) => (x.date + x.start).localeCompare(y.date + y.start));
@@ -174,9 +175,9 @@ const Feed = (() => {
     return { from: j.from || old?.from || null, at: j.at, last: j.last, problem: j.problem || null, broken: arr(j.broken), days: by(old?.days, j.days, 'date'), acts: by(old?.acts, j.acts, 'id') };
   }
   // All the steps between the coach's rows and a screen, in one place: for the app, the widget and the tests. D changes in place, and doing it twice is the same as once.
-  // o: feed (Garmin's numbers), off (days you can't train) and without (weeks with no bike or no pool). Gives back the last day the coach wrote anything about.
+  // o: feed (Garmin's numbers), off (days you can't train), without (weeks with no bike or no pool), answers (what you said to today's advice) and now (the minute of the day). Gives back the last day the coach wrote anything about.
   function read(D, t, o = {}) {
-    Coach.clean(D); Coach.tidy(D); D.without = o.without && typeof o.without === 'object' ? o.without : {};
+    Coach.clean(D); Coach.tidy(D); D.day = t; D.without = plain(o.without) || {}; D.answers = plain(o.answers) || {}; D.clock = isNum(o.now) ? o.now : null;
     const heard = [String(D.updated || '').slice(0, 10), ...D.daily.filter(x => Coach.hasMorning(x) || isNum(x.nutrition?.kcal_in)).map(x => x.date), ...D.sessions.filter(s => s.status !== 'planned').map(s => s.date)].filter(d => d && d <= t).sort().pop() || null;
     if (o.feed) { Plan.steps(D, t); merge(D, o.feed, t); } // a short row gets its steps before the watch's laps are tied to them
     const own = hasForce(D); if (own) force(D, t, 1); else D.force_bad = [];
